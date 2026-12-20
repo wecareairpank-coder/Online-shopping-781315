@@ -20,7 +20,7 @@ import { CheckoutView } from './components/CheckoutView';
 import { AppView, Header } from './components/Header';
 import { OrdersView } from './components/OrdersView';
 import { ProductCard } from './components/ProductCard';
-import { ProductDetailModal } from './components/ProductDetailModal';
+import { ProductDetailView } from './components/ProductDetailView';
 import {
   COUNTRIES,
   DEFAULT_STORE_SETTINGS,
@@ -328,6 +328,12 @@ export default function App() {
     addToBag(product, product.variants[0], 1);
   };
 
+  const handleOpenProduct = (product: Product) => {
+    setSelectedProduct(product);
+    setView('product');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleBuyNow = (product: Product, variant?: string, quantity = 1) => {
     const chosenVariant = variant || product.variants[0];
     setCart((prev) => {
@@ -462,6 +468,18 @@ export default function App() {
             onClearPromo={() => setAppliedPromo('')}
             onBackToStore={() => handleNavigate('store', 'collection')}
             onOrderComplete={handleOrderComplete}
+          />
+        ) : view === 'product' && selectedProduct ? (
+          <ProductDetailView
+            product={selectedProduct}
+            catalog={catalog}
+            storeName={settings.storeName}
+            currency={currency}
+            freeShippingLabel={`Worldwide shipping · Free ${country === 'IN' ? 'domestic' : 'worldwide'} shipping over ${formatMoney(country === 'IN' ? settings.freeShippingThresholdInr : settings.freeInternationalShippingThresholdInr, currency)}`}
+            onBack={() => handleNavigate('store', 'collection')}
+            onSelectProduct={handleOpenProduct}
+            onAddToBag={addToBag}
+            onBuyNow={(p, variant, qty) => handleBuyNow(p, variant, qty)}
           />
         ) : view === 'orders' ? (
           <OrdersView
@@ -699,7 +717,7 @@ export default function App() {
                       product={product}
                       storeName={settings.storeName}
                       currency={currency}
-                      onSelect={setSelectedProduct}
+                      onSelect={handleOpenProduct}
                       onAddToCart={handleQuickAdd}
                       onBuyNow={(p) => handleBuyNow(p)}
                     />
@@ -836,14 +854,6 @@ export default function App() {
           </div>
         </div>
       </footer>
-
-      <ProductDetailModal
-        product={selectedProduct}
-        currency={currency}
-        onClose={() => setSelectedProduct(null)}
-        onAddToBag={addToBag}
-        onBuyNow={(p, variant, qty) => handleBuyNow(p, variant, qty)}
-      />
 
       <CartDrawer
         open={bagOpen}

@@ -222,7 +222,7 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
   const priceInr = Math.round(Number(p.priceInr));
   const rawMrp = p.mrpInr !== undefined && p.mrpInr !== null && p.mrpInr !== '' ? Math.round(Number(p.mrpInr)) : undefined;
   const availability = p.availability === 'Limited Run' ? 'Limited Run' : 'In Stock';
-  const isDigital = Boolean(p.isDigital);
+  const isDigital = category === 'Gift' && Boolean(p.isDigital);
 
   if (name.length < 2) throw new Error('Product name must be at least 2 characters.');
   if (!VALID_CATEGORIES.has(category)) throw new Error('Please choose a valid category.');

@@ -1,7 +1,7 @@
 import { ShoppingBag, Menu, X } from 'lucide-react';
 import { useState } from 'react';
 
-export type AppView = 'store' | 'checkout' | 'orders' | 'admin';
+export type AppView = 'store' | 'product' | 'checkout' | 'orders' | 'admin';
 
 interface HeaderProps {
   storeName: string;

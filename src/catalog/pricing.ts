@@ -329,7 +329,7 @@ export function computeOrderTotals(
       unitPriceInr,
       quantity: qty,
       lineTotalInr,
-      isDigital: Boolean(product.isDigital),
+      isDigital: Boolean(product.isDigital && product.category === 'Gift'),
     });
   }
 

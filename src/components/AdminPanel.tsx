@@ -573,7 +573,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated, onOrdersUpdated }:
         imageUrl: finalImages[0] || undefined,
         images: finalImages,
         imageAlt: form.name.trim(),
-        isDigital: form.isDigital,
+        isDigital: form.category === 'Gift' && form.isDigital,
       };
 
       if (!authStatus.serverAvailable) {
@@ -597,6 +597,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated, onOrdersUpdated }:
         const hydrated = hydrateProductImages(nextList);
         setProducts(hydrated);
         onCatalogUpdated(hydrated, settings);
+        setImageUrlDraft('');
         setFormOpen(false);
         setNotice({
           type: 'ok',
@@ -1784,15 +1785,17 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated, onOrdersUpdated }:
                 )}
               </div>
 
-              <label className="sm:col-span-2 flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={form.isDigital}
-                  onChange={(e) => setForm({ ...form, isDigital: e.target.checked })}
-                  className="h-4 w-4 rounded border-slate-300 accent-[#1C2B33]"
-                />
-                <span>Digital voucher/gift card only (do NOT check for physical items like watches, dresses, electronics)</span>
-              </label>
+              {form.category === 'Gift' && (
+                <label className="sm:col-span-2 flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={form.isDigital}
+                    onChange={(e) => setForm({ ...form, isDigital: e.target.checked })}
+                    className="h-4 w-4 rounded border-slate-300 accent-[#1C2B33]"
+                  />
+                  <span>Digital gift card / email voucher (no shipping address required)</span>
+                </label>
+              )}
             </div>
 
             <div className="mt-6 flex items-center justify-end gap-3 border-t border-slate-200 pt-4">
