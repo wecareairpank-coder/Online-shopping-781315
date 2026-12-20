@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { ALL_PAYMENT_METHODS, formatInr } from '../catalog/pricing';
+import { ALL_PAYMENT_METHODS, formatInr, getCountryByCode } from '../catalog/pricing';
 import { hydrateProductImages } from '../catalog/products';
 import {
   OrderFulfillmentStatus,
@@ -933,7 +933,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
 
               <div>
                 <label htmlFor="flat-shipping" className="block text-xs font-semibold text-slate-700">
-                  Standard Shipping Fee (INR)
+                  Domestic Shipping Fee (INR)
                 </label>
                 <input
                   id="flat-shipping"
@@ -941,6 +941,41 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                   min={0}
                   value={settings.flatShippingInr}
                   onChange={(e) => setSettings({ ...settings, flatShippingInr: Number(e.target.value) })}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="intl-free-threshold" className="block text-xs font-semibold text-slate-700">
+                  Free Worldwide Shipping Over (INR)
+                </label>
+                <input
+                  id="intl-free-threshold"
+                  type="number"
+                  min={0}
+                  value={settings.freeInternationalShippingThresholdInr ?? 7999}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      freeInternationalShippingThresholdInr: Number(e.target.value),
+                    })
+                  }
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="intl-shipping" className="block text-xs font-semibold text-slate-700">
+                  International Shipping Fee (INR)
+                </label>
+                <input
+                  id="intl-shipping"
+                  type="number"
+                  min={0}
+                  value={settings.internationalShippingInr ?? 999}
+                  onChange={(e) =>
+                    setSettings({ ...settings, internationalShippingInr: Number(e.target.value) })
+                  }
                   className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
                 />
               </div>
@@ -1029,8 +1064,8 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
             <p className="mt-5 rounded-lg bg-slate-50 px-4 py-3 text-xs leading-relaxed text-slate-600 ring-1 ring-slate-200/70">
               Open <strong>Settings → Secrets</strong> (or your hosting provider environment variables) and add{' '}
               <code className="font-mono">RAZORPAY_KEY_ID</code> and{' '}
-              <code className="font-mono">RAZORPAY_KEY_SECRET</code>. Optionally set{' '}
-              <code className="font-mono">ADMIN_PASSWORD</code> there as well.
+              <code className="font-mono">RAZORPAY_KEY_SECRET</code>. To accept foreign cards from outside India, enable{' '}
+              <strong>International Payments</strong> inside your Razorpay Dashboard.
             </p>
           </aside>
         </div>
@@ -1069,7 +1104,10 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                       </td>
                       <td className="px-4 py-3.5">
                         <p className="font-medium text-slate-900">{order.customer.fullName}</p>
-                        <p className="text-xs text-slate-500">{order.customer.email}</p>
+                        <p className="text-xs text-slate-500">
+                          {order.customer.email}
+                          {order.customer.country ? ` · ${getCountryByCode(order.customer.country).name}` : ''}
+                        </p>
                       </td>
                       <td className="px-4 py-3.5 text-xs text-slate-600">
                         {order.paymentMethod}

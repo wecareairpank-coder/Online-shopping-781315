@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { Package } from 'lucide-react';
-import { formatInr } from '../catalog/pricing';
+import { formatMoney } from '../catalog/pricing';
 import { getDiscountPercent, getProductGallery } from '../catalog/products';
-import { Product } from '../types';
+import { CurrencyCode, Product } from '../types';
 
 interface ProductCardProps {
   product: Product;
   storeName: string;
+  currency: CurrencyCode;
   onSelect: (product: Product) => void;
   onAddToCart: (product: Product) => void;
   onBuyNow: (product: Product) => void;
@@ -15,6 +16,7 @@ interface ProductCardProps {
 export function ProductCard({
   product,
   storeName,
+  currency,
   onSelect,
   onAddToCart,
   onBuyNow,
@@ -42,7 +44,7 @@ export function ProductCard({
               </div>
               <div className="space-y-1">
                 <p className="font-display text-xl font-semibold tracking-tight tabular-nums">
-                  {formatInr(product.priceInr)} – {formatInr(5000)}
+                  {formatMoney(product.priceInr, currency)} – {formatMoney(5000, currency)}
                 </p>
                 <p className="text-[11px] text-slate-300">Instant email voucher · No expiry</p>
               </div>
@@ -94,12 +96,14 @@ export function ProductCard({
         <div className="mt-auto pt-4">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span className="font-mono text-base font-semibold text-[#1C2B33] tabular-nums">
-              {product.isDigital ? `From ${formatInr(product.priceInr)}` : formatInr(product.priceInr)}
+              {product.isDigital
+                ? `From ${formatMoney(product.priceInr, currency)}`
+                : formatMoney(product.priceInr, currency)}
             </span>
             {!product.isDigital && product.mrpInr && product.mrpInr > product.priceInr && (
               <>
                 <span className="font-mono text-xs text-slate-400 line-through tabular-nums">
-                  MRP {formatInr(product.mrpInr)}
+                  MRP {formatMoney(product.mrpInr, currency)}
                 </span>
                 {discountPct > 0 && (
                   <span className="text-xs font-bold text-[#C26D0B] tabular-nums">

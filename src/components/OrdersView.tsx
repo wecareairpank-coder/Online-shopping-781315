@@ -1,5 +1,5 @@
 import { ArrowLeft, CheckCircle2, Mail, MessageCircle, Printer, ShoppingBag } from 'lucide-react';
-import { formatInr } from '../catalog/pricing';
+import { formatInr, getCountryByCode } from '../catalog/pricing';
 import { OrderRecord, StoreSettings } from '../types';
 
 interface OrdersViewProps {
@@ -158,6 +158,10 @@ export function OrdersView({
                       <p>
                         {order.customer.city}, {order.customer.state}{' '}
                         <span className="font-mono tabular-nums">{order.customer.pincode}</span>
+                      </p>
+                      <p className="font-medium text-slate-800">
+                        {getCountryByCode(order.customer.country).name}
+                        {order.shippingZone === 'international' ? ' (Worldwide)' : ''}
                       </p>
                     </div>
                   )}

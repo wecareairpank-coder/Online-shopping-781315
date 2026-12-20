@@ -1,14 +1,16 @@
 import { useState } from 'react';
 import { Minus, Package, Plus, ShoppingBag, Tag, Trash2, X } from 'lucide-react';
-import { computeOrderTotals, formatInr } from '../catalog/pricing';
+import { computeOrderTotals, formatMoney, getCountryByCode } from '../catalog/pricing';
 import { getProductById, getUnitPrice } from '../catalog/products';
-import { CartItem, Product, StoreSettings } from '../types';
+import { CartItem, CurrencyCode, Product, StoreSettings } from '../types';
 
 interface CartDrawerProps {
   open: boolean;
   items: CartItem[];
   catalog: Product[];
   settings: StoreSettings;
+  currency: CurrencyCode;
+  country: string;
   appliedPromo: string;
   onApplyPromo: (code: string) => void;
   onClearPromo: () => void;
@@ -23,6 +25,8 @@ export function CartDrawer({
   items,
   catalog,
   settings,
+  currency,
+  country,
   appliedPromo,
   onApplyPromo,
   onClearPromo,
@@ -38,10 +42,11 @@ export function CartDrawer({
 
   const validItems = items.filter((i) => Boolean(getProductById(catalog, i.productId)));
   const totals =
-    validItems.length > 0 ? computeOrderTotals(validItems, catalog, settings, appliedPromo) : null;
+    validItems.length > 0 ? computeOrderTotals(validItems, catalog, settings, appliedPromo, country) : null;
+  const countryMeta = getCountryByCode(country);
   const remainingForFreeShipping =
-    totals && !totals.allDigital && totals.subtotalInr - totals.discountInr < settings.freeShippingThresholdInr
-      ? settings.freeShippingThresholdInr - (totals.subtotalInr - totals.discountInr)
+    totals && !totals.allDigital && totals.subtotalInr - totals.discountInr < totals.freeShippingThresholdInr
+      ? totals.freeShippingThresholdInr - (totals.subtotalInr - totals.discountInr)
       : 0;
 
   const handleApply = () => {
@@ -114,10 +119,12 @@ export function CartDrawer({
               <div className="border-b border-slate-200 bg-[#FFF8EE] px-6 py-2.5 text-xs text-[#6B3E07]">
                 {remainingForFreeShipping > 0 ? (
                   <span>
-                    Add <strong className="font-semibold tabular-nums">{formatInr(remainingForFreeShipping)}</strong> more for free shipping.
+                    Add <strong className="font-semibold tabular-nums">{formatMoney(remainingForFreeShipping, currency)}</strong> more for free {totals.shippingZone === 'international' ? 'worldwide' : ''} shipping to {countryMeta.name}.
                   </span>
                 ) : (
-                  <span className="font-semibold">Free standard shipping unlocked on this order.</span>
+                  <span className="font-semibold">
+                    Free {totals.shippingZone === 'international' ? 'worldwide' : 'standard'} shipping unlocked ({countryMeta.name}).
+                  </span>
                 )}
               </div>
             )}
@@ -187,7 +194,7 @@ export function CartDrawer({
                         </div>
 
                         <span className="font-mono text-sm font-medium text-[#1C2B33] tabular-nums">
-                          {formatInr(unitPrice * item.quantity)}
+                          {formatMoney(unitPrice * item.quantity, currency)}
                         </span>
                       </div>
                     </div>
@@ -246,26 +253,31 @@ export function CartDrawer({
                 <div className="space-y-1.5 text-sm">
                   <div className="flex justify-between text-slate-600">
                     <span>Subtotal</span>
-                    <span className="font-mono tabular-nums">{formatInr(totals.subtotalInr)}</span>
+                    <span className="font-mono tabular-nums">{formatMoney(totals.subtotalInr, currency)}</span>
                   </div>
                   {totals.discountInr > 0 && (
                     <div className="flex justify-between text-emerald-700">
                       <span>Discount ({totals.appliedPromoCode})</span>
                       <span className="font-mono font-medium tabular-nums">
-                        −{formatInr(totals.discountInr)}
+                        −{formatMoney(totals.discountInr, currency)}
                       </span>
                     </div>
                   )}
                   <div className="flex justify-between text-slate-600">
-                    <span>Shipping</span>
+                    <span>Shipping ({totals.shippingZone === 'international' ? 'Worldwide' : countryMeta.name})</span>
                     <span className="font-mono tabular-nums">
-                      {totals.shippingInr === 0 ? 'Free' : formatInr(totals.shippingInr)}
+                      {totals.shippingInr === 0 ? 'Free' : formatMoney(totals.shippingInr, currency)}
                     </span>
                   </div>
                   <div className="flex justify-between border-t border-slate-200 pt-2.5 text-base font-bold text-[#1C2B33]">
                     <span>Total</span>
-                    <span className="font-mono tabular-nums">{formatInr(totals.totalInr)}</span>
+                    <span className="font-mono tabular-nums">{formatMoney(totals.totalInr, currency)}</span>
                   </div>
+                  {currency !== 'INR' && (
+                    <p className="text-[11px] text-slate-500">
+                      Estimated display total · Charged {formatMoney(totals.totalInr, 'INR')} via Razorpay
+                    </p>
+                  )}
                 </div>
 
                 <button

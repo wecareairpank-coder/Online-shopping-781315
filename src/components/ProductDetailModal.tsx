@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Minus, Package, Plus, ShieldCheck, X } from 'lucide-react';
-import { formatInr } from '../catalog/pricing';
+import { formatMoney } from '../catalog/pricing';
 import { getDiscountPercent, getProductGallery, getUnitPrice } from '../catalog/products';
-import { Product } from '../types';
+import { CurrencyCode, Product } from '../types';
 
 interface ProductDetailModalProps {
   product: Product | null;
+  currency: CurrencyCode;
   onClose: () => void;
   onAddToBag: (product: Product, variant: string, quantity: number) => void;
   onBuyNow: (product: Product, variant: string, quantity: number) => void;
@@ -13,6 +14,7 @@ interface ProductDetailModalProps {
 
 export function ProductDetailModal({
   product,
+  currency,
   onClose,
   onAddToBag,
   onBuyNow,
@@ -92,7 +94,7 @@ export function ProductDetailModal({
                   </div>
                   <div className="space-y-1">
                     <p className="font-display text-3xl font-semibold tracking-tight tabular-nums">
-                      {formatInr(unitPrice)}
+                      {formatMoney(unitPrice, currency)}
                     </p>
                     <p className="text-xs text-slate-400">Redeemable storewide · No expiry</p>
                   </div>
@@ -184,12 +186,12 @@ export function ProductDetailModal({
           {/* Selling price + MRP + Discount */}
           <div className="mt-2 flex flex-wrap items-baseline gap-2.5">
             <p className="font-mono text-xl font-semibold text-slate-900 tabular-nums">
-              {formatInr(unitPrice)}
+              {formatMoney(unitPrice, currency)}
             </p>
             {!product.isDigital && product.mrpInr && product.mrpInr > unitPrice && (
               <>
                 <span className="font-mono text-sm text-slate-400 line-through tabular-nums">
-                  MRP {formatInr(product.mrpInr)}
+                  MRP {formatMoney(product.mrpInr, currency)}
                 </span>
                 {discountPct > 0 && (
                   <span className="text-xs font-semibold text-emerald-700 tabular-nums">
@@ -274,7 +276,7 @@ export function ProductDetailModal({
               }}
               className="inline-flex min-h-[44px] cursor-pointer items-center justify-center whitespace-nowrap rounded-lg bg-[#EA8C1E] px-4 py-2.5 text-sm font-semibold text-[#1C2B33] transition-colors hover:bg-[#D97C12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EA8C1E]"
             >
-              Buy — {formatInr(unitPrice * quantity)}
+              Buy — {formatMoney(unitPrice * quantity, currency)}
             </button>
           </div>
 

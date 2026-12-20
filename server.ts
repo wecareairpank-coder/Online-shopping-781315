@@ -166,7 +166,12 @@ function validateItems(raw: unknown): OrderItemInput[] {
   });
 }
 
-function validateCustomer(raw: unknown): { fullName: string; email: string; phone: string } {
+function validateCustomer(raw: unknown): {
+  fullName: string;
+  email: string;
+  phone: string;
+  country: string;
+} {
   if (!raw || typeof raw !== 'object') {
     throw new Error('Customer details are required.');
   }
@@ -174,16 +179,18 @@ function validateCustomer(raw: unknown): { fullName: string; email: string; phon
   const fullName = typeof c.fullName === 'string' ? c.fullName.trim() : '';
   const email = typeof c.email === 'string' ? c.email.trim() : '';
   const phone = typeof c.phone === 'string' ? c.phone.replace(/\D/g, '') : '';
+  const rawCountry = typeof c.country === 'string' ? c.country.trim().toUpperCase().slice(0, 10) : 'IN';
+  const country = /^[A-Z]{2,10}$/.test(rawCountry) ? rawCountry : 'IN';
   if (fullName.length < 2 || fullName.length > 100) {
     throw new Error('Please enter a valid full name.');
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new Error('Please enter a valid email address.');
   }
-  if (phone.length < 10) {
-    throw new Error('Please enter a valid 10-digit mobile number.');
+  if (phone.length < 7 || phone.length > 15) {
+    throw new Error('Please enter a valid phone number (with country code).');
   }
-  return { fullName, email, phone };
+  return { fullName, email, phone, country };
 }
 
 const VALID_CATEGORIES = new Set<Exclude<ProductCategory, 'All'>>([
@@ -365,7 +372,9 @@ app.post('/api/razorpay/create-order', async (req: Request, res: Response) => {
     const items = validateItems(req.body?.items);
     const customer = validateCustomer(req.body?.customer);
     const promoCode = typeof req.body?.promoCode === 'string' ? req.body.promoCode.trim().slice(0, 32) : '';
-    const totals = computeOrderTotals(items, store.products, store.settings, promoCode);
+    const displayCurrency =
+      typeof req.body?.displayCurrency === 'string' ? req.body.displayCurrency.trim().toUpperCase().slice(0, 6) : 'INR';
+    const totals = computeOrderTotals(items, store.products, store.settings, promoCode, customer.country);
     const receipt = `SAIDUL-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
     const creds = getRazorpayCredentials();
@@ -391,6 +400,9 @@ app.post('/api/razorpay/create-order', async (req: Request, res: Response) => {
         notes: {
           customer_name: customer.fullName,
           customer_email: customer.email,
+          country: customer.country,
+          shipping_zone: totals.shippingZone,
+          display_currency: displayCurrency,
           payment_policy: 'PREPAID_ONLY_NO_COD',
           promo_code: totals.appliedPromoCode || 'NONE',
           discount_inr: String(totals.discountInr),
@@ -654,6 +666,8 @@ app.put('/api/admin/settings', requireAdmin, (req: Request, res: Response) => {
       : store.settings.supportWhatsapp;
   const freeThreshold = Math.round(Number(body.freeShippingThresholdInr));
   const flatFee = Math.round(Number(body.flatShippingInr));
+  const intlFee = Math.round(Number(body.internationalShippingInr));
+  const intlFreeThreshold = Math.round(Number(body.freeInternationalShippingThresholdInr));
 
   const rawMethods = Array.isArray(body.enabledPaymentMethods) ? body.enabledPaymentMethods : [];
   const enabledPaymentMethods = rawMethods.filter((m): m is RazorpayMethod =>
@@ -679,9 +693,13 @@ app.put('/api/admin/settings', requireAdmin, (req: Request, res: Response) => {
     supportPhone,
     supportWhatsapp,
     freeShippingThresholdInr:
-      Number.isFinite(freeThreshold) && freeThreshold >= 0 ? Math.min(freeThreshold, 100000) : store.settings.freeShippingThresholdInr,
+      Number.isFinite(freeThreshold) && freeThreshold >= 0 ? Math.min(freeThreshold, 500000) : store.settings.freeShippingThresholdInr,
     flatShippingInr:
-      Number.isFinite(flatFee) && flatFee >= 0 ? Math.min(flatFee, 5000) : store.settings.flatShippingInr,
+      Number.isFinite(flatFee) && flatFee >= 0 ? Math.min(flatFee, 50000) : store.settings.flatShippingInr,
+    internationalShippingInr:
+      Number.isFinite(intlFee) && intlFee >= 0 ? Math.min(intlFee, 50000) : store.settings.internationalShippingInr,
+    freeInternationalShippingThresholdInr:
+      Number.isFinite(intlFreeThreshold) && intlFreeThreshold >= 0 ? Math.min(intlFreeThreshold, 500000) : store.settings.freeInternationalShippingThresholdInr,
     enabledPaymentMethods,
     promoCode,
     promoDiscountPercent,

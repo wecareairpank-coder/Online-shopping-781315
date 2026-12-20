@@ -93,7 +93,8 @@ export async function fetchRazorpayConfig(): Promise<RazorpayConfigStatus> {
 export async function createServerRazorpayOrder(
   items: CartItem[],
   customer: CustomerDetails,
-  promoCode?: string
+  promoCode?: string,
+  displayCurrency = 'INR'
 ): Promise<{
   ok: true;
   keyId: string;
@@ -105,7 +106,7 @@ export async function createServerRazorpayOrder(
   const res = await fetch('./api/razorpay/create-order', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ items, customer, promoCode: promoCode || '' }),
+    body: JSON.stringify({ items, customer, promoCode: promoCode || '', displayCurrency }),
   });
 
   const contentType = res.headers.get('content-type') || '';

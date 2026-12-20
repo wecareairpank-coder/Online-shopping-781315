@@ -1,4 +1,4 @@
-import type { Product, RazorpayMethod, StoreSettings } from '../types';
+import type { CurrencyCode, Product, RazorpayMethod, StoreSettings } from '../types';
 
 export const CURRENCY_CODE = 'INR' as const;
 
@@ -9,6 +9,101 @@ export const ALL_PAYMENT_METHODS: RazorpayMethod[] = [
   'Wallet',
 ];
 
+export interface CurrencyMeta {
+  code: CurrencyCode;
+  label: string;
+  symbol: string;
+  locale: string;
+  /** Units of this currency per 1 INR (reference display rate). */
+  rateFromInr: number;
+  decimals: number;
+}
+
+export const SUPPORTED_CURRENCIES: CurrencyMeta[] = [
+  { code: 'INR', label: 'INR (₹)', symbol: '₹', locale: 'en-IN', rateFromInr: 1, decimals: 0 },
+  { code: 'USD', label: 'USD ($)', symbol: '$', locale: 'en-US', rateFromInr: 0.0119, decimals: 2 },
+  { code: 'BDT', label: 'BDT (৳)', symbol: '৳', locale: 'en-BD', rateFromInr: 1.43, decimals: 0 },
+  { code: 'GBP', label: 'GBP (£)', symbol: '£', locale: 'en-GB', rateFromInr: 0.0094, decimals: 2 },
+  { code: 'EUR', label: 'EUR (€)', symbol: '€', locale: 'en-IE', rateFromInr: 0.011, decimals: 2 },
+  { code: 'AED', label: 'AED', symbol: 'AED', locale: 'en-AE', rateFromInr: 0.0437, decimals: 2 },
+  { code: 'SAR', label: 'SAR', symbol: 'SAR', locale: 'en-SA', rateFromInr: 0.0447, decimals: 2 },
+  { code: 'CAD', label: 'CAD ($)', symbol: 'CA$', locale: 'en-CA', rateFromInr: 0.0165, decimals: 2 },
+  { code: 'AUD', label: 'AUD ($)', symbol: 'A$', locale: 'en-AU', rateFromInr: 0.0182, decimals: 2 },
+  { code: 'SGD', label: 'SGD ($)', symbol: 'S$', locale: 'en-SG', rateFromInr: 0.016, decimals: 2 },
+];
+
+export interface CountryOption {
+  code: string;
+  name: string;
+  dialCode: string;
+  currency: CurrencyCode;
+}
+
+export const COUNTRIES: CountryOption[] = [
+  { code: 'IN', name: 'India', dialCode: '+91', currency: 'INR' },
+  { code: 'BD', name: 'Bangladesh', dialCode: '+880', currency: 'BDT' },
+  { code: 'US', name: 'United States', dialCode: '+1', currency: 'USD' },
+  { code: 'GB', name: 'United Kingdom', dialCode: '+44', currency: 'GBP' },
+  { code: 'AE', name: 'United Arab Emirates', dialCode: '+971', currency: 'AED' },
+  { code: 'SA', name: 'Saudi Arabia', dialCode: '+966', currency: 'SAR' },
+  { code: 'CA', name: 'Canada', dialCode: '+1', currency: 'CAD' },
+  { code: 'AU', name: 'Australia', dialCode: '+61', currency: 'AUD' },
+  { code: 'SG', name: 'Singapore', dialCode: '+65', currency: 'SGD' },
+  { code: 'DE', name: 'Germany', dialCode: '+49', currency: 'EUR' },
+  { code: 'FR', name: 'France', dialCode: '+33', currency: 'EUR' },
+  { code: 'IT', name: 'Italy', dialCode: '+39', currency: 'EUR' },
+  { code: 'ES', name: 'Spain', dialCode: '+34', currency: 'EUR' },
+  { code: 'NL', name: 'Netherlands', dialCode: '+31', currency: 'EUR' },
+  { code: 'QA', name: 'Qatar', dialCode: '+974', currency: 'USD' },
+  { code: 'KW', name: 'Kuwait', dialCode: '+965', currency: 'USD' },
+  { code: 'OM', name: 'Oman', dialCode: '+968', currency: 'USD' },
+  { code: 'BH', name: 'Bahrain', dialCode: '+973', currency: 'USD' },
+  { code: 'MY', name: 'Malaysia', dialCode: '+60', currency: 'USD' },
+  { code: 'JP', name: 'Japan', dialCode: '+81', currency: 'USD' },
+  { code: 'KR', name: 'South Korea', dialCode: '+82', currency: 'USD' },
+  { code: 'NZ', name: 'New Zealand', dialCode: '+64', currency: 'AUD' },
+  { code: 'ZA', name: 'South Africa', dialCode: '+27', currency: 'USD' },
+  { code: 'NP', name: 'Nepal', dialCode: '+977', currency: 'INR' },
+  { code: 'LK', name: 'Sri Lanka', dialCode: '+94', currency: 'USD' },
+  { code: 'PK', name: 'Pakistan', dialCode: '+92', currency: 'USD' },
+  { code: 'ID', name: 'Indonesia', dialCode: '+62', currency: 'USD' },
+  { code: 'PH', name: 'Philippines', dialCode: '+63', currency: 'USD' },
+  { code: 'TH', name: 'Thailand', dialCode: '+66', currency: 'USD' },
+  { code: 'TR', name: 'Turkey', dialCode: '+90', currency: 'USD' },
+  { code: 'BR', name: 'Brazil', dialCode: '+55', currency: 'USD' },
+  { code: 'MX', name: 'Mexico', dialCode: '+52', currency: 'USD' },
+  { code: 'NG', name: 'Nigeria', dialCode: '+234', currency: 'USD' },
+  { code: 'KE', name: 'Kenya', dialCode: '+254', currency: 'USD' },
+  { code: 'EG', name: 'Egypt', dialCode: '+20', currency: 'USD' },
+  { code: 'OTHER', name: 'Other Country (Worldwide)', dialCode: '+', currency: 'USD' },
+];
+
+export function getCurrencyMeta(code: CurrencyCode = 'INR'): CurrencyMeta {
+  return SUPPORTED_CURRENCIES.find((c) => c.code === code) || SUPPORTED_CURRENCIES[0];
+}
+
+export function getCountryByCode(code?: string): CountryOption {
+  const upper = (code || 'IN').toUpperCase();
+  return COUNTRIES.find((c) => c.code === upper) || COUNTRIES[0];
+}
+
+export function formatMoney(amountInr: number, currency: CurrencyCode = 'INR'): string {
+  const meta = getCurrencyMeta(currency);
+  const safeInr = Number.isFinite(amountInr) ? amountInr : 0;
+  const converted = currency === 'INR' ? safeInr : safeInr * meta.rateFromInr;
+  try {
+    return new Intl.NumberFormat(meta.locale, {
+      style: 'currency',
+      currency: meta.code,
+      minimumFractionDigits: meta.decimals,
+      maximumFractionDigits: meta.decimals,
+    }).format(converted);
+  } catch {
+    const rounded = meta.decimals > 0 ? converted.toFixed(meta.decimals) : String(Math.round(converted));
+    return `${meta.symbol} ${rounded}`;
+  }
+}
+
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   storeName: 'Saidul Store',
   supportEmail: 'support@saidulstore.in',
@@ -16,6 +111,8 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   supportWhatsapp: '919876543210',
   freeShippingThresholdInr: 1999,
   flatShippingInr: 99,
+  internationalShippingInr: 999,
+  freeInternationalShippingThresholdInr: 7999,
   enabledPaymentMethods: [...ALL_PAYMENT_METHODS],
   promoCode: 'SAIDUL10',
   promoDiscountPercent: 10,
@@ -164,12 +261,7 @@ export function isSafeImageUrl(url: unknown): boolean {
 }
 
 export function formatInr(amount: number): string {
-  const safe = Number.isFinite(amount) ? Math.round(amount) : 0;
-  return new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: CURRENCY_CODE,
-    maximumFractionDigits: 0,
-  }).format(safe);
+  return formatMoney(amount, 'INR');
 }
 
 export interface ComputedOrderTotals {
@@ -186,6 +278,8 @@ export interface ComputedOrderTotals {
   appliedPromoCode: string;
   discountInr: number;
   shippingInr: number;
+  shippingZone: 'domestic' | 'international' | 'digital';
+  freeShippingThresholdInr: number;
   totalInr: number;
   totalPaise: number;
   allDigital: boolean;
@@ -195,7 +289,8 @@ export function computeOrderTotals(
   items: OrderItemInput[],
   catalog: Product[],
   settings: StoreSettings,
-  promoCodeInput?: string
+  promoCodeInput?: string,
+  countryCode = 'IN'
 ): ComputedOrderTotals {
   const lineItems: ComputedOrderTotals['lineItems'] = [];
   let subtotalInr = 0;
@@ -247,12 +342,30 @@ export function computeOrderTotals(
 
   const discountedSubtotal = Math.max(0, subtotalInr - discountInr);
   const allDigital = lineItems.every((line) => line.isDigital);
-  const threshold = Number.isFinite(settings.freeShippingThresholdInr)
-    ? Math.max(0, settings.freeShippingThresholdInr)
-    : 0;
-  const flatShipping = Number.isFinite(settings.flatShippingInr)
-    ? Math.max(0, settings.flatShippingInr)
-    : 0;
+  const isDomestic = (countryCode || 'IN').toUpperCase() === 'IN';
+
+  const threshold = isDomestic
+    ? Number.isFinite(settings.freeShippingThresholdInr)
+      ? Math.max(0, settings.freeShippingThresholdInr)
+      : 0
+    : Number.isFinite(settings.freeInternationalShippingThresholdInr)
+      ? Math.max(0, settings.freeInternationalShippingThresholdInr)
+      : 7999;
+
+  const flatShipping = isDomestic
+    ? Number.isFinite(settings.flatShippingInr)
+      ? Math.max(0, settings.flatShippingInr)
+      : 0
+    : Number.isFinite(settings.internationalShippingInr)
+      ? Math.max(0, settings.internationalShippingInr)
+      : 999;
+
+  const shippingZone: ComputedOrderTotals['shippingZone'] = allDigital
+    ? 'digital'
+    : isDomestic
+      ? 'domestic'
+      : 'international';
+
   const shippingInr = allDigital || discountedSubtotal >= threshold ? 0 : flatShipping;
   const totalInr = Math.max(1, Math.round(discountedSubtotal + shippingInr));
 
@@ -262,6 +375,8 @@ export function computeOrderTotals(
     appliedPromoCode,
     discountInr,
     shippingInr,
+    shippingZone,
+    freeShippingThresholdInr: threshold,
     totalInr,
     totalPaise: totalInr * 100,
     allDigital,

@@ -1,5 +1,6 @@
 export type ProductCategory = 'All' | 'Audio' | 'Desk' | 'Carry' | 'Home' | 'Gift';
 export type RazorpayMethod = 'UPI' | 'Card' | 'Net Banking' | 'Wallet';
+export type CurrencyCode = 'INR' | 'USD' | 'EUR' | 'GBP' | 'AED' | 'BDT' | 'CAD' | 'AUD' | 'SGD' | 'SAR';
 
 export interface Product {
   id: string;
@@ -26,6 +27,8 @@ export interface StoreSettings {
   supportWhatsapp?: string;
   freeShippingThresholdInr: number;
   flatShippingInr: number;
+  internationalShippingInr: number;
+  freeInternationalShippingThresholdInr: number;
   enabledPaymentMethods: RazorpayMethod[];
   promoCode: string;
   promoDiscountPercent: number;
@@ -42,6 +45,7 @@ export interface CustomerDetails {
   fullName: string;
   email: string;
   phone: string;
+  country: string;
   address: string;
   city: string;
   state: string;
@@ -60,6 +64,7 @@ export interface OrderRecord {
   mode: 'live' | 'preview';
   createdAt: string;
   customer: CustomerDetails;
+  displayCurrency?: CurrencyCode;
   items: Array<{
     productId: string;
     name: string;
@@ -72,5 +77,6 @@ export interface OrderRecord {
   promoCode?: string;
   discountInr?: number;
   shippingInr: number;
+  shippingZone?: 'domestic' | 'international' | 'digital';
   totalInr: number;
 }

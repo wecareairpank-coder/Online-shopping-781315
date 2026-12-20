@@ -10,10 +10,16 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { computeOrderTotals, formatInr } from '../catalog/pricing';
+import {
+  computeOrderTotals,
+  COUNTRIES,
+  formatMoney,
+  getCountryByCode,
+} from '../catalog/pricing';
 import { getProductById } from '../catalog/products';
 import {
   CartItem,
+  CurrencyCode,
   CustomerDetails,
   OrderRecord,
   Product,
@@ -33,6 +39,9 @@ interface CheckoutViewProps {
   items: CartItem[];
   catalog: Product[];
   settings: StoreSettings;
+  currency: CurrencyCode;
+  country: string;
+  onCountryChange: (countryCode: string) => void;
   appliedPromo: string;
   onApplyPromo: (code: string) => void;
   onClearPromo: () => void;
@@ -60,8 +69,8 @@ const INDIAN_STATES = [
 ];
 
 const PAYMENT_METHOD_META: Array<{ id: RazorpayMethod; label: string; detail: string; icon: typeof Smartphone }> = [
-  { id: 'UPI', label: 'UPI', detail: 'GPay, PhonePe, Paytm, BHIM', icon: Smartphone },
-  { id: 'Card', label: 'Card', detail: 'Visa, Mastercard, RuPay', icon: CreditCard },
+  { id: 'Card', label: 'Card', detail: 'Visa, Mastercard, Amex (Global & India)', icon: CreditCard },
+  { id: 'UPI', label: 'UPI', detail: 'GPay, PhonePe, Paytm, BHIM (India)', icon: Smartphone },
   { id: 'Net Banking', label: 'Net Banking', detail: '50+ Indian banks', icon: Building2 },
   { id: 'Wallet', label: 'Wallet', detail: 'Paytm, Mobikwik, Freecharge', icon: Wallet },
 ];
@@ -70,6 +79,9 @@ export function CheckoutView({
   items,
   catalog,
   settings,
+  currency,
+  country,
+  onCountryChange,
   appliedPromo,
   onApplyPromo,
   onClearPromo,
@@ -85,9 +97,10 @@ export function CheckoutView({
     fullName: '',
     email: '',
     phone: '',
+    country: country || 'IN',
     address: '',
     city: '',
-    state: 'West Bengal',
+    state: country === 'IN' ? 'West Bengal' : '',
     pincode: '',
   });
   const [selectedMethod, setSelectedMethod] = useState<RazorpayMethod>(availableMethods[0].id);
@@ -98,6 +111,17 @@ export function CheckoutView({
   const [config, setConfig] = useState<RazorpayConfigStatus>({ mode: 'preview', keyId: null });
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
   const [previewMethod, setPreviewMethod] = useState<RazorpayMethod>(availableMethods[0].id);
+
+  useEffect(() => {
+    setCustomer((prev) => {
+      if (prev.country === country) return prev;
+      return {
+        ...prev,
+        country,
+        state: country === 'IN' ? 'West Bengal' : '',
+      };
+    });
+  }, [country]);
 
   useEffect(() => {
     setPromoInput(appliedPromo || '');
@@ -139,7 +163,9 @@ export function CheckoutView({
     );
   }
 
-  const totals = computeOrderTotals(validItems, catalog, settings, appliedPromo);
+  const activeCountryMeta = getCountryByCode(customer.country);
+  const isIndia = activeCountryMeta.code === 'IN';
+  const totals = computeOrderTotals(validItems, catalog, settings, appliedPromo, customer.country);
 
   const handleApplyPromo = () => {
     const clean = promoInput.trim().toUpperCase();
@@ -165,11 +191,20 @@ export function CheckoutView({
       return 'Please enter a valid email address for your receipt.';
     }
     const digits = customer.phone.replace(/\D/g, '');
-    if (digits.length !== 10) return 'Please enter a valid 10-digit mobile number.';
+    if (digits.length < 7 || digits.length > 15) {
+      return 'Please enter a valid phone number (include country code for international orders).';
+    }
     if (!totals.allDigital) {
       if (customer.address.trim().length < 5) return 'Please enter your full delivery address.';
       if (customer.city.trim().length < 2) return 'Please enter your city.';
-      if (!/^\d{6}$/.test(customer.pincode.trim())) return 'Please enter a valid 6-digit PIN code.';
+      if (customer.state.trim().length < 2) {
+        return isIndia ? 'Please select your state.' : 'Please enter your state, province, or region.';
+      }
+      if (isIndia) {
+        if (!/^\d{6}$/.test(customer.pincode.trim())) return 'Please enter a valid 6-digit PIN code.';
+      } else if (customer.pincode.trim().length < 3 || customer.pincode.trim().length > 12) {
+        return 'Please enter a valid Postal / ZIP code.';
+      }
     }
     return null;
   };
@@ -195,13 +230,18 @@ export function CheckoutView({
         ...customer,
         fullName: customer.fullName.trim(),
         email: customer.email.trim(),
-        phone: customer.phone.replace(/\D/g, ''),
+        phone: customer.phone.replace(/[^\d+]/g, ''),
+        country: activeCountryMeta.code,
+        state: customer.state.trim(),
+        pincode: customer.pincode.trim(),
       },
+      displayCurrency: currency,
       items: totals.lineItems,
       subtotalInr: totals.subtotalInr,
       promoCode: totals.appliedPromoCode || undefined,
       discountInr: totals.discountInr,
       shippingInr: totals.shippingInr,
+      shippingZone: totals.shippingZone,
       totalInr: totals.totalInr,
     };
     fetch('./api/orders/record', {
@@ -228,7 +268,12 @@ export function CheckoutView({
 
     try {
       if (config.mode === 'live-server') {
-        const orderRes = await createServerRazorpayOrder(validItems, customer, totals.appliedPromoCode || '');
+        const orderRes = await createServerRazorpayOrder(
+          validItems,
+          customer,
+          totals.appliedPromoCode || '',
+          currency
+        );
         if (!orderRes.ok) {
           setErrorMsg(orderRes.error);
           setSubmitting(false);
@@ -373,6 +418,32 @@ export function CheckoutView({
             </h2>
             <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2">
+                <label htmlFor="country" className="block text-xs font-semibold text-slate-700">
+                  Country / Region
+                </label>
+                <select
+                  id="country"
+                  value={customer.country}
+                  onChange={(e) => {
+                    const nextCode = e.target.value;
+                    onCountryChange(nextCode);
+                    setCustomer((c) => ({
+                      ...c,
+                      country: nextCode,
+                      state: nextCode === 'IN' ? 'West Bengal' : '',
+                    }));
+                  }}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                >
+                  {COUNTRIES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.name} ({c.dialCode})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-2">
                 <label htmlFor="fullName" className="block text-xs font-semibold text-slate-700">
                   Full Name
                 </label>
@@ -404,16 +475,16 @@ export function CheckoutView({
 
               <div>
                 <label htmlFor="phone" className="block text-xs font-semibold text-slate-700">
-                  Mobile Number (India)
+                  Phone Number ({activeCountryMeta.dialCode})
                 </label>
                 <input
                   id="phone"
                   type="tel"
                   required
-                  inputMode="numeric"
+                  inputMode="tel"
                   value={customer.phone}
                   onChange={(e) => setCustomer((c) => ({ ...c, phone: e.target.value }))}
-                  placeholder="9876543210"
+                  placeholder={`${activeCountryMeta.dialCode} 9876543210`}
                   className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 tabular-nums placeholder:text-slate-400 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
                 />
               </div>
@@ -422,7 +493,7 @@ export function CheckoutView({
                 <>
                   <div className="sm:col-span-2">
                     <label htmlFor="address" className="block text-xs font-semibold text-slate-700">
-                      Street Address &amp; Landmark
+                      Street Address &amp; Apartment
                     </label>
                     <input
                       id="address"
@@ -430,7 +501,7 @@ export function CheckoutView({
                       required
                       value={customer.address}
                       onChange={(e) => setCustomer((c) => ({ ...c, address: e.target.value }))}
-                      placeholder="14 Park Street, Flat 3B"
+                      placeholder={isIndia ? '14 Park Street, Flat 3B' : '221B Baker Street, Apt 4'}
                       className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
                     />
                   </div>
@@ -445,7 +516,7 @@ export function CheckoutView({
                       required
                       value={customer.city}
                       onChange={(e) => setCustomer((c) => ({ ...c, city: e.target.value }))}
-                      placeholder="Kolkata"
+                      placeholder={isIndia ? 'Kolkata' : 'London / Dhaka / New York'}
                       className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
                     />
                   </div>
@@ -453,36 +524,50 @@ export function CheckoutView({
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label htmlFor="state" className="block text-xs font-semibold text-slate-700">
-                        State
+                        {isIndia ? 'State' : 'State / Region'}
                       </label>
-                      <select
-                        id="state"
-                        value={customer.state}
-                        onChange={(e) => setCustomer((c) => ({ ...c, state: e.target.value }))}
-                        className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
-                      >
-                        {INDIAN_STATES.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
+                      {isIndia ? (
+                        <select
+                          id="state"
+                          value={customer.state}
+                          onChange={(e) => setCustomer((c) => ({ ...c, state: e.target.value }))}
+                          className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                        >
+                          {INDIAN_STATES.map((s) => (
+                            <option key={s} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          id="state"
+                          type="text"
+                          required
+                          value={customer.state}
+                          onChange={(e) => setCustomer((c) => ({ ...c, state: e.target.value }))}
+                          placeholder="Province / State"
+                          className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                        />
+                      )}
                     </div>
                     <div>
                       <label htmlFor="pincode" className="block text-xs font-semibold text-slate-700">
-                        PIN Code
+                        {isIndia ? 'PIN Code' : 'Postal / ZIP'}
                       </label>
                       <input
                         id="pincode"
                         type="text"
                         required
-                        inputMode="numeric"
-                        maxLength={6}
+                        maxLength={12}
                         value={customer.pincode}
                         onChange={(e) =>
-                          setCustomer((c) => ({ ...c, pincode: e.target.value.replace(/\D/g, '') }))
+                          setCustomer((c) => ({
+                            ...c,
+                            pincode: isIndia ? e.target.value.replace(/\D/g, '').slice(0, 6) : e.target.value,
+                          }))
                         }
-                        placeholder="700016"
+                        placeholder={isIndia ? '700016' : 'SW1A 1AA'}
                         className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 tabular-nums placeholder:text-slate-400 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
                       />
                     </div>
@@ -557,7 +642,7 @@ export function CheckoutView({
                     </p>
                   </div>
                   <span className="font-mono font-medium text-[#1C2B33] tabular-nums">
-                    {formatInr(line.lineTotalInr)}
+                    {formatMoney(line.lineTotalInr, currency)}
                   </span>
                 </li>
               ))}
@@ -623,20 +708,22 @@ export function CheckoutView({
             <dl className="mt-4 space-y-2 border-t border-slate-200 pt-4 text-sm">
               <div className="flex justify-between text-slate-600">
                 <dt>Subtotal</dt>
-                <dd className="font-mono tabular-nums">{formatInr(totals.subtotalInr)}</dd>
+                <dd className="font-mono tabular-nums">{formatMoney(totals.subtotalInr, currency)}</dd>
               </div>
               {totals.discountInr > 0 && (
                 <div className="flex justify-between text-emerald-700">
                   <dt>Promo discount ({totals.appliedPromoCode})</dt>
                   <dd className="font-mono font-semibold tabular-nums">
-                    −{formatInr(totals.discountInr)}
+                    −{formatMoney(totals.discountInr, currency)}
                   </dd>
                 </div>
               )}
               <div className="flex justify-between text-slate-600">
-                <dt>Shipping</dt>
+                <dt>
+                  Shipping ({totals.shippingZone === 'international' ? 'Worldwide' : totals.shippingZone === 'digital' ? 'Digital' : 'India'})
+                </dt>
                 <dd className="font-mono tabular-nums">
-                  {totals.shippingInr === 0 ? 'Free' : formatInr(totals.shippingInr)}
+                  {totals.shippingInr === 0 ? 'Free' : formatMoney(totals.shippingInr, currency)}
                 </dd>
               </div>
               <div className="flex justify-between text-slate-600">
@@ -645,9 +732,16 @@ export function CheckoutView({
               </div>
               <div className="flex justify-between border-t border-slate-200 pt-3 text-base font-bold text-[#1C2B33]">
                 <dt>Total payable</dt>
-                <dd className="font-mono tabular-nums">{formatInr(totals.totalInr)}</dd>
+                <dd className="font-mono tabular-nums">{formatMoney(totals.totalInr, currency)}</dd>
               </div>
             </dl>
+
+            {currency !== 'INR' && (
+              <p className="mt-2.5 rounded-lg bg-slate-50 px-3 py-2 text-[11px] leading-relaxed text-slate-600 ring-1 ring-slate-200/80">
+                Display estimate in <strong>{currency}</strong>. Razorpay settles international cards in{' '}
+                <strong className="font-mono">{formatMoney(totals.totalInr, 'INR')}</strong> — your bank converts automatically.
+              </p>
+            )}
 
             {errorMsg && (
               <p
@@ -667,12 +761,12 @@ export function CheckoutView({
               <span>
                 {submitting
                   ? 'Opening Razorpay...'
-                  : `Pay ${formatInr(totals.totalInr)} with Razorpay`}
+                  : `Pay ${formatMoney(totals.totalInr, currency)} with Razorpay`}
               </span>
             </button>
 
             <p className="mt-3 text-center text-[11px] text-slate-500">
-              Prepaid Razorpay checkout only · No Cash on Delivery
+              Worldwide prepaid Razorpay checkout · No Cash on Delivery
             </p>
           </div>
         </aside>
@@ -695,7 +789,7 @@ export function CheckoutView({
                 <p className="text-xs font-medium text-[#F5B041]">Razorpay Checkout Preview</p>
                 <p className="mt-0.5 font-display text-lg font-semibold">{settings.storeName}</p>
                 <p className="mt-1 font-mono text-2xl font-medium tabular-nums">
-                  {formatInr(totals.totalInr)}
+                  {formatMoney(totals.totalInr, currency)}
                 </p>
               </div>
               <button
@@ -738,12 +832,16 @@ export function CheckoutView({
                 {totals.discountInr > 0 && (
                   <div className="flex justify-between text-emerald-700">
                     <span>Promo ({totals.appliedPromoCode})</span>
-                    <span className="font-mono font-semibold tabular-nums">−{formatInr(totals.discountInr)}</span>
+                    <span className="font-mono font-semibold tabular-nums">−{formatMoney(totals.discountInr, currency)}</span>
                   </div>
                 )}
                 <div className="flex justify-between">
                   <span>Customer</span>
                   <span className="font-medium text-slate-900">{customer.fullName}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Destination</span>
+                  <span className="font-medium text-slate-900">{activeCountryMeta.name}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Contact</span>
@@ -756,7 +854,7 @@ export function CheckoutView({
                 onClick={confirmPreviewPayment}
                 className="mt-5 flex min-h-[46px] w-full cursor-pointer items-center justify-center rounded-full bg-[#1C2B33] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24]"
               >
-                Complete Preview Payment ({formatInr(totals.totalInr)})
+                Complete Preview Payment ({formatMoney(totals.totalInr, currency)})
               </button>
             </div>
           </div>

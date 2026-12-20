@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Copy,
   CreditCard,
+  Globe,
   Mail,
   MessageCircle,
   RotateCcw,
@@ -20,13 +21,21 @@ import { AppView, Header } from './components/Header';
 import { OrdersView } from './components/OrdersView';
 import { ProductCard } from './components/ProductCard';
 import { ProductDetailModal } from './components/ProductDetailModal';
-import { DEFAULT_STORE_SETTINGS, formatInr } from './catalog/pricing';
+import {
+  COUNTRIES,
+  DEFAULT_STORE_SETTINGS,
+  formatMoney,
+  getCountryByCode,
+  SUPPORTED_CURRENCIES,
+} from './catalog/pricing';
 import { HERO_POSTER, hydrateProductImages, PRODUCTS } from './catalog/products';
-import { CartItem, OrderRecord, Product, ProductCategory, StoreSettings } from './types';
+import { CartItem, CurrencyCode, OrderRecord, Product, ProductCategory, StoreSettings } from './types';
 
 const CART_STORAGE_KEY = 'saidul_store_cart_v1';
 const ORDERS_STORAGE_KEY = 'saidul_store_orders_v1';
 const PROMO_STORAGE_KEY = 'saidul_store_promo_v1';
+const COUNTRY_STORAGE_KEY = 'saidul_store_country_v1';
+const CURRENCY_STORAGE_KEY = 'saidul_store_currency_v1';
 
 const CATEGORIES: ProductCategory[] = ['All', 'Audio', 'Desk', 'Carry', 'Home', 'Gift'];
 
@@ -50,6 +59,12 @@ export default function App() {
   );
   const [appliedPromo, setAppliedPromo] = useState<string>(() =>
     readStorage<string>(PROMO_STORAGE_KEY, '')
+  );
+  const [country, setCountry] = useState<string>(() =>
+    readStorage<string>(COUNTRY_STORAGE_KEY, 'IN')
+  );
+  const [currency, setCurrency] = useState<CurrencyCode>(() =>
+    readStorage<CurrencyCode>(CURRENCY_STORAGE_KEY, 'INR')
   );
   const [bagOpen, setBagOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
@@ -120,6 +135,22 @@ export default function App() {
       // ignore storage errors
     }
   }, [appliedPromo]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(COUNTRY_STORAGE_KEY, JSON.stringify(country));
+    } catch {
+      // ignore storage errors
+    }
+  }, [country]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CURRENCY_STORAGE_KEY, JSON.stringify(currency));
+    } catch {
+      // ignore storage errors
+    }
+  }, [currency]);
 
   useEffect(() => {
     if (!toastMsg) return;
@@ -252,6 +283,13 @@ export default function App() {
   };
 
   const whatsappDigits = (settings.supportWhatsapp || '').replace(/\D/g, '');
+  const activeCountryMeta = getCountryByCode(country);
+
+  const handleCountryChange = (nextCode: string) => {
+    setCountry(nextCode);
+    const meta = getCountryByCode(nextCode);
+    setCurrency(meta.currency);
+  };
 
   return (
     <div className="flex min-h-screen flex-col bg-[#FAFAFA] text-[#1C2B33]">
@@ -263,6 +301,48 @@ export default function App() {
         onNavigate={handleNavigate}
         onOpenBag={() => setBagOpen(true)}
       />
+
+      {/* Sleek Worldwide Country & Currency Bar */}
+      <div className="border-b border-slate-200 bg-white print:hidden">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs text-slate-600 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-1.5 font-medium text-[#1C2B33]">
+            <Globe className="h-3.5 w-3.5 text-[#EA8C1E]" aria-hidden="true" />
+            <span>Worldwide shipping to {activeCountryMeta.name === 'Other Country (Worldwide)' ? 'all countries' : `${activeCountryMeta.name} & worldwide`}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <label htmlFor="global-country" className="sr-only">
+              Ship to country
+            </label>
+            <select
+              id="global-country"
+              value={country}
+              onChange={(e) => handleCountryChange(e.target.value)}
+              className="h-8 max-w-[155px] cursor-pointer rounded-md border border-slate-200 bg-slate-50 px-2 text-xs font-medium text-[#1C2B33] focus:border-[#EA8C1E] focus:outline-none"
+            >
+              {COUNTRIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <label htmlFor="global-currency" className="sr-only">
+              Display currency
+            </label>
+            <select
+              id="global-currency"
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
+              className="h-8 cursor-pointer rounded-md border border-slate-200 bg-slate-50 px-2 text-xs font-semibold text-[#1C2B33] focus:border-[#EA8C1E] focus:outline-none"
+            >
+              {SUPPORTED_CURRENCIES.map((cur) => (
+                <option key={cur.code} value={cur.code}>
+                  {cur.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
 
       <main className="flex-1">
         {view === 'admin' ? (
@@ -278,6 +358,9 @@ export default function App() {
             items={cart}
             catalog={catalog}
             settings={settings}
+            currency={currency}
+            country={country}
+            onCountryChange={handleCountryChange}
             appliedPromo={appliedPromo}
             onApplyPromo={setAppliedPromo}
             onClearPromo={() => setAppliedPromo('')}
@@ -321,7 +404,7 @@ export default function App() {
                     {settings.storeName}
                   </h1>
                   <p className="mt-3 max-w-md text-sm leading-relaxed text-slate-200 sm:text-[15px]">
-                    Everyday audio, desk lighting, carry, and essentials — curated for quality and shipped fast across India.
+                    Everyday audio, desk lighting, carry, and essentials — shipped worldwide with prepaid Razorpay checkout.
                   </p>
                   <div className="mt-5 flex flex-wrap items-center gap-3">
                     <button
@@ -398,7 +481,7 @@ export default function App() {
                       <p className="mt-2 text-center text-xs text-slate-500">
                         {appliedPromo === activePromoCode
                           ? `Code ${activePromoCode} is active in your bag.`
-                          : `Prepaid Razorpay orders only · Free shipping over ${formatInr(settings.freeShippingThresholdInr)}`}
+                          : `Prepaid Razorpay orders · Free ${country === 'IN' ? 'domestic' : 'worldwide'} shipping over ${formatMoney(country === 'IN' ? settings.freeShippingThresholdInr : settings.freeInternationalShippingThresholdInr, currency)}`}
                       </p>
                     </div>
                   </div>
@@ -518,6 +601,7 @@ export default function App() {
                       key={product.id}
                       product={product}
                       storeName={settings.storeName}
+                      currency={currency}
                       onSelect={setSelectedProduct}
                       onAddToCart={handleQuickAdd}
                       onBuyNow={(p) => handleBuyNow(p)}
@@ -545,10 +629,10 @@ export default function App() {
                 <div className="py-7 md:px-8">
                   <Truck className="h-5 w-5 text-[#EA8C1E]" aria-hidden="true" />
                   <h3 className="mt-3 font-display text-lg font-semibold text-[#1C2B33]">
-                    Fast India-Wide Dispatch
+                    Worldwide Express Dispatch
                   </h3>
                   <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-                    Confirmed orders leave our warehouse the next business day. Free standard delivery above {formatInr(settings.freeShippingThresholdInr)}.
+                    Shipping to India and international destinations worldwide. Free shipping above {formatMoney(country === 'IN' ? settings.freeShippingThresholdInr : settings.freeInternationalShippingThresholdInr, currency)}.
                   </p>
                 </div>
                 <div className="py-7 md:pl-8">
@@ -658,6 +742,7 @@ export default function App() {
 
       <ProductDetailModal
         product={selectedProduct}
+        currency={currency}
         onClose={() => setSelectedProduct(null)}
         onAddToBag={addToBag}
         onBuyNow={(p, variant, qty) => handleBuyNow(p, variant, qty)}
@@ -668,6 +753,8 @@ export default function App() {
         items={cart}
         catalog={catalog}
         settings={settings}
+        currency={currency}
+        country={country}
         appliedPromo={appliedPromo}
         onApplyPromo={setAppliedPromo}
         onClearPromo={() => setAppliedPromo('')}
