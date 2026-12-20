@@ -30,14 +30,23 @@ export function hydrateProductImages(products: Product[]): Product[] {
   return products.map((product) => {
     const fallback = DEFAULT_PRODUCT_IMAGES[product.id];
     const cleanImages = Array.isArray(product.images)
-      ? product.images.filter((src) => typeof src === 'string' && src.trim().length > 0)
+      ? product.images
+          .map((src) => (typeof src === 'string' ? src.trim() : ''))
+          .filter((src) => src.length > 0)
       : [];
-    const primary = product.imageUrl?.trim() || cleanImages[0] || fallback;
-    const merged = cleanImages.length > 0 ? cleanImages : primary ? [primary] : [];
+    const explicitPrimary = typeof product.imageUrl === 'string' ? product.imageUrl.trim() : '';
+    const merged: string[] = [];
+    if (explicitPrimary) merged.push(explicitPrimary);
+    for (const src of cleanImages) {
+      if (!merged.includes(src)) merged.push(src);
+    }
+    if (merged.length === 0 && fallback) {
+      merged.push(fallback);
+    }
 
     return {
       ...product,
-      imageUrl: primary,
+      imageUrl: merged[0],
       images: merged.slice(0, 5),
     };
   });

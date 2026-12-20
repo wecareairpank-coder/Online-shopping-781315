@@ -99,6 +99,7 @@ export function CheckoutView({
     phone: '',
     country: country || 'IN',
     address: '',
+    landmark: '',
     city: '',
     state: country === 'IN' ? 'West Bengal' : '',
     pincode: '',
@@ -195,8 +196,10 @@ export function CheckoutView({
       return 'Please enter a valid phone number (include country code for international orders).';
     }
     if (!totals.allDigital) {
-      if (customer.address.trim().length < 5) return 'Please enter your full delivery address.';
-      if (customer.city.trim().length < 2) return 'Please enter your city.';
+      if (customer.address.trim().length < 8) {
+        return 'Please enter your complete delivery address (house/flat no., road, area).';
+      }
+      if (customer.city.trim().length < 2) return 'Please enter your city or town.';
       if (customer.state.trim().length < 2) {
         return isIndia ? 'Please select your state.' : 'Please enter your state, province, or region.';
       }
@@ -232,6 +235,9 @@ export function CheckoutView({
         email: customer.email.trim(),
         phone: customer.phone.replace(/[^\d+]/g, ''),
         country: activeCountryMeta.code,
+        address: customer.address.trim(),
+        landmark: customer.landmark?.trim() || undefined,
+        city: customer.city.trim(),
         state: customer.state.trim(),
         pincode: customer.pincode.trim(),
       },
@@ -493,22 +499,36 @@ export function CheckoutView({
                 <>
                   <div className="sm:col-span-2">
                     <label htmlFor="address" className="block text-xs font-semibold text-slate-700">
-                      Street Address &amp; Apartment
+                      Full Delivery Address (House/Flat, Road, Area) <span className="text-red-500">*</span>
                     </label>
-                    <input
+                    <textarea
                       id="address"
-                      type="text"
+                      rows={2}
                       required
                       value={customer.address}
                       onChange={(e) => setCustomer((c) => ({ ...c, address: e.target.value }))}
-                      placeholder={isIndia ? '14 Park Street, Flat 3B' : '221B Baker Street, Apt 4'}
+                      placeholder={isIndia ? 'House 14, Park Street, Flat 3B, Near Metro Gate 2' : '221B Baker Street, Apt 4, Westminster'}
+                      className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label htmlFor="landmark" className="block text-xs font-semibold text-slate-700">
+                      Landmark / Village / Nearby Place (optional)
+                    </label>
+                    <input
+                      id="landmark"
+                      type="text"
+                      value={customer.landmark || ''}
+                      onChange={(e) => setCustomer((c) => ({ ...c, landmark: e.target.value }))}
+                      placeholder={isIndia ? 'Opposite City Hospital / Near Bus Stand' : 'Near Central Park / Main Plaza'}
                       className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
                     />
                   </div>
 
                   <div>
                     <label htmlFor="city" className="block text-xs font-semibold text-slate-700">
-                      City
+                      City / Town <span className="text-red-500">*</span>
                     </label>
                     <input
                       id="city"

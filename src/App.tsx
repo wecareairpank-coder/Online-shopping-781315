@@ -258,8 +258,49 @@ export default function App() {
     window.setTimeout(() => setCopiedCode(false), 2200);
   };
 
+  const refreshOrders = async () => {
+    const localOrders = readStorage<OrderRecord[]>(ORDERS_STORAGE_KEY, []);
+    if (localOrders.length === 0) return;
+    try {
+      const updated = await Promise.all(
+        localOrders.map(async (order) => {
+          try {
+            const res = await fetch(`./api/orders/track/${encodeURIComponent(order.orderNumber)}`, {
+              headers: { Accept: 'application/json' },
+            });
+            const ct = res.headers.get('content-type') || '';
+            if (!res.ok || !ct.includes('application/json')) return order;
+            const live = (await res.json()) as {
+              fulfillmentStatus?: OrderRecord['fulfillmentStatus'];
+              courierName?: string;
+              trackingNumber?: string;
+              statusNote?: string;
+              updatedAt?: string;
+            };
+            return {
+              ...order,
+              fulfillmentStatus: live.fulfillmentStatus || order.fulfillmentStatus || 'Confirmed',
+              courierName: live.courierName || undefined,
+              trackingNumber: live.trackingNumber || undefined,
+              statusNote: live.statusNote || undefined,
+              updatedAt: live.updatedAt || order.updatedAt,
+            };
+          } catch {
+            return order;
+          }
+        })
+      );
+      setOrders(updated);
+    } catch {
+      setOrders(localOrders);
+    }
+  };
+
   const handleNavigate = (nextView: AppView, sectionId?: string) => {
     setView(nextView);
+    if (nextView === 'orders') {
+      refreshOrders();
+    }
     if (nextView === 'store' && sectionId) {
       window.setTimeout(() => {
         const el = document.getElementById(sectionId);
@@ -319,7 +360,15 @@ export default function App() {
   };
 
   const handleOrderComplete = (order: OrderRecord) => {
-    setOrders((prev) => [order, ...prev]);
+    setOrders((prev) => {
+      const next = [order, ...prev];
+      try {
+        localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
     setCart([]);
     setHighlightedOrder(order.orderNumber);
     setView('orders');
@@ -396,6 +445,9 @@ export default function App() {
               setCatalog(nextProducts);
               setSettings(nextSettings);
             }}
+            onOrdersUpdated={(nextOrders) => {
+              setOrders(nextOrders);
+            }}
           />
         ) : view === 'checkout' ? (
           <CheckoutView
@@ -417,6 +469,7 @@ export default function App() {
             settings={settings}
             highlightedOrderNumber={highlightedOrder}
             onBackToStore={() => handleNavigate('store', 'collection')}
+            onRefreshOrders={refreshOrders}
           />
         ) : (
           <>

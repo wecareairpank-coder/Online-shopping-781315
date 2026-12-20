@@ -106,9 +106,9 @@ export function formatMoney(amountInr: number, currency: CurrencyCode = 'INR'): 
 
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   storeName: 'Saidul Store',
-  supportEmail: 'support@saidulstore.in',
-  supportPhone: '+91 98765 43210',
-  supportWhatsapp: '919876543210',
+  supportEmail: 'saidull8011003074@gmail.com',
+  supportPhone: '+91 80110 03074',
+  supportWhatsapp: '918011003074',
   freeShippingThresholdInr: 1999,
   flatShippingInr: 99,
   internationalShippingInr: 999,
@@ -250,8 +250,19 @@ export function isSafeImageUrl(url: unknown): boolean {
   if (typeof url !== 'string') return false;
   const trimmed = url.trim();
   if (!trimmed) return false;
-  if (trimmed.startsWith('/uploads/') || trimmed.startsWith('./uploads/')) return true;
-  if (trimmed.startsWith('/assets/') || trimmed.startsWith('./assets/')) return true;
+  if (
+    trimmed.startsWith('/uploads/') ||
+    trimmed.startsWith('./uploads/') ||
+    trimmed.startsWith('/api/uploads/') ||
+    trimmed.startsWith('./api/uploads/') ||
+    trimmed.startsWith('/assets/') ||
+    trimmed.startsWith('./assets/')
+  ) {
+    return true;
+  }
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return true;
+  }
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';

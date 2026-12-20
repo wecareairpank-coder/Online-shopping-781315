@@ -62,6 +62,7 @@ export interface CustomerDetails {
   phone: string;
   country: string;
   address: string;
+  landmark?: string;
   city: string;
   state: string;
   pincode: string;
@@ -76,6 +77,10 @@ export interface OrderRecord {
   paymentMethod: RazorpayMethod;
   paymentStatus: 'Verified' | 'Preview Paid';
   fulfillmentStatus?: OrderFulfillmentStatus;
+  courierName?: string;
+  trackingNumber?: string;
+  statusNote?: string;
+  updatedAt?: string;
   mode: 'live' | 'preview';
   createdAt: string;
   customer: CustomerDetails;

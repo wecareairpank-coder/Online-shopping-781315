@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Package } from 'lucide-react';
 import { formatMoney } from '../catalog/pricing';
 import { getDiscountPercent, getProductGallery } from '../catalog/products';
@@ -25,6 +25,10 @@ export function ProductCard({
   const gallery = getProductGallery(product);
   const primaryImage = gallery[0] || product.imageUrl;
   const discountPct = product.isDigital ? 0 : getDiscountPercent(product.mrpInr, product.priceInr);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [primaryImage]);
 
   return (
     <article className="group flex h-full flex-col overflow-hidden rounded-xl bg-white ring-1 ring-slate-200/90 transition-[transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md">

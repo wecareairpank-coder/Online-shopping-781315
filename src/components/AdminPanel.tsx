@@ -6,6 +6,7 @@ import {
   ImagePlus,
   Lock,
   LogOut,
+  MessageCircle,
   Package,
   Pencil,
   Plus,
@@ -29,10 +30,12 @@ import {
   RazorpayMethod,
   StoreSettings,
 } from '../types';
+import { buildCustomerWhatsAppUrl, formatFullAddress } from '../utils/orderHelpers';
 
 interface AdminPanelProps {
   onBackToStore: () => void;
   onCatalogUpdated: (products: Product[], settings: StoreSettings) => void;
+  onOrdersUpdated?: (orders: OrderRecord[]) => void;
 }
 
 type AdminTab = 'products' | 'payments' | 'orders';
@@ -143,7 +146,7 @@ async function compressImageToDataUrl(file: File): Promise<string> {
     el.src = rawUrl;
   });
 
-  const maxSide = 900;
+  const maxSide = 760;
   let { width, height } = img;
   if (width > maxSide || height > maxSide) {
     const scale = maxSide / Math.max(width, height);
@@ -156,10 +159,10 @@ async function compressImageToDataUrl(file: File): Promise<string> {
   const ctx = canvas.getContext('2d');
   if (!ctx) return rawUrl;
   ctx.drawImage(img, 0, 0, width, height);
-  return canvas.toDataURL('image/jpeg', 0.78);
+  return canvas.toDataURL('image/jpeg', 0.72);
 }
 
-export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps) {
+export function AdminPanel({ onBackToStore, onCatalogUpdated, onOrdersUpdated }: AdminPanelProps) {
   const [authStatus, setAuthStatus] = useState<AuthStatus>({
     loading: true,
     serverAvailable: true,
@@ -186,6 +189,10 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
   const [uploadingImage, setUploadingImage] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [orderDrafts, setOrderDrafts] = useState<
+    Record<string, { status: OrderFulfillmentStatus; courierName: string; trackingNumber: string; statusNote: string }>
+  >({});
+  const [savingOrderId, setSavingOrderId] = useState<string | null>(null);
 
   const checkStatus = useCallback(async () => {
     const localKeyConfigured = Boolean(import.meta.env.VITE_RAZORPAY_KEY_ID?.trim());
@@ -417,11 +424,11 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
           setNotice({ type: 'error', text: `${file.name}: Use JPG, PNG, or WebP format.` });
           continue;
         }
-        const maxSizeBytes = authStatus.serverAvailable ? 2.5 * 1024 * 1024 : 10 * 1024 * 1024;
+        const maxSizeBytes = authStatus.serverAvailable ? 4.5 * 1024 * 1024 : 10 * 1024 * 1024;
         if (file.size > maxSizeBytes) {
           setNotice({
             type: 'error',
-            text: `${file.name}: Image must be under ${authStatus.serverAvailable ? '2.5 MB' : '10 MB'}.`,
+            text: `${file.name}: Image must be under ${authStatus.serverAvailable ? '4.5 MB' : '10 MB'}.`,
           });
           continue;
         }
@@ -536,6 +543,20 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
       .map((v) => v.trim())
       .filter(Boolean);
 
+    // Auto-include any pasted https:// image link even if the user skipped clicking "Add URL"
+    const pendingUrl = imageUrlDraft.trim();
+    let finalImages = [...form.images];
+    if (pendingUrl) {
+      if (!pendingUrl.startsWith('https://') && !pendingUrl.startsWith('http://')) {
+        setNotice({ type: 'error', text: 'Image URL must start with https://' });
+        return;
+      }
+      if (!finalImages.includes(pendingUrl) && finalImages.length < 5) {
+        finalImages.push(pendingUrl);
+      }
+    }
+    finalImages = finalImages.slice(0, 5);
+
     setSavingProduct(true);
     try {
       const isEdit = Boolean(form.id);
@@ -549,8 +570,8 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
         mrpInr: mrpNum !== undefined && mrpNum > priceNum ? Math.round(mrpNum) : undefined,
         variants: variants.length > 0 ? variants : ['Standard'],
         availability: form.availability,
-        imageUrl: form.images[0] || undefined,
-        images: form.images,
+        imageUrl: finalImages[0] || undefined,
+        images: finalImages,
         imageAlt: form.name.trim(),
         isDigital: form.isDigital,
       };
@@ -691,25 +712,65 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
     }
   };
 
-  const handleOrderStatusChange = async (orderNumber: string, status: OrderFulfillmentStatus) => {
+  const getOrderDraft = (order: OrderRecord) =>
+    orderDrafts[order.orderNumber] || {
+      status: (order.fulfillmentStatus || 'Confirmed') as OrderFulfillmentStatus,
+      courierName: order.courierName || '',
+      trackingNumber: order.trackingNumber || '',
+      statusNote: order.statusNote || '',
+    };
+
+  const updateOrderDraft = (
+    order: OrderRecord,
+    patch: Partial<{ status: OrderFulfillmentStatus; courierName: string; trackingNumber: string; statusNote: string }>
+  ) => {
+    const current = getOrderDraft(order);
+    setOrderDrafts((prev) => ({
+      ...prev,
+      [order.orderNumber]: { ...current, ...patch },
+    }));
+  };
+
+  const handleSaveOrderUpdate = async (order: OrderRecord) => {
     if (!token) return;
+    const draft = getOrderDraft(order);
+    setSavingOrderId(order.orderNumber);
+    const updatedAt = new Date().toISOString();
+
     if (!authStatus.serverAvailable) {
-      const nextOrders = orders.map((o) =>
-        o.orderNumber === orderNumber ? { ...o, fulfillmentStatus: status } : o
+      const nextOrders: OrderRecord[] = orders.map((o) =>
+        o.orderNumber === order.orderNumber
+          ? {
+              ...o,
+              fulfillmentStatus: draft.status,
+              courierName: draft.courierName.trim() || undefined,
+              trackingNumber: draft.trackingNumber.trim() || undefined,
+              statusNote: draft.statusNote.trim() || undefined,
+              updatedAt,
+            }
+          : o
       );
       writeLocalJson(LOCAL_ORDERS_KEY, nextOrders);
       setOrders(nextOrders);
-      setNotice({ type: 'ok', text: `Order ${orderNumber} marked ${status}.` });
+      onOrdersUpdated?.(nextOrders);
+      setSavingOrderId(null);
+      setNotice({ type: 'ok', text: `Order ${order.orderNumber} updated to ${draft.status}.` });
       return;
     }
+
     try {
-      const res = await fetch(`./api/admin/orders/${encodeURIComponent(orderNumber)}/status`, {
+      const res = await fetch(`./api/admin/orders/${encodeURIComponent(order.orderNumber)}/status`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({
+          status: draft.status,
+          courierName: draft.courierName.trim(),
+          trackingNumber: draft.trackingNumber.trim(),
+          statusNote: draft.statusNote.trim(),
+        }),
       });
       const data = (await res.json()) as { orders?: OrderRecord[]; error?: string };
       if (!res.ok || !data.orders) {
@@ -717,9 +778,12 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
         return;
       }
       setOrders(data.orders);
-      setNotice({ type: 'ok', text: `Order ${orderNumber} marked ${status}.` });
+      onOrdersUpdated?.(data.orders);
+      setNotice({ type: 'ok', text: `Order ${order.orderNumber} updated to ${draft.status}.` });
     } catch {
       setNotice({ type: 'error', text: 'Network error updating order.' });
+    } finally {
+      setSavingOrderId(null);
     }
   };
 
@@ -1314,60 +1378,95 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
       {/* TAB 3: ORDERS */}
       {activeTab === 'orders' && (
         <div className="mt-6">
-          <h2 className="font-display text-xl font-semibold text-slate-900">Customer Orders</h2>
+          <h2 className="font-display text-xl font-semibold text-[#1C2B33]">Customer Orders</h2>
           {orders.length === 0 ? (
             <div className="mt-4 rounded-xl bg-white px-6 py-14 text-center text-sm text-slate-600 ring-1 ring-slate-200/80">
-              Orders completed through Razorpay checkout will appear here automatically.
+              Orders completed through Razorpay checkout will appear here automatically with full customer address &amp; items.
             </div>
           ) : (
-            <div className="mt-4 overflow-x-auto rounded-xl bg-white ring-1 ring-slate-200/80">
-              <table className="w-full min-w-[700px] text-left text-sm">
-                <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <tr>
-                    <th className="px-5 py-3.5">Order ID</th>
-                    <th className="px-4 py-3.5">Customer</th>
-                    <th className="px-4 py-3.5">Payment</th>
-                    <th className="px-4 py-3.5">Total</th>
-                    <th className="px-5 py-3.5 text-right">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {orders.map((order) => (
-                    <tr key={order.orderNumber} className="hover:bg-slate-50/70">
-                      <td className="px-5 py-3.5">
-                        <p className="font-mono text-xs font-medium text-slate-900 tabular-nums">
-                          {order.orderNumber}
+            <div className="mt-4 space-y-4">
+              {orders.map((order) => {
+                const draft = getOrderDraft(order);
+                const customerWaUrl = settings ? buildCustomerWhatsAppUrl(order, settings) : null;
+                return (
+                  <article
+                    key={order.orderNumber}
+                    className="rounded-xl bg-white p-5 ring-1 ring-slate-200/90 sm:p-6"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-sm font-bold text-[#1C2B33] tabular-nums">
+                            {order.orderNumber}
+                          </span>
+                          <span className="rounded-full bg-[#EA8C1E]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#C26D0B]">
+                            {order.fulfillmentStatus || 'Confirmed'}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          {new Date(order.createdAt).toLocaleString('en-IN')} · Razorpay {order.paymentMethod} ({order.paymentStatus})
                         </p>
-                        <p className="text-[11px] text-slate-500">
-                          {new Date(order.createdAt).toLocaleDateString('en-IN')}
+                      </div>
+                      <div className="text-right">
+                        <p className="font-mono text-lg font-bold text-[#1C2B33] tabular-nums">
+                          {formatInr(order.totalInr)}
                         </p>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <p className="font-medium text-slate-900">{order.customer.fullName}</p>
-                        <p className="text-xs text-slate-500">
-                          {order.customer.email}
-                          {order.customer.country ? ` · ${getCountryByCode(order.customer.country).name}` : ''}
+                        <p className="font-mono text-[11px] text-slate-500">{order.razorpayPaymentId}</p>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+                      <div className="rounded-lg bg-slate-50 p-3.5 text-xs text-slate-700 ring-1 ring-slate-200/70">
+                        <p className="font-semibold text-[#1C2B33]">Customer &amp; Full Address</p>
+                        <p className="mt-1.5 font-semibold text-slate-900">{order.customer.fullName}</p>
+                        <p className="font-mono text-slate-700">{order.customer.phone}</p>
+                        <p className="text-slate-600">{order.customer.email}</p>
+                        <p className="mt-2 leading-relaxed text-slate-800">
+                          {formatFullAddress(order.customer)}
                         </p>
-                      </td>
-                      <td className="px-4 py-3.5 text-xs text-slate-600">
-                        {order.paymentMethod}
-                        <span className="mx-1.5" aria-hidden="true">·</span>
-                        {order.paymentStatus}
-                      </td>
-                      <td className="px-4 py-3.5 font-mono text-sm font-medium text-slate-900 tabular-nums">
-                        {formatInr(order.totalInr)}
-                      </td>
-                      <td className="px-5 py-3.5 text-right">
+                        <p className="mt-1 text-[11px] font-medium text-slate-500">
+                          Zone: {order.shippingZone === 'international' ? 'Worldwide' : order.shippingZone === 'digital' ? 'Digital' : 'India'}
+                          {' · '}
+                          {getCountryByCode(order.customer.country).name}
+                        </p>
+                      </div>
+
+                      <div className="rounded-lg bg-slate-50 p-3.5 text-xs text-slate-700 ring-1 ring-slate-200/70">
+                        <p className="font-semibold text-[#1C2B33]">Ordered Products</p>
+                        <ul className="mt-1.5 space-y-1.5">
+                          {order.items.map((item) => (
+                            <li
+                              key={`${order.orderNumber}-${item.productId}-${item.variant}`}
+                              className="flex items-start justify-between gap-2"
+                            >
+                              <span>
+                                <strong>{item.name}</strong> ({item.variant}) ×{item.quantity}
+                              </span>
+                              <span className="font-mono font-medium text-[#1C2B33] tabular-nums">
+                                {formatInr(item.lineTotalInr)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                        {order.discountInr && order.discountInr > 0 ? (
+                          <p className="mt-2 border-t border-slate-200 pt-1.5 text-emerald-700">
+                            Discount ({order.promoCode}): −{formatInr(order.discountInr)}
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    {/* Fulfillment & Tracking Editor */}
+                    <div className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-4">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600">Order Status</label>
                         <select
-                          value={order.fulfillmentStatus || 'Confirmed'}
+                          value={draft.status}
                           onChange={(e) =>
-                            handleOrderStatusChange(
-                              order.orderNumber,
-                              e.target.value as OrderFulfillmentStatus
-                            )
+                            updateOrderDraft(order, { status: e.target.value as OrderFulfillmentStatus })
                           }
                           aria-label={`Fulfillment status for ${order.orderNumber}`}
-                          className="cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#EA8C1E] focus:outline-none"
+                          className="mt-1 w-full cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-800 focus:border-[#EA8C1E] focus:outline-none"
                         >
                           {FULFILLMENT_OPTIONS.map((st) => (
                             <option key={st} value={st}>
@@ -1375,11 +1474,63 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                             </option>
                           ))}
                         </select>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600">Courier Name</label>
+                        <input
+                          type="text"
+                          value={draft.courierName}
+                          onChange={(e) => updateOrderDraft(order, { courierName: e.target.value })}
+                          placeholder="e.g. Delhivery / DHL"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 focus:border-[#EA8C1E] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600">Tracking ID</label>
+                        <input
+                          type="text"
+                          value={draft.trackingNumber}
+                          onChange={(e) => updateOrderDraft(order, { trackingNumber: e.target.value })}
+                          placeholder="Optional tracking #"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs text-slate-800 focus:border-[#EA8C1E] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600">Customer Note</label>
+                        <input
+                          type="text"
+                          value={draft.statusNote}
+                          onChange={(e) => updateOrderDraft(order, { statusNote: e.target.value })}
+                          placeholder="e.g. Arriving Tuesday"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 focus:border-[#EA8C1E] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                      {customerWaUrl && (
+                        <a
+                          href={customerWaUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#16A34A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#15803D]"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>WhatsApp Customer</span>
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        disabled={savingOrderId === order.orderNumber}
+                        onClick={() => handleSaveOrderUpdate(order)}
+                        className="inline-flex min-h-[38px] cursor-pointer items-center justify-center rounded-lg bg-[#1C2B33] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24] disabled:opacity-60"
+                      >
+                        {savingOrderId === order.orderNumber ? 'Saving...' : 'Save Status Update'}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
         </div>

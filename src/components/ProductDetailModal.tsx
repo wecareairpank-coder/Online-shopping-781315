@@ -51,6 +51,10 @@ export function ProductDetailModal({
   const activeImage = gallery[safeIdx];
   const discountPct = product.isDigital ? 0 : getDiscountPercent(product.mrpInr, unitPrice);
 
+  useEffect(() => {
+    setImgFailed(false);
+  }, [activeImage]);
+
   const prevPhoto = () => {
     setImgFailed(false);
     setActiveImgIdx((i) => (i - 1 + gallery.length) % gallery.length);
@@ -101,13 +105,15 @@ export function ProductDetailModal({
                 </div>
               </div>
             ) : activeImage && !imgFailed ? (
-              <img
-                src={activeImage}
-                alt={`${product.name} photo ${safeIdx + 1}`}
-                referrerPolicy="no-referrer"
-                onError={() => setImgFailed(true)}
-                className="aspect-[4/3] h-full w-full object-cover md:aspect-auto md:min-h-[390px]"
-              />
+              <div className="flex aspect-[4/3] h-full w-full items-center justify-center bg-white md:aspect-auto md:min-h-[390px]">
+                <img
+                  src={activeImage}
+                  alt={`${product.name} photo ${safeIdx + 1}`}
+                  referrerPolicy="no-referrer"
+                  onError={() => setImgFailed(true)}
+                  className="max-h-[460px] h-full w-full object-contain"
+                />
+              </div>
             ) : (
               <div className="flex aspect-[4/3] w-full flex-col items-center justify-center gap-2 text-slate-500 md:h-full md:min-h-[390px]">
                 <Package className="h-10 w-10" aria-hidden="true" />

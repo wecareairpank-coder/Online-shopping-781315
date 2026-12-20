@@ -332,7 +332,7 @@ function detectImageExtension(buf: Buffer, declaredType: string): 'jpg' | 'png' 
 }
 
 const app = express();
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '8mb' }));
 
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -485,7 +485,7 @@ app.post('/api/razorpay/verify-payment', (req: Request, res: Response) => {
   });
 });
 
-// Record completed orders for Admin visibility
+// Record completed orders for Admin visibility and customer tracking
 app.post('/api/orders/record', (req: Request, res: Response) => {
   try {
     const order = req.body as OrderRecord;
@@ -493,11 +493,24 @@ app.post('/api/orders/record', (req: Request, res: Response) => {
       res.status(400).json({ error: 'Invalid order record.' });
       return;
     }
+    const rawCust = (order.customer ?? {}) as unknown as Record<string, unknown>;
     const clean: OrderRecord = {
       ...order,
-      orderNumber: order.orderNumber.slice(0, 60),
+      orderNumber: order.orderNumber.trim().slice(0, 60),
       fulfillmentStatus: 'Confirmed',
+      updatedAt: new Date().toISOString(),
       createdAt: order.createdAt || new Date().toISOString(),
+      customer: {
+        fullName: typeof rawCust.fullName === 'string' ? rawCust.fullName.trim().slice(0, 100) : '',
+        email: typeof rawCust.email === 'string' ? rawCust.email.trim().slice(0, 120) : '',
+        phone: typeof rawCust.phone === 'string' ? rawCust.phone.replace(/[^\d+]/g, '').slice(0, 20) : '',
+        country: typeof rawCust.country === 'string' ? rawCust.country.trim().toUpperCase().slice(0, 10) : 'IN',
+        address: typeof rawCust.address === 'string' ? rawCust.address.trim().slice(0, 400) : '',
+        landmark: typeof rawCust.landmark === 'string' && rawCust.landmark.trim() ? rawCust.landmark.trim().slice(0, 200) : undefined,
+        city: typeof rawCust.city === 'string' ? rawCust.city.trim().slice(0, 80) : '',
+        state: typeof rawCust.state === 'string' ? rawCust.state.trim().slice(0, 80) : '',
+        pincode: typeof rawCust.pincode === 'string' ? rawCust.pincode.trim().slice(0, 16) : '',
+      },
     };
     const exists = store.orders.some((o) => o.orderNumber === clean.orderNumber);
     if (!exists) {
@@ -509,6 +522,44 @@ app.post('/api/orders/record', (req: Request, res: Response) => {
   } catch {
     res.status(400).json({ error: 'Could not save order.' });
   }
+});
+
+// Public non-sensitive order status tracking by Order ID
+app.get('/api/orders/track/:orderNumber', (req: Request, res: Response) => {
+  const queryId = String(req.params.orderNumber || '').trim().toUpperCase();
+  if (!queryId || queryId.length < 4) {
+    res.status(400).json({ error: 'Enter a valid Order ID.' });
+    return;
+  }
+  const order = store.orders.find((o) => o.orderNumber.toUpperCase() === queryId);
+  if (!order) {
+    res.status(404).json({ error: 'No order found with that Order ID.' });
+    return;
+  }
+  res.json({
+    orderNumber: order.orderNumber,
+    fulfillmentStatus: order.fulfillmentStatus || 'Confirmed',
+    courierName: order.courierName || '',
+    trackingNumber: order.trackingNumber || '',
+    statusNote: order.statusNote || '',
+    updatedAt: order.updatedAt || order.createdAt,
+    createdAt: order.createdAt,
+    paymentMethod: order.paymentMethod,
+    paymentStatus: order.paymentStatus,
+    shippingZone: order.shippingZone,
+    totalInr: order.totalInr,
+    items: order.items.map((i) => ({
+      name: i.name,
+      variant: i.variant,
+      quantity: i.quantity,
+      lineTotalInr: i.lineTotalInr,
+    })),
+    destination: {
+      city: order.customer.city,
+      state: order.customer.state,
+      country: order.customer.country,
+    },
+  });
 });
 
 // Admin Auth Status (never leaks credentials)
@@ -587,8 +638,8 @@ app.post('/api/admin/upload', requireAdmin, (req: Request, res: Response) => {
     }
     const cleanBase64 = base64.replace(/^data:image\/[a-z+]+;base64,/, '');
     const buffer = Buffer.from(cleanBase64, 'base64');
-    if (buffer.length === 0 || buffer.length > 2.5 * 1024 * 1024) {
-      res.status(400).json({ error: 'Image must be smaller than 2.5 MB.' });
+    if (buffer.length === 0 || buffer.length > 4.5 * 1024 * 1024) {
+      res.status(400).json({ error: 'Image must be smaller than 4.5 MB.' });
       return;
     }
     const ext = detectImageExtension(buffer, contentType);
@@ -738,6 +789,16 @@ app.put('/api/admin/orders/:orderNumber/status', requireAdmin, (req: Request, re
     return;
   }
   order.fulfillmentStatus = status;
+  if (typeof req.body?.courierName === 'string') {
+    order.courierName = req.body.courierName.trim().slice(0, 80) || undefined;
+  }
+  if (typeof req.body?.trackingNumber === 'string') {
+    order.trackingNumber = req.body.trackingNumber.trim().slice(0, 80) || undefined;
+  }
+  if (typeof req.body?.statusNote === 'string') {
+    order.statusNote = req.body.statusNote.trim().slice(0, 200) || undefined;
+  }
+  order.updatedAt = new Date().toISOString();
   saveStore();
   res.json({ order, orders: store.orders });
 });
