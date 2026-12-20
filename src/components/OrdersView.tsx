@@ -1,5 +1,5 @@
 import { ArrowLeft, CheckCircle2, Mail, MessageCircle, Printer, ShoppingBag } from 'lucide-react';
-import { formatInr } from '../data/pricing';
+import { formatInr } from '../catalog/pricing';
 import { OrderRecord, StoreSettings } from '../types';
 
 interface OrdersViewProps {

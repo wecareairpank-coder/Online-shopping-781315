@@ -10,8 +10,8 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { computeOrderTotals, formatInr } from '../data/pricing';
-import { getProductById } from '../data/products';
+import { computeOrderTotals, formatInr } from '../catalog/pricing';
+import { getProductById } from '../catalog/products';
 import {
   CartItem,
   CustomerDetails,

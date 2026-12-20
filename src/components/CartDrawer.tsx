@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Minus, Package, Plus, ShoppingBag, Tag, Trash2, X } from 'lucide-react';
-import { computeOrderTotals, formatInr } from '../data/pricing';
-import { getProductById, getUnitPrice } from '../data/products';
+import { computeOrderTotals, formatInr } from '../catalog/pricing';
+import { getProductById, getUnitPrice } from '../catalog/products';
 import { CartItem, Product, StoreSettings } from '../types';
 
 interface CartDrawerProps {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Minus, Package, Plus, ShieldCheck, X } from 'lucide-react';
-import { formatInr } from '../data/pricing';
-import { getDiscountPercent, getProductGallery, getUnitPrice } from '../data/products';
+import { formatInr } from '../catalog/pricing';
+import { getDiscountPercent, getProductGallery, getUnitPrice } from '../catalog/products';
 import { Product } from '../types';
 
 interface ProductDetailModalProps {

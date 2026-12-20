@@ -20,8 +20,8 @@ import { AppView, Header } from './components/Header';
 import { OrdersView } from './components/OrdersView';
 import { ProductCard } from './components/ProductCard';
 import { ProductDetailModal } from './components/ProductDetailModal';
-import { DEFAULT_STORE_SETTINGS, formatInr } from './data/pricing';
-import { HERO_POSTER, hydrateProductImages, PRODUCTS } from './data/products';
+import { DEFAULT_STORE_SETTINGS, formatInr } from './catalog/pricing';
+import { HERO_POSTER, hydrateProductImages, PRODUCTS } from './catalog/products';
 import { CartItem, OrderRecord, Product, ProductCategory, StoreSettings } from './types';
 
 const CART_STORAGE_KEY = 'saidul_store_cart_v1';

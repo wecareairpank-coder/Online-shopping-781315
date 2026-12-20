@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Package } from 'lucide-react';
-import { formatInr } from '../data/pricing';
-import { getDiscountPercent, getProductGallery } from '../data/products';
+import { formatInr } from '../catalog/pricing';
+import { getDiscountPercent, getProductGallery } from '../catalog/products';
 import { Product } from '../types';
 
 interface ProductCardProps {

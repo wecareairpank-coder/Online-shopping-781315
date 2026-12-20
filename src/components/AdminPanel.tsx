@@ -12,8 +12,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { ALL_PAYMENT_METHODS, formatInr } from '../data/pricing';
-import { hydrateProductImages } from '../data/products';
+import { ALL_PAYMENT_METHODS, formatInr } from '../catalog/pricing';
+import { hydrateProductImages } from '../catalog/products';
 import {
   OrderFulfillmentStatus,
   OrderRecord,
@@ -544,7 +544,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
           <h1 className="font-display text-2xl font-bold text-slate-900">Admin backend required</h1>
           <p className="mt-2 text-sm leading-relaxed text-slate-600">
             Uploading products and managing live payment settings require the Node server running (`server.ts`). On static GitHub Pages builds, edit products directly in{' '}
-            <code className="font-mono text-xs">src/data/pricing.ts</code> or deploy the server to Render or Railway.
+            <code className="font-mono text-xs">src/catalog/pricing.ts</code> or deploy the server to Render or Railway.
           </p>
         </div>
       </section>

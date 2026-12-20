@@ -12,7 +12,7 @@ import {
   isSafeImageUrl,
   OrderItemInput,
   SEED_PRODUCTS,
-} from './src/data/pricing.ts';
+} from './src/catalog/pricing.ts';
 import type {
   OrderFulfillmentStatus,
   OrderRecord,
