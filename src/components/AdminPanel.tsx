@@ -73,11 +73,20 @@ const EMPTY_FORM: ProductFormState = {
 };
 
 const PRODUCT_CATEGORIES: Array<Exclude<ProductCategory, 'All'>> = [
+  'Electronics',
+  'Fashion & Dress',
   'Audio',
   'Desk',
   'Carry',
   'Home',
+  'Beauty',
+  'Watches',
+  'Shoes',
+  'Accessories',
+  'Toys & Kids',
+  'Sports',
   'Gift',
+  'Other',
 ];
 
 const FULFILLMENT_OPTIONS: OrderFulfillmentStatus[] = [
@@ -1564,18 +1573,21 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                     type="url"
                     value={imageUrlDraft}
                     onChange={(e) => setImageUrlDraft(e.target.value)}
-                    placeholder="Or paste https:// image URL and click Add"
-                    className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-xs text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
+                    placeholder="Optional: paste https:// image link (skip if uploaded)"
+                    className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-xs text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={handleAddImageUrl}
                     disabled={form.images.length >= 5}
-                    className="cursor-pointer whitespace-nowrap rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-40"
+                    className="cursor-pointer whitespace-nowrap rounded-lg bg-[#1C2B33] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#EA8C1E] hover:text-[#141E24] disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     Add URL
                   </button>
                 </div>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Leave empty if you already uploaded photos from your phone gallery.
+                </p>
 
                 {form.images.length > 0 && (
                   <div className="mt-3 grid grid-cols-3 gap-2.5 sm:grid-cols-5">

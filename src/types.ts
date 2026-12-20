@@ -1,4 +1,19 @@
-export type ProductCategory = 'All' | 'Audio' | 'Desk' | 'Carry' | 'Home' | 'Gift';
+export type ProductCategory =
+  | 'All'
+  | 'Electronics'
+  | 'Fashion & Dress'
+  | 'Audio'
+  | 'Desk'
+  | 'Carry'
+  | 'Home'
+  | 'Beauty'
+  | 'Watches'
+  | 'Shoes'
+  | 'Accessories'
+  | 'Toys & Kids'
+  | 'Sports'
+  | 'Gift'
+  | 'Other';
 export type RazorpayMethod = 'UPI' | 'Card' | 'Net Banking' | 'Wallet';
 export type CurrencyCode = 'INR' | 'USD' | 'EUR' | 'GBP' | 'AED' | 'BDT' | 'CAD' | 'AUD' | 'SGD' | 'SAR';
 

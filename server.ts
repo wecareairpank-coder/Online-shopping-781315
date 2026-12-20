@@ -194,11 +194,20 @@ function validateCustomer(raw: unknown): {
 }
 
 const VALID_CATEGORIES = new Set<Exclude<ProductCategory, 'All'>>([
+  'Electronics',
+  'Fashion & Dress',
   'Audio',
   'Desk',
   'Carry',
   'Home',
+  'Beauty',
+  'Watches',
+  'Shoes',
+  'Accessories',
+  'Toys & Kids',
+  'Sports',
   'Gift',
+  'Other',
 ]);
 
 function validateProductPayload(raw: unknown, existingId?: string): Product {

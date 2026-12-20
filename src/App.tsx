@@ -37,7 +37,23 @@ const PROMO_STORAGE_KEY = 'saidul_store_promo_v1';
 const COUNTRY_STORAGE_KEY = 'saidul_store_country_v1';
 const CURRENCY_STORAGE_KEY = 'saidul_store_currency_v1';
 
-const CATEGORIES: ProductCategory[] = ['All', 'Audio', 'Desk', 'Carry', 'Home', 'Gift'];
+const CATEGORIES: ProductCategory[] = [
+  'All',
+  'Electronics',
+  'Fashion & Dress',
+  'Audio',
+  'Desk',
+  'Carry',
+  'Home',
+  'Beauty',
+  'Watches',
+  'Shoes',
+  'Accessories',
+  'Toys & Kids',
+  'Sports',
+  'Gift',
+  'Other',
+];
 
 function readStorage<T>(key: string, fallback: T): T {
   try {
