@@ -49,7 +49,8 @@ export function ProductDetailModal({
   const gallery = getProductGallery(product);
   const safeIdx = activeImgIdx < gallery.length ? activeImgIdx : 0;
   const activeImage = gallery[safeIdx];
-  const discountPct = product.isDigital ? 0 : getDiscountPercent(product.mrpInr, unitPrice);
+  const showGiftCardGraphic = Boolean(product.isDigital && (!activeImage || imgFailed));
+  const discountPct = showGiftCardGraphic ? 0 : getDiscountPercent(product.mrpInr, unitPrice);
 
   useEffect(() => {
     setImgFailed(false);
@@ -89,7 +90,17 @@ export function ProductDetailModal({
         {/* Left: Multi-Photo Gallery */}
         <div className="flex flex-col bg-[#ECEEF1]">
           <div className="relative flex-1">
-            {product.isDigital ? (
+            {activeImage && !imgFailed ? (
+              <div className="flex aspect-[4/3] h-full w-full items-center justify-center bg-white md:aspect-auto md:min-h-[390px]">
+                <img
+                  src={activeImage}
+                  alt={`${product.name} photo ${safeIdx + 1}`}
+                  referrerPolicy="no-referrer"
+                  onError={() => setImgFailed(true)}
+                  className="max-h-[460px] h-full w-full object-contain"
+                />
+              </div>
+            ) : showGiftCardGraphic ? (
               <div className="flex aspect-[4/3] w-full items-center justify-center bg-gradient-to-br from-[#F1F5F9] via-[#E2E8F0] to-[#CBD5E1] p-8 md:aspect-auto md:h-full md:min-h-[420px]">
                 <div className="flex aspect-[1.6/1] w-full max-w-[300px] flex-col justify-between rounded-2xl bg-[#111827] p-6 text-white shadow-xl">
                   <div className="flex items-start justify-between">
@@ -104,16 +115,6 @@ export function ProductDetailModal({
                   </div>
                 </div>
               </div>
-            ) : activeImage && !imgFailed ? (
-              <div className="flex aspect-[4/3] h-full w-full items-center justify-center bg-white md:aspect-auto md:min-h-[390px]">
-                <img
-                  src={activeImage}
-                  alt={`${product.name} photo ${safeIdx + 1}`}
-                  referrerPolicy="no-referrer"
-                  onError={() => setImgFailed(true)}
-                  className="max-h-[460px] h-full w-full object-contain"
-                />
-              </div>
             ) : (
               <div className="flex aspect-[4/3] w-full flex-col items-center justify-center gap-2 text-slate-500 md:h-full md:min-h-[390px]">
                 <Package className="h-10 w-10" aria-hidden="true" />
@@ -121,7 +122,7 @@ export function ProductDetailModal({
               </div>
             )}
 
-            {!product.isDigital && gallery.length > 1 && (
+            {gallery.length > 1 && (
               <>
                 <button
                   type="button"
@@ -144,7 +145,7 @@ export function ProductDetailModal({
           </div>
 
           {/* Thumbnail strip (up to 5 photos) */}
-          {!product.isDigital && gallery.length > 1 && (
+          {gallery.length > 1 && (
             <div className="flex items-center gap-2 overflow-x-auto bg-white px-4 py-3 border-t border-slate-200/80">
               {gallery.map((src, idx) => {
                 const active = idx === safeIdx;
@@ -194,7 +195,7 @@ export function ProductDetailModal({
             <p className="font-mono text-xl font-semibold text-slate-900 tabular-nums">
               {formatMoney(unitPrice, currency)}
             </p>
-            {!product.isDigital && product.mrpInr && product.mrpInr > unitPrice && (
+            {!showGiftCardGraphic && product.mrpInr && product.mrpInr > unitPrice && (
               <>
                 <span className="font-mono text-sm text-slate-400 line-through tabular-nums">
                   MRP {formatMoney(product.mrpInr, currency)}

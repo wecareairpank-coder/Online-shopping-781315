@@ -24,7 +24,11 @@ export function ProductCard({
   const [imgFailed, setImgFailed] = useState(false);
   const gallery = getProductGallery(product);
   const primaryImage = gallery[0] || product.imageUrl;
-  const discountPct = product.isDigital ? 0 : getDiscountPercent(product.mrpInr, product.priceInr);
+  const showGiftCardGraphic = Boolean(product.isDigital && (!primaryImage || imgFailed));
+  const hasTieredPrices = Boolean(
+    product.variantPrices && Object.keys(product.variantPrices).length > 1
+  );
+  const discountPct = showGiftCardGraphic ? 0 : getDiscountPercent(product.mrpInr, product.priceInr);
 
   useEffect(() => {
     setImgFailed(false);
@@ -39,7 +43,15 @@ export function ProductCard({
         className="relative block aspect-[4/3] w-full cursor-pointer overflow-hidden bg-[#F1F3F5] text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EA8C1E]"
         aria-label={`View details for ${product.name}`}
       >
-        {product.isDigital ? (
+        {primaryImage && !imgFailed ? (
+          <img
+            src={primaryImage}
+            alt={product.imageAlt}
+            referrerPolicy="no-referrer"
+            onError={() => setImgFailed(true)}
+            className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+          />
+        ) : showGiftCardGraphic ? (
           <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#F8F3EC] via-[#F2E9DB] to-[#E9DCC7] p-5">
             <div className="flex aspect-[1.6/1] w-full max-w-[250px] flex-col justify-between rounded-xl bg-[#1C2B33] p-5 text-white shadow-lg transition-transform duration-200 ease-out group-hover:scale-[1.02]">
               <div className="flex items-start justify-between">
@@ -54,14 +66,6 @@ export function ProductCard({
               </div>
             </div>
           </div>
-        ) : primaryImage && !imgFailed ? (
-          <img
-            src={primaryImage}
-            alt={product.imageAlt}
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-            className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
-          />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-slate-100 text-slate-500">
             <Package className="h-8 w-8" aria-hidden="true" />
@@ -100,11 +104,11 @@ export function ProductCard({
         <div className="mt-auto pt-4">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span className="font-mono text-base font-semibold text-[#1C2B33] tabular-nums">
-              {product.isDigital
+              {hasTieredPrices
                 ? `From ${formatMoney(product.priceInr, currency)}`
                 : formatMoney(product.priceInr, currency)}
             </span>
-            {!product.isDigital && product.mrpInr && product.mrpInr > product.priceInr && (
+            {!showGiftCardGraphic && product.mrpInr && product.mrpInr > product.priceInr && (
               <>
                 <span className="font-mono text-xs text-slate-400 line-through tabular-nums">
                   MRP {formatMoney(product.mrpInr, currency)}

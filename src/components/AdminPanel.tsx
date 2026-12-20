@@ -1791,7 +1791,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated, onOrdersUpdated }:
                   onChange={(e) => setForm({ ...form, isDigital: e.target.checked })}
                   className="h-4 w-4 rounded border-slate-300 accent-[#1C2B33]"
                 />
-                <span>Digital product (no shipping address required)</span>
+                <span>Digital voucher/gift card only (do NOT check for physical items like watches, dresses, electronics)</span>
               </label>
             </div>
 
