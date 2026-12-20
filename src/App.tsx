@@ -77,14 +77,42 @@ export default function App() {
   const [highlightedOrder, setHighlightedOrder] = useState<string | null>(null);
   const [posterImgFailed, setPosterImgFailed] = useState(false);
 
-  // Sync live catalog and store settings from server (gracefully falls back on static GitHub Pages)
+  // Sync live catalog and store settings from server (falls back to browser-local Admin edits on static GitHub Pages)
   useEffect(() => {
     let active = true;
+    const applyLocalFallback = () => {
+      if (!active) return;
+      const localProducts = readStorage<Product[] | null>('saidul_store_catalog_v1', null);
+      if (Array.isArray(localProducts) && localProducts.length > 0) {
+        setCatalog(hydrateProductImages(localProducts));
+      }
+      const localSettings = readStorage<Partial<StoreSettings> | null>('saidul_store_settings_v1', null);
+      if (localSettings) {
+        setSettings({
+          ...DEFAULT_STORE_SETTINGS,
+          ...localSettings,
+          storeName: localSettings.storeName || DEFAULT_STORE_SETTINGS.storeName,
+          promoCode: localSettings.promoCode || DEFAULT_STORE_SETTINGS.promoCode,
+          promoDiscountPercent:
+            typeof localSettings.promoDiscountPercent === 'number'
+              ? localSettings.promoDiscountPercent
+              : DEFAULT_STORE_SETTINGS.promoDiscountPercent,
+          codEnabled: false,
+        });
+      }
+    };
+
     fetch('./api/catalog', { headers: { Accept: 'application/json' } })
       .then(async (res) => {
-        if (!res.ok) return;
+        if (!res.ok) {
+          applyLocalFallback();
+          return;
+        }
         const ct = res.headers.get('content-type') || '';
-        if (!ct.includes('application/json')) return;
+        if (!ct.includes('application/json')) {
+          applyLocalFallback();
+          return;
+        }
         const data = (await res.json()) as { products?: Product[]; settings?: Partial<StoreSettings> };
         if (!active) return;
         if (Array.isArray(data.products) && data.products.length > 0) {
@@ -105,7 +133,7 @@ export default function App() {
         }
       })
       .catch(() => {
-        // Static host fallback keeps bundled catalog active
+        applyLocalFallback();
       });
     return () => {
       active = false;

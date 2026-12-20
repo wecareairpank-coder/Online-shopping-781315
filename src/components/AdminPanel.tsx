@@ -2,6 +2,7 @@ import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react'
 import {
   ArrowLeft,
   Check,
+  Download,
   ImagePlus,
   Lock,
   LogOut,
@@ -12,7 +13,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { ALL_PAYMENT_METHODS, formatInr, getCountryByCode } from '../catalog/pricing';
+import {
+  ALL_PAYMENT_METHODS,
+  DEFAULT_STORE_SETTINGS,
+  formatInr,
+  getCountryByCode,
+  SEED_PRODUCTS,
+} from '../catalog/pricing';
 import { hydrateProductImages } from '../catalog/products';
 import {
   OrderFulfillmentStatus,
@@ -80,6 +87,69 @@ const FULFILLMENT_OPTIONS: OrderFulfillmentStatus[] = [
   'Delivered',
 ];
 
+const LOCAL_ADMIN_HASH_KEY = 'saidul_store_admin_hash_v1';
+const LOCAL_CATALOG_KEY = 'saidul_store_catalog_v1';
+const LOCAL_SETTINGS_KEY = 'saidul_store_settings_v1';
+const LOCAL_ORDERS_KEY = 'saidul_store_orders_v1';
+
+async function sha256Hex(text: string): Promise<string> {
+  const encoded = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', encoded);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function readLocalJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeLocalJson(key: string, value: unknown): boolean {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function compressImageToDataUrl(file: File): Promise<string> {
+  const rawUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Could not read file.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Could not decode image.'));
+    el.src = rawUrl;
+  });
+
+  const maxSide = 900;
+  let { width, height } = img;
+  if (width > maxSide || height > maxSide) {
+    const scale = maxSide / Math.max(width, height);
+    width = Math.round(width * scale);
+    height = Math.round(height * scale);
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return rawUrl;
+  ctx.drawImage(img, 0, 0, width, height);
+  return canvas.toDataURL('image/jpeg', 0.78);
+}
+
 export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps) {
   const [authStatus, setAuthStatus] = useState<AuthStatus>({
     loading: true,
@@ -109,11 +179,19 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
   const [savingSettings, setSavingSettings] = useState(false);
 
   const checkStatus = useCallback(async () => {
+    const localKeyConfigured = Boolean(import.meta.env.VITE_RAZORPAY_KEY_ID?.trim());
+    const localNeedsSetup = !localStorage.getItem(LOCAL_ADMIN_HASH_KEY);
     try {
       const res = await fetch('./api/admin/status', { headers: { Accept: 'application/json' } });
       const contentType = res.headers.get('content-type') || '';
       if (!res.ok || !contentType.includes('application/json')) {
-        setAuthStatus((prev) => ({ ...prev, loading: false, serverAvailable: false }));
+        setAuthStatus({
+          loading: false,
+          serverAvailable: false,
+          needsSetup: localNeedsSetup,
+          managedByEnv: false,
+          razorpayConfigured: localKeyConfigured,
+        });
         return;
       }
       const data = (await res.json()) as {
@@ -129,12 +207,38 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
         razorpayConfigured: data.razorpayConfigured,
       });
     } catch {
-      setAuthStatus((prev) => ({ ...prev, loading: false, serverAvailable: false }));
+      setAuthStatus({
+        loading: false,
+        serverAvailable: false,
+        needsSetup: localNeedsSetup,
+        managedByEnv: false,
+        razorpayConfigured: localKeyConfigured,
+      });
     }
+  }, []);
+
+  const loadLocalOverview = useCallback(() => {
+    const savedProducts = readLocalJson<Product[]>(LOCAL_CATALOG_KEY, SEED_PRODUCTS);
+    const savedSettings = {
+      ...DEFAULT_STORE_SETTINGS,
+      ...readLocalJson<Partial<StoreSettings>>(LOCAL_SETTINGS_KEY, {}),
+      codEnabled: false as const,
+    };
+    const savedOrders = readLocalJson<OrderRecord[]>(LOCAL_ORDERS_KEY, []);
+    const hydrated = hydrateProductImages(
+      Array.isArray(savedProducts) && savedProducts.length > 0 ? savedProducts : SEED_PRODUCTS
+    );
+    setProducts(hydrated);
+    setSettings(savedSettings);
+    setOrders(Array.isArray(savedOrders) ? savedOrders : []);
   }, []);
 
   const loadOverview = useCallback(
     async (bearer: string) => {
+      if (bearer === 'local-mode') {
+        loadLocalOverview();
+        return;
+      }
       const res = await fetch('./api/admin/overview', {
         headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/json' },
       });
@@ -161,7 +265,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
         managedByEnv: data.managedByEnv,
       }));
     },
-    []
+    [loadLocalOverview]
   );
 
   useEffect(() => {
@@ -191,6 +295,26 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
 
     setAuthSubmitting(true);
     try {
+      if (!authStatus.serverAvailable) {
+        const hash = await sha256Hex(password);
+        if (authStatus.needsSetup) {
+          writeLocalJson(LOCAL_ADMIN_HASH_KEY, hash);
+          setAuthStatus((prev) => ({ ...prev, needsSetup: false }));
+        } else {
+          const savedHash = readLocalJson<string>(LOCAL_ADMIN_HASH_KEY, '');
+          if (!savedHash || hash !== savedHash) {
+            setAuthError('Incorrect admin password.');
+            setAuthSubmitting(false);
+            return;
+          }
+        }
+        setPassword('');
+        setConfirmPassword('');
+        setToken('local-mode');
+        loadLocalOverview();
+        return;
+      }
+
       const endpoint = authStatus.needsSetup ? './api/admin/setup' : './api/admin/login';
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -209,14 +333,14 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
       setAuthStatus((prev) => ({ ...prev, needsSetup: false }));
       await loadOverview(data.token);
     } catch {
-      setAuthError('Could not reach the server. Please try again.');
+      setAuthError('Could not complete sign in. Please try again.');
     } finally {
       setAuthSubmitting(false);
     }
   };
 
   const handleLogout = async () => {
-    if (token) {
+    if (token && token !== 'local-mode') {
       try {
         await fetch('./api/admin/logout', {
           method: 'POST',
@@ -286,6 +410,12 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
         }
         if (file.size > 2.5 * 1024 * 1024) {
           setNotice({ type: 'error', text: `${file.name}: Image must be under 2.5 MB.` });
+          continue;
+        }
+
+        if (!authStatus.serverAvailable) {
+          const dataUrl = await compressImageToDataUrl(file);
+          uploadedUrls.push(dataUrl);
           continue;
         }
 
@@ -396,6 +526,51 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
     setSavingProduct(true);
     try {
       const isEdit = Boolean(form.id);
+      const payload = {
+        name: form.name.trim(),
+        category: form.category,
+        subtitle: form.subtitle.trim() || `${form.category} collection`,
+        description:
+          form.description.trim() || `${form.name.trim()} available for prepaid online order via Razorpay.`,
+        priceInr: Math.round(priceNum),
+        mrpInr: mrpNum !== undefined && mrpNum > priceNum ? Math.round(mrpNum) : undefined,
+        variants: variants.length > 0 ? variants : ['Standard'],
+        availability: form.availability,
+        imageUrl: form.images[0] || undefined,
+        images: form.images,
+        imageAlt: form.name.trim(),
+        isDigital: form.isDigital,
+      };
+
+      if (!authStatus.serverAvailable) {
+        const nextList: Product[] = isEdit
+          ? products.map((p) => (p.id === form.id ? { ...p, ...payload, id: p.id } : p))
+          : [
+              {
+                ...payload,
+                id: `saidul-${Date.now().toString(36)}`,
+                specs: [],
+              },
+              ...products,
+            ];
+        if (!writeLocalJson(LOCAL_CATALOG_KEY, nextList)) {
+          setNotice({
+            type: 'error',
+            text: 'Browser storage full — try using https:// image URLs or fewer large photos.',
+          });
+          return;
+        }
+        const hydrated = hydrateProductImages(nextList);
+        setProducts(hydrated);
+        onCatalogUpdated(hydrated, settings);
+        setFormOpen(false);
+        setNotice({
+          type: 'ok',
+          text: isEdit ? 'Product updated in this browser.' : 'Product added in this browser.',
+        });
+        return;
+      }
+
       const url = isEdit ? `./api/admin/products/${encodeURIComponent(form.id!)}` : './api/admin/products';
       const method = isEdit ? 'PUT' : 'POST';
 
@@ -405,19 +580,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({
-          name: form.name.trim(),
-          category: form.category,
-          subtitle: form.subtitle.trim(),
-          description: form.description.trim(),
-          priceInr: Math.round(priceNum),
-          mrpInr: mrpNum !== undefined && mrpNum > priceNum ? Math.round(mrpNum) : undefined,
-          variants: variants.length > 0 ? variants : ['Standard'],
-          availability: form.availability,
-          imageUrl: form.images[0] || undefined,
-          images: form.images,
-          isDigital: form.isDigital,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = (await res.json()) as { products?: Product[]; error?: string };
       if (!res.ok || !data.products) {
@@ -438,6 +601,15 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
 
   const handleDeleteProduct = async (product: Product) => {
     if (!token || !settings) return;
+    if (!authStatus.serverAvailable) {
+      const nextList = products.filter((p) => p.id !== product.id);
+      writeLocalJson(LOCAL_CATALOG_KEY, nextList);
+      const hydrated = hydrateProductImages(nextList);
+      setProducts(hydrated);
+      onCatalogUpdated(hydrated, settings);
+      setNotice({ type: 'ok', text: `Deleted ${product.name} from this browser.` });
+      return;
+    }
     try {
       const res = await fetch(`./api/admin/products/${encodeURIComponent(product.id)}`, {
         method: 'DELETE',
@@ -475,6 +647,14 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
     if (!token || !settings) return;
     setSavingSettings(true);
     try {
+      if (!authStatus.serverAvailable) {
+        const cleanSettings: StoreSettings = { ...settings, codEnabled: false };
+        writeLocalJson(LOCAL_SETTINGS_KEY, cleanSettings);
+        setSettings(cleanSettings);
+        onCatalogUpdated(products, cleanSettings);
+        setNotice({ type: 'ok', text: 'Settings saved in this browser.' });
+        return;
+      }
       const res = await fetch('./api/admin/settings', {
         method: 'PUT',
         headers: {
@@ -500,6 +680,15 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
 
   const handleOrderStatusChange = async (orderNumber: string, status: OrderFulfillmentStatus) => {
     if (!token) return;
+    if (!authStatus.serverAvailable) {
+      const nextOrders = orders.map((o) =>
+        o.orderNumber === orderNumber ? { ...o, fulfillmentStatus: status } : o
+      );
+      writeLocalJson(LOCAL_ORDERS_KEY, nextOrders);
+      setOrders(nextOrders);
+      setNotice({ type: 'ok', text: `Order ${orderNumber} marked ${status}.` });
+      return;
+    }
     try {
       const res = await fetch(`./api/admin/orders/${encodeURIComponent(orderNumber)}/status`, {
         method: 'PUT',
@@ -521,32 +710,26 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
     }
   };
 
+  const handleExportCatalog = () => {
+    if (!settings) return;
+    const blob = new Blob([JSON.stringify({ products, settings }, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'saidul-store-catalog.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setNotice({ type: 'ok', text: 'Catalog backup downloaded.' });
+  };
+
   if (authStatus.loading) {
     return (
       <section className="mx-auto max-w-md px-4 py-20 text-center text-sm text-slate-600">
         Loading admin panel...
-      </section>
-    );
-  }
-
-  if (!authStatus.serverAvailable) {
-    return (
-      <section className="mx-auto max-w-lg px-4 py-16">
-        <button
-          type="button"
-          onClick={onBackToStore}
-          className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to Store
-        </button>
-        <div className="mt-6 rounded-2xl bg-white p-7 ring-1 ring-slate-200/80">
-          <h1 className="font-display text-2xl font-bold text-slate-900">Admin backend required</h1>
-          <p className="mt-2 text-sm leading-relaxed text-slate-600">
-            Uploading products and managing live payment settings require the Node server running (`server.ts`). On static GitHub Pages builds, edit products directly in{' '}
-            <code className="font-mono text-xs">src/catalog/pricing.ts</code> or deploy the server to Render or Railway.
-          </p>
-        </div>
       </section>
     );
   }
@@ -663,6 +846,13 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
         </button>
       </div>
 
+      {/* Static GitHub Pages Mode Notice */}
+      {!authStatus.serverAvailable && (
+        <div className="mt-5 rounded-xl bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-900 ring-1 ring-amber-200">
+          <strong className="font-semibold">GitHub Pages Browser Mode:</strong> You can upload products, edit pricing, promo codes, shipping, and support details right here — saved immediately in this browser. For permanent updates visible to every visitor worldwide, click <strong>Export JSON</strong> below and update <code className="font-mono">src/catalog/pricing.ts</code> in GitHub (or deploy <code className="font-mono">server.ts</code> to Render/Railway).
+        </div>
+      )}
+
       {/* Inline feedback banner */}
       {notice && (
         <div
@@ -717,14 +907,24 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
         <div className="mt-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-display text-xl font-semibold text-slate-900">Store Catalog</h2>
-            <button
-              type="button"
-              onClick={openNewProductForm}
-              className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1E40AF]"
-            >
-              <Plus className="h-4 w-4" />
-              Upload Product
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportCatalog}
+                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-slate-100 px-3.5 py-2 text-xs font-semibold text-[#1C2B33] transition-colors hover:bg-slate-200"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export JSON
+              </button>
+              <button
+                type="button"
+                onClick={openNewProductForm}
+                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#1C2B33] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24]"
+              >
+                <Plus className="h-4 w-4" />
+                Upload Product
+              </button>
+            </div>
           </div>
 
           <div className="mt-4 overflow-x-auto rounded-xl bg-white ring-1 ring-slate-200/80">
@@ -1023,49 +1223,76 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
             <button
               type="submit"
               disabled={savingSettings}
-              className="inline-flex min-h-[42px] cursor-pointer items-center justify-center rounded-lg bg-[#1D4ED8] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1E40AF] disabled:opacity-60"
+              className="inline-flex min-h-[42px] cursor-pointer items-center justify-center rounded-lg bg-[#1C2B33] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24] disabled:opacity-60"
             >
               {savingSettings ? 'Saving...' : 'Save Settings'}
             </button>
           </form>
 
-          {/* Read-only server credential status (no API key input boxes) */}
+          {/* Read-only credential status (no API key input boxes) */}
           <aside className="rounded-xl bg-white p-6 ring-1 ring-slate-200/80 sm:p-7 lg:col-span-5">
-            <div className="flex items-center gap-2 text-slate-900">
-              <ShieldCheck className="h-5 w-5 text-[#1D4ED8]" aria-hidden="true" />
+            <div className="flex items-center gap-2 text-[#1C2B33]">
+              <ShieldCheck className="h-5 w-5 text-[#EA8C1E]" aria-hidden="true" />
               <h2 className="font-display text-lg font-semibold">Razorpay Account Link</h2>
             </div>
 
             <p className="mt-3 text-sm text-slate-600">
-              For security, Razorpay keys are never entered in the browser UI. Set them in server environment Secrets:
+              {authStatus.serverAvailable
+                ? 'For security, Razorpay keys are never entered in the browser UI. Set them in server environment Secrets:'
+                : 'On GitHub Pages static hosting, only the public Key ID is bundled at build time via GitHub Actions Secrets:'}
             </p>
 
             <dl className="mt-5 space-y-3 border-t border-slate-200 pt-4 text-xs">
-              <div className="flex items-center justify-between">
-                <dt className="font-mono text-slate-600">RAZORPAY_KEY_ID</dt>
-                <dd className="font-semibold text-slate-900">
-                  {authStatus.razorpayConfigured ? 'Configured on server' : 'Not set yet'}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between">
-                <dt className="font-mono text-slate-600">RAZORPAY_KEY_SECRET</dt>
-                <dd className="font-semibold text-slate-900">
-                  {authStatus.razorpayConfigured ? 'Protected on server' : 'Not set yet'}
-                </dd>
-              </div>
+              {authStatus.serverAvailable ? (
+                <>
+                  <div className="flex items-center justify-between">
+                    <dt className="font-mono text-slate-600">RAZORPAY_KEY_ID</dt>
+                    <dd className="font-semibold text-slate-900">
+                      {authStatus.razorpayConfigured ? 'Configured on server' : 'Not set yet'}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <dt className="font-mono text-slate-600">RAZORPAY_KEY_SECRET</dt>
+                    <dd className="font-semibold text-slate-900">
+                      {authStatus.razorpayConfigured ? 'Protected on server' : 'Not set yet'}
+                    </dd>
+                  </div>
+                </>
+              ) : (
+                <div className="flex items-center justify-between">
+                  <dt className="font-mono text-slate-600">VITE_RAZORPAY_KEY_ID</dt>
+                  <dd className="font-semibold text-slate-900">
+                    {authStatus.razorpayConfigured ? 'Configured in GitHub' : 'Not set yet'}
+                  </dd>
+                </div>
+              )}
               <div className="flex items-center justify-between">
                 <dt className="text-slate-600">Checkout mode</dt>
                 <dd className="font-semibold text-slate-900">
-                  {authStatus.razorpayConfigured ? 'Live / Test verified' : 'Preview mode'}
+                  {authStatus.razorpayConfigured
+                    ? authStatus.serverAvailable
+                      ? 'Live / Test verified'
+                      : 'GitHub Pages Razorpay'
+                    : 'Preview mode'}
                 </dd>
               </div>
             </dl>
 
             <p className="mt-5 rounded-lg bg-slate-50 px-4 py-3 text-xs leading-relaxed text-slate-600 ring-1 ring-slate-200/70">
-              Open <strong>Settings → Secrets</strong> (or your hosting provider environment variables) and add{' '}
-              <code className="font-mono">RAZORPAY_KEY_ID</code> and{' '}
-              <code className="font-mono">RAZORPAY_KEY_SECRET</code>. To accept foreign cards from outside India, enable{' '}
-              <strong>International Payments</strong> inside your Razorpay Dashboard.
+              {authStatus.serverAvailable ? (
+                <>
+                  Open <strong>Settings → Secrets</strong> (or your hosting provider environment variables) and add{' '}
+                  <code className="font-mono">RAZORPAY_KEY_ID</code> and{' '}
+                  <code className="font-mono">RAZORPAY_KEY_SECRET</code>.
+                </>
+              ) : (
+                <>
+                  In GitHub, add your Razorpay Key ID under{' '}
+                  <strong>Settings → Secrets → Actions</strong> as{' '}
+                  <code className="font-mono">VITE_RAZORPAY_KEY_ID</code> (never put your Key Secret there).
+                </>
+              )}{' '}
+              To accept foreign cards worldwide, enable <strong>International Payments</strong> in Razorpay Dashboard.
             </p>
           </aside>
         </div>
