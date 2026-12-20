@@ -58,7 +58,7 @@ export function OrdersView({
           <button
             type="button"
             onClick={onBackToStore}
-            className="mt-6 inline-flex min-h-[44px] cursor-pointer items-center rounded-lg bg-[#111827] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#1D4ED8]"
+            className="mt-6 inline-flex min-h-[44px] cursor-pointer items-center rounded-lg bg-[#1C2B33] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24]"
           >
             Explore Collection
           </button>
@@ -79,11 +79,11 @@ export function OrdersView({
               <article
                 key={order.orderNumber}
                 className={`rounded-xl bg-white p-6 sm:p-7 ${
-                  isRecent ? 'ring-2 ring-[#1D4ED8]' : 'ring-1 ring-slate-200/80'
+                  isRecent ? 'ring-2 ring-[#EA8C1E]' : 'ring-1 ring-slate-200/80'
                 }`}
               >
                 {isRecent && (
-                  <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-[#1D4ED8]">
+                  <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-[#C26D0B]">
                     <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>
                       {order.mode === 'live'

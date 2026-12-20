@@ -417,8 +417,12 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
           setNotice({ type: 'error', text: `${file.name}: Use JPG, PNG, or WebP format.` });
           continue;
         }
-        if (file.size > 2.5 * 1024 * 1024) {
-          setNotice({ type: 'error', text: `${file.name}: Image must be under 2.5 MB.` });
+        const maxSizeBytes = authStatus.serverAvailable ? 2.5 * 1024 * 1024 : 10 * 1024 * 1024;
+        if (file.size > maxSizeBytes) {
+          setNotice({
+            type: 'error',
+            text: `${file.name}: Image must be under ${authStatus.serverAvailable ? '2.5 MB' : '10 MB'}.`,
+          });
           continue;
         }
 
@@ -781,7 +785,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={authStatus.needsSetup ? 'Minimum 6 characters' : 'Enter password'}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
               />
             </div>
 
@@ -797,7 +801,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Re-enter password"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
                 />
               </div>
             )}
@@ -811,7 +815,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
             <button
               type="submit"
               disabled={authSubmitting}
-              className="flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-lg bg-[#1D4ED8] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1E40AF] disabled:opacity-60"
+              className="flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-lg bg-[#1C2B33] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24] disabled:opacity-60"
             >
               {authSubmitting
                 ? 'Please wait...'
@@ -885,7 +889,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
       )}
 
       {/* Navigation Tabs */}
-      <div className="mt-6 flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-200/60 p-1 w-fit" role="tablist">
+      <div className="mt-6 flex w-full items-center gap-1 overflow-x-auto rounded-xl bg-slate-200/60 p-1 sm:w-fit" role="tablist">
         {(
           [
             { id: 'products', label: `Products (${products.length})` },
@@ -901,8 +905,8 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
               role="tab"
               aria-selected={active}
               onClick={() => setActiveTab(tab.id)}
-              className={`min-h-[38px] cursor-pointer whitespace-nowrap rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors ${
-                active ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              className={`min-h-[38px] shrink-0 cursor-pointer whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors sm:px-4 ${
+                active ? 'bg-white text-[#1C2B33] shadow-sm' : 'text-slate-600 hover:text-[#1C2B33]'
               }`}
             >
               {tab.label}
@@ -1040,14 +1044,14 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                       onClick={() => togglePaymentMethod(method)}
                       className={`flex min-h-[48px] cursor-pointer items-center justify-between rounded-lg px-4 py-2.5 text-sm font-medium transition-colors ${
                         active
-                          ? 'bg-[#1D4ED8]/8 text-slate-900 ring-2 ring-[#1D4ED8]'
+                          ? 'bg-[#EA8C1E]/10 text-[#1C2B33] ring-2 ring-[#EA8C1E]'
                           : 'bg-slate-50 text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
                       }`}
                     >
                       <span>{method}</span>
                       <span
                         className={`flex h-5 w-5 items-center justify-center rounded ${
-                          active ? 'bg-[#1D4ED8] text-white' : 'border border-slate-300'
+                          active ? 'bg-[#1C2B33] text-white' : 'border border-slate-300'
                         }`}
                       >
                         {active && <Check className="h-3.5 w-3.5" />}
@@ -1073,7 +1077,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                   type="text"
                   value={settings.storeName}
                   onChange={(e) => setSettings({ ...settings, storeName: e.target.value })}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
                 />
               </div>
 
@@ -1086,7 +1090,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                   type="email"
                   value={settings.supportEmail}
                   onChange={(e) => setSettings({ ...settings, supportEmail: e.target.value })}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
                 />
               </div>
 
@@ -1100,7 +1104,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                   value={settings.supportPhone || ''}
                   onChange={(e) => setSettings({ ...settings, supportPhone: e.target.value })}
                   placeholder="+91 98765 43210"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
                 />
               </div>
 
@@ -1120,7 +1124,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                     })
                   }
                   placeholder="919876543210"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
                 />
               </div>
 
@@ -1136,7 +1140,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                   onChange={(e) =>
                     setSettings({ ...settings, freeShippingThresholdInr: Number(e.target.value) })
                   }
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
                 />
               </div>
 
@@ -1363,7 +1367,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                             )
                           }
                           aria-label={`Fulfillment status for ${order.orderNumber}`}
-                          className="cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#1D4ED8] focus:outline-none"
+                          className="cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#EA8C1E] focus:outline-none"
                         >
                           {FULFILLMENT_OPTIONS.map((st) => (
                             <option key={st} value={st}>
@@ -1421,7 +1425,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   placeholder="Minimal Leather Wallet"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
                 />
               </div>
 
@@ -1435,7 +1439,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                   onChange={(e) =>
                     setForm({ ...form, category: e.target.value as Exclude<ProductCategory, 'All'> })
                   }
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
                 >
                   {PRODUCT_CATEGORIES.map((c) => (
                     <option key={c} value={c}>
@@ -1457,7 +1461,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                   value={form.priceInr}
                   onChange={(e) => setForm({ ...form, priceInr: e.target.value })}
                   placeholder="1499"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
                 />
               </div>
 
@@ -1472,7 +1476,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                   value={form.mrpInr}
                   onChange={(e) => setForm({ ...form, mrpInr: e.target.value })}
                   placeholder="1999"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
                 />
               </div>
 
@@ -1486,7 +1490,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                   value={form.subtitle}
                   onChange={(e) => setForm({ ...form, subtitle: e.target.value })}
                   placeholder="Full-grain leather · Slim 6-card layout"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
                 />
               </div>
 
@@ -1500,7 +1504,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                   value={form.description}
                   onChange={(e) => setForm({ ...form, description: e.target.value })}
                   placeholder="Write product details, material, and warranty info..."
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
                 />
               </div>
 
@@ -1514,7 +1518,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                   value={form.variantsText}
                   onChange={(e) => setForm({ ...form, variantsText: e.target.value })}
                   placeholder="Black, Brown, Slate"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
                 />
               </div>
 
@@ -1528,7 +1532,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                   onChange={(e) =>
                     setForm({ ...form, availability: e.target.value as 'In Stock' | 'Limited Run' })
                   }
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
                 >
                   <option value="In Stock">In Stock</option>
                   <option value="Limited Run">Limited Run</option>
@@ -1604,12 +1608,12 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                         />
                         <div className="flex items-center justify-between bg-white px-1.5 py-1 text-[10px]">
                           {idx === 0 ? (
-                            <span className="font-semibold text-[#1D4ED8]">Main</span>
+                            <span className="font-semibold text-[#C26D0B]">Main</span>
                           ) : (
                             <button
                               type="button"
                               onClick={() => handleMakePrimary(idx)}
-                              className="cursor-pointer font-medium text-slate-600 hover:text-[#1D4ED8]"
+                              className="cursor-pointer font-medium text-slate-600 hover:text-[#C26D0B]"
                             >
                               Set main
                             </button>
@@ -1634,7 +1638,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
                   type="checkbox"
                   checked={form.isDigital}
                   onChange={(e) => setForm({ ...form, isDigital: e.target.checked })}
-                  className="h-4 w-4 rounded border-slate-300 text-[#1D4ED8]"
+                  className="h-4 w-4 rounded border-slate-300 accent-[#1C2B33]"
                 />
                 <span>Digital product (no shipping address required)</span>
               </label>
@@ -1651,7 +1655,7 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps)
               <button
                 type="submit"
                 disabled={savingProduct || uploadingImage}
-                className="min-h-[40px] cursor-pointer rounded-lg bg-[#1D4ED8] px-5 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
+                className="min-h-[40px] cursor-pointer rounded-lg bg-[#1C2B33] px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24] disabled:opacity-60"
               >
                 {savingProduct ? 'Saving...' : form.id ? 'Save Changes' : 'Add Product'}
               </button>
