@@ -1,0 +1,6 @@
+{
+  "name": "Kora Store",
+  "description": "Minimalist everyday essentials storefront with prepaid Razorpay checkout (no Cash on Delivery), order receipts, and GitHub Pages hosting support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

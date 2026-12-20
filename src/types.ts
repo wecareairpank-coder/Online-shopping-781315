@@ -1,0 +1,76 @@
+export type ProductCategory = 'All' | 'Audio' | 'Desk' | 'Carry' | 'Home' | 'Gift';
+export type RazorpayMethod = 'UPI' | 'Card' | 'Net Banking' | 'Wallet';
+
+export interface Product {
+  id: string;
+  name: string;
+  category: Exclude<ProductCategory, 'All'>;
+  subtitle: string;
+  description: string;
+  priceInr: number;
+  mrpInr?: number;
+  variants: string[];
+  variantPrices?: Record<string, number>;
+  specs: Array<{ label: string; value: string }>;
+  imageUrl?: string;
+  images?: string[];
+  imageAlt: string;
+  availability: 'In Stock' | 'Limited Run';
+  isDigital?: boolean;
+}
+
+export interface StoreSettings {
+  storeName: string;
+  supportEmail: string;
+  supportPhone?: string;
+  supportWhatsapp?: string;
+  freeShippingThresholdInr: number;
+  flatShippingInr: number;
+  enabledPaymentMethods: RazorpayMethod[];
+  promoCode: string;
+  promoDiscountPercent: number;
+  codEnabled: false;
+}
+
+export interface CartItem {
+  productId: string;
+  variant: string;
+  quantity: number;
+}
+
+export interface CustomerDetails {
+  fullName: string;
+  email: string;
+  phone: string;
+  address: string;
+  city: string;
+  state: string;
+  pincode: string;
+}
+
+export type OrderFulfillmentStatus = 'Confirmed' | 'Packed' | 'Shipped' | 'Delivered';
+
+export interface OrderRecord {
+  orderNumber: string;
+  razorpayOrderId: string;
+  razorpayPaymentId: string;
+  paymentMethod: RazorpayMethod;
+  paymentStatus: 'Verified' | 'Preview Paid';
+  fulfillmentStatus?: OrderFulfillmentStatus;
+  mode: 'live' | 'preview';
+  createdAt: string;
+  customer: CustomerDetails;
+  items: Array<{
+    productId: string;
+    name: string;
+    variant: string;
+    unitPriceInr: number;
+    quantity: number;
+    lineTotalInr: number;
+  }>;
+  subtotalInr: number;
+  promoCode?: string;
+  discountInr?: number;
+  shippingInr: number;
+  totalInr: number;
+}

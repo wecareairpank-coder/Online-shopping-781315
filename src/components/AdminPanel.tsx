@@ -1,0 +1,1387 @@
+import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  ImagePlus,
+  Lock,
+  LogOut,
+  Package,
+  Pencil,
+  Plus,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { ALL_PAYMENT_METHODS, formatInr } from '../data/pricing';
+import { hydrateProductImages } from '../data/products';
+import {
+  OrderFulfillmentStatus,
+  OrderRecord,
+  Product,
+  ProductCategory,
+  RazorpayMethod,
+  StoreSettings,
+} from '../types';
+
+interface AdminPanelProps {
+  onBackToStore: () => void;
+  onCatalogUpdated: (products: Product[], settings: StoreSettings) => void;
+}
+
+type AdminTab = 'products' | 'payments' | 'orders';
+
+interface AuthStatus {
+  loading: boolean;
+  serverAvailable: boolean;
+  needsSetup: boolean;
+  managedByEnv: boolean;
+  razorpayConfigured: boolean;
+}
+
+interface ProductFormState {
+  id?: string;
+  name: string;
+  category: Exclude<ProductCategory, 'All'>;
+  subtitle: string;
+  description: string;
+  priceInr: string;
+  mrpInr: string;
+  variantsText: string;
+  availability: 'In Stock' | 'Limited Run';
+  images: string[];
+  isDigital: boolean;
+}
+
+const EMPTY_FORM: ProductFormState = {
+  name: '',
+  category: 'Audio',
+  subtitle: '',
+  description: '',
+  priceInr: '',
+  mrpInr: '',
+  variantsText: 'Standard',
+  availability: 'In Stock',
+  images: [],
+  isDigital: false,
+};
+
+const PRODUCT_CATEGORIES: Array<Exclude<ProductCategory, 'All'>> = [
+  'Audio',
+  'Desk',
+  'Carry',
+  'Home',
+  'Gift',
+];
+
+const FULFILLMENT_OPTIONS: OrderFulfillmentStatus[] = [
+  'Confirmed',
+  'Packed',
+  'Shipped',
+  'Delivered',
+];
+
+export function AdminPanel({ onBackToStore, onCatalogUpdated }: AdminPanelProps) {
+  const [authStatus, setAuthStatus] = useState<AuthStatus>({
+    loading: true,
+    serverAvailable: true,
+    needsSetup: false,
+    managedByEnv: false,
+    razorpayConfigured: false,
+  });
+  // Session token lives strictly in React memory (never persisted to localStorage)
+  const [token, setToken] = useState<string | null>(null);
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<AdminTab>('products');
+  const [products, setProducts] = useState<Product[]>([]);
+  const [settings, setSettings] = useState<StoreSettings | null>(null);
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [notice, setNotice] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
+  const [imageUrlDraft, setImageUrlDraft] = useState('');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [savingProduct, setSavingProduct] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  const checkStatus = useCallback(async () => {
+    try {
+      const res = await fetch('./api/admin/status', { headers: { Accept: 'application/json' } });
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        setAuthStatus((prev) => ({ ...prev, loading: false, serverAvailable: false }));
+        return;
+      }
+      const data = (await res.json()) as {
+        needsSetup: boolean;
+        managedByEnv: boolean;
+        razorpayConfigured: boolean;
+      };
+      setAuthStatus({
+        loading: false,
+        serverAvailable: true,
+        needsSetup: data.needsSetup,
+        managedByEnv: data.managedByEnv,
+        razorpayConfigured: data.razorpayConfigured,
+      });
+    } catch {
+      setAuthStatus((prev) => ({ ...prev, loading: false, serverAvailable: false }));
+    }
+  }, []);
+
+  const loadOverview = useCallback(
+    async (bearer: string) => {
+      const res = await fetch('./api/admin/overview', {
+        headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/json' },
+      });
+      if (res.status === 401) {
+        setToken(null);
+        setAuthError('Session expired. Please sign in again.');
+        return;
+      }
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        products: Product[];
+        settings: StoreSettings;
+        orders: OrderRecord[];
+        razorpayConfigured: boolean;
+        managedByEnv: boolean;
+      };
+      const hydrated = hydrateProductImages(data.products);
+      setProducts(hydrated);
+      setSettings(data.settings);
+      setOrders(data.orders);
+      setAuthStatus((prev) => ({
+        ...prev,
+        razorpayConfigured: data.razorpayConfigured,
+        managedByEnv: data.managedByEnv,
+      }));
+    },
+    []
+  );
+
+  useEffect(() => {
+    checkStatus();
+  }, [checkStatus]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(null), 3200);
+    return () => window.clearTimeout(t);
+  }, [notice]);
+
+  const handleAuthSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+
+    if (authStatus.needsSetup) {
+      if (password.length < 6) {
+        setAuthError('Choose a password with at least 6 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setAuthError('Passwords do not match.');
+        return;
+      }
+    }
+
+    setAuthSubmitting(true);
+    try {
+      const endpoint = authStatus.needsSetup ? './api/admin/setup' : './api/admin/login';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      const data = (await res.json()) as { token?: string; error?: string };
+      if (!res.ok || !data.token) {
+        setAuthError(data.error || 'Authentication failed.');
+        setAuthSubmitting(false);
+        return;
+      }
+      setPassword('');
+      setConfirmPassword('');
+      setToken(data.token);
+      setAuthStatus((prev) => ({ ...prev, needsSetup: false }));
+      await loadOverview(data.token);
+    } catch {
+      setAuthError('Could not reach the server. Please try again.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    if (token) {
+      try {
+        await fetch('./api/admin/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch {
+        // ignore network error on logout
+      }
+    }
+    setToken(null);
+    setFormOpen(false);
+    await checkStatus();
+  };
+
+  const openNewProductForm = () => {
+    setForm(EMPTY_FORM);
+    setImageUrlDraft('');
+    setFormOpen(true);
+  };
+
+  const openEditProductForm = (product: Product) => {
+    const existingImages = (
+      Array.isArray(product.images) && product.images.length > 0
+        ? product.images
+        : product.imageUrl
+          ? [product.imageUrl]
+          : []
+    ).filter((u) => !u.includes('/assets/'));
+
+    setForm({
+      id: product.id,
+      name: product.name,
+      category: product.category,
+      subtitle: product.subtitle,
+      description: product.description,
+      priceInr: String(product.priceInr),
+      mrpInr: product.mrpInr ? String(product.mrpInr) : '',
+      variantsText: product.variants.join(', '),
+      availability: product.availability,
+      images: existingImages.slice(0, 5),
+      isDigital: Boolean(product.isDigital),
+    });
+    setImageUrlDraft('');
+    setFormOpen(true);
+  };
+
+  const handleImageFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const fileList = Array.from(e.target.files ?? []);
+    if (fileList.length === 0 || !token) return;
+
+    const remainingSlots = 5 - form.images.length;
+    if (remainingSlots <= 0) {
+      setNotice({ type: 'error', text: 'You can upload up to 5 photos per product.' });
+      e.target.value = '';
+      return;
+    }
+
+    const filesToUpload = fileList.slice(0, remainingSlots);
+    setUploadingImage(true);
+    const uploadedUrls: string[] = [];
+
+    try {
+      for (const file of filesToUpload) {
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+          setNotice({ type: 'error', text: `${file.name}: Use JPG, PNG, or WebP format.` });
+          continue;
+        }
+        if (file.size > 2.5 * 1024 * 1024) {
+          setNotice({ type: 'error', text: `${file.name}: Image must be under 2.5 MB.` });
+          continue;
+        }
+
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Could not read file.'));
+          reader.readAsDataURL(file);
+        });
+
+        const res = await fetch('./api/admin/upload', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            contentType: file.type,
+            base64,
+          }),
+        });
+        const data = (await res.json()) as { imageUrl?: string; error?: string };
+        if (res.ok && data.imageUrl) {
+          uploadedUrls.push(data.imageUrl);
+        } else {
+          setNotice({ type: 'error', text: data.error || 'Image upload failed.' });
+        }
+      }
+
+      if (uploadedUrls.length > 0) {
+        setForm((prev) => ({
+          ...prev,
+          images: [...prev.images, ...uploadedUrls].slice(0, 5),
+        }));
+        setNotice({
+          type: 'ok',
+          text: `${uploadedUrls.length} ${uploadedUrls.length === 1 ? 'photo' : 'photos'} uploaded.`,
+        });
+      }
+    } catch {
+      setNotice({ type: 'error', text: 'Failed to upload image.' });
+    } finally {
+      setUploadingImage(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleAddImageUrl = () => {
+    const trimmed = imageUrlDraft.trim();
+    if (!trimmed) return;
+    if (!trimmed.startsWith('https://')) {
+      setNotice({ type: 'error', text: 'Image link must start with https://' });
+      return;
+    }
+    if (form.images.length >= 5) {
+      setNotice({ type: 'error', text: 'Maximum 5 photos per product.' });
+      return;
+    }
+    if (!form.images.includes(trimmed)) {
+      setForm((prev) => ({ ...prev, images: [...prev.images, trimmed] }));
+    }
+    setImageUrlDraft('');
+  };
+
+  const handleRemoveImage = (index: number) => {
+    setForm((prev) => ({
+      ...prev,
+      images: prev.images.filter((_, i) => i !== index),
+    }));
+  };
+
+  const handleMakePrimary = (index: number) => {
+    if (index === 0) return;
+    setForm((prev) => {
+      const next = [...prev.images];
+      const [chosen] = next.splice(index, 1);
+      next.unshift(chosen);
+      return { ...prev, images: next };
+    });
+  };
+
+  const handleSaveProduct = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!token || !settings) return;
+
+    const priceNum = Number(form.priceInr);
+    const mrpRaw = form.mrpInr.trim();
+    const mrpNum = mrpRaw ? Number(mrpRaw) : undefined;
+
+    if (form.name.trim().length < 2) {
+      setNotice({ type: 'error', text: 'Product name is required.' });
+      return;
+    }
+    if (!Number.isFinite(priceNum) || priceNum < 1) {
+      setNotice({ type: 'error', text: 'Enter a valid selling price in INR.' });
+      return;
+    }
+    if (mrpNum !== undefined && (!Number.isFinite(mrpNum) || mrpNum < priceNum)) {
+      setNotice({ type: 'error', text: 'MRP must be equal to or higher than the selling price.' });
+      return;
+    }
+
+    const variants = form.variantsText
+      .split(',')
+      .map((v) => v.trim())
+      .filter(Boolean);
+
+    setSavingProduct(true);
+    try {
+      const isEdit = Boolean(form.id);
+      const url = isEdit ? `./api/admin/products/${encodeURIComponent(form.id!)}` : './api/admin/products';
+      const method = isEdit ? 'PUT' : 'POST';
+
+      const res = await fetch(url, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          name: form.name.trim(),
+          category: form.category,
+          subtitle: form.subtitle.trim(),
+          description: form.description.trim(),
+          priceInr: Math.round(priceNum),
+          mrpInr: mrpNum !== undefined && mrpNum > priceNum ? Math.round(mrpNum) : undefined,
+          variants: variants.length > 0 ? variants : ['Standard'],
+          availability: form.availability,
+          imageUrl: form.images[0] || undefined,
+          images: form.images,
+          isDigital: form.isDigital,
+        }),
+      });
+      const data = (await res.json()) as { products?: Product[]; error?: string };
+      if (!res.ok || !data.products) {
+        setNotice({ type: 'error', text: data.error || 'Could not save product.' });
+        return;
+      }
+      const hydrated = hydrateProductImages(data.products);
+      setProducts(hydrated);
+      onCatalogUpdated(hydrated, settings);
+      setFormOpen(false);
+      setNotice({ type: 'ok', text: isEdit ? 'Product updated.' : 'Product added to store.' });
+    } catch {
+      setNotice({ type: 'error', text: 'Network error while saving product.' });
+    } finally {
+      setSavingProduct(false);
+    }
+  };
+
+  const handleDeleteProduct = async (product: Product) => {
+    if (!token || !settings) return;
+    try {
+      const res = await fetch(`./api/admin/products/${encodeURIComponent(product.id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = (await res.json()) as { products?: Product[]; error?: string };
+      if (!res.ok || !data.products) {
+        setNotice({ type: 'error', text: data.error || 'Could not delete product.' });
+        return;
+      }
+      const hydrated = hydrateProductImages(data.products);
+      setProducts(hydrated);
+      onCatalogUpdated(hydrated, settings);
+      setNotice({ type: 'ok', text: `Deleted ${product.name}.` });
+    } catch {
+      setNotice({ type: 'error', text: 'Network error while deleting product.' });
+    }
+  };
+
+  const togglePaymentMethod = (method: RazorpayMethod) => {
+    if (!settings) return;
+    const exists = settings.enabledPaymentMethods.includes(method);
+    if (exists && settings.enabledPaymentMethods.length === 1) {
+      setNotice({ type: 'error', text: 'Keep at least one Razorpay prepaid method enabled.' });
+      return;
+    }
+    const next = exists
+      ? settings.enabledPaymentMethods.filter((m) => m !== method)
+      : [...settings.enabledPaymentMethods, method];
+    setSettings({ ...settings, enabledPaymentMethods: next });
+  };
+
+  const handleSaveSettings = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!token || !settings) return;
+    setSavingSettings(true);
+    try {
+      const res = await fetch('./api/admin/settings', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(settings),
+      });
+      const data = (await res.json()) as { settings?: StoreSettings; error?: string };
+      if (!res.ok || !data.settings) {
+        setNotice({ type: 'error', text: data.error || 'Could not save settings.' });
+        return;
+      }
+      setSettings(data.settings);
+      onCatalogUpdated(products, data.settings);
+      setNotice({ type: 'ok', text: 'Payment & store settings saved.' });
+    } catch {
+      setNotice({ type: 'error', text: 'Network error while saving settings.' });
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleOrderStatusChange = async (orderNumber: string, status: OrderFulfillmentStatus) => {
+    if (!token) return;
+    try {
+      const res = await fetch(`./api/admin/orders/${encodeURIComponent(orderNumber)}/status`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ status }),
+      });
+      const data = (await res.json()) as { orders?: OrderRecord[]; error?: string };
+      if (!res.ok || !data.orders) {
+        setNotice({ type: 'error', text: data.error || 'Could not update order status.' });
+        return;
+      }
+      setOrders(data.orders);
+      setNotice({ type: 'ok', text: `Order ${orderNumber} marked ${status}.` });
+    } catch {
+      setNotice({ type: 'error', text: 'Network error updating order.' });
+    }
+  };
+
+  if (authStatus.loading) {
+    return (
+      <section className="mx-auto max-w-md px-4 py-20 text-center text-sm text-slate-600">
+        Loading admin panel...
+      </section>
+    );
+  }
+
+  if (!authStatus.serverAvailable) {
+    return (
+      <section className="mx-auto max-w-lg px-4 py-16">
+        <button
+          type="button"
+          onClick={onBackToStore}
+          className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Back to Store
+        </button>
+        <div className="mt-6 rounded-2xl bg-white p-7 ring-1 ring-slate-200/80">
+          <h1 className="font-display text-2xl font-bold text-slate-900">Admin backend required</h1>
+          <p className="mt-2 text-sm leading-relaxed text-slate-600">
+            Uploading products and managing live payment settings require the Node server running (`server.ts`). On static GitHub Pages builds, edit products directly in{' '}
+            <code className="font-mono text-xs">src/data/pricing.ts</code> or deploy the server to Render or Railway.
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  // First-run setup or Admin Sign-In
+  if (!token) {
+    return (
+      <section className="mx-auto max-w-md px-4 py-14 sm:px-6">
+        <button
+          type="button"
+          onClick={onBackToStore}
+          className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Back to Store
+        </button>
+
+        <div className="mt-6 rounded-2xl bg-white p-7 shadow-sm ring-1 ring-slate-200/80">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#111827] text-white">
+            <Lock className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <h1 className="mt-4 font-display text-2xl font-bold tracking-tight text-slate-900">
+            {authStatus.needsSetup ? 'Set up Admin Password' : 'Admin Sign In'}
+          </h1>
+          <p className="mt-1.5 text-sm text-slate-600">
+            {authStatus.needsSetup
+              ? 'Create your admin password once to upload products, adjust pricing, and manage Razorpay payment options.'
+              : 'Sign in with your admin password to manage products, payment settings, and orders.'}
+          </p>
+
+          <form onSubmit={handleAuthSubmit} className="mt-6 space-y-4">
+            <div>
+              <label htmlFor="admin-password" className="block text-xs font-semibold text-slate-700">
+                {authStatus.needsSetup ? 'New Admin Password' : 'Admin Password'}
+              </label>
+              <input
+                id="admin-password"
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={authStatus.needsSetup ? 'Minimum 6 characters' : 'Enter password'}
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+              />
+            </div>
+
+            {authStatus.needsSetup && (
+              <div>
+                <label htmlFor="admin-confirm" className="block text-xs font-semibold text-slate-700">
+                  Confirm Password
+                </label>
+                <input
+                  id="admin-confirm"
+                  type="password"
+                  required
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter password"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                />
+              </div>
+            )}
+
+            {authError && (
+              <p role="alert" className="rounded-lg bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 ring-1 ring-red-200">
+                {authError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={authSubmitting}
+              className="flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-lg bg-[#1D4ED8] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1E40AF] disabled:opacity-60"
+            >
+              {authSubmitting
+                ? 'Please wait...'
+                : authStatus.needsSetup
+                  ? 'Save Password & Open Admin'
+                  : 'Sign In to Admin'}
+            </button>
+          </form>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-6">
+        <div>
+          <button
+            type="button"
+            onClick={onBackToStore}
+            className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back to Storefront
+          </button>
+          <h1 className="mt-1 font-display text-3xl font-bold tracking-tight text-slate-900">
+            Admin Panel
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-600">
+            Upload products, configure Razorpay prepaid methods, and track customer orders.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-200"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          Sign Out
+        </button>
+      </div>
+
+      {/* Inline feedback banner */}
+      {notice && (
+        <div
+          role="status"
+          className={`mt-5 flex items-center justify-between rounded-lg px-4 py-3 text-xs font-medium ${
+            notice.type === 'ok'
+              ? 'bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200'
+              : 'bg-red-50 text-red-800 ring-1 ring-red-200'
+          }`}
+        >
+          <span>{notice.text}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="cursor-pointer p-1 opacity-70 hover:opacity-100"
+            aria-label="Dismiss notification"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Navigation Tabs */}
+      <div className="mt-6 flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-200/60 p-1 w-fit" role="tablist">
+        {(
+          [
+            { id: 'products', label: `Products (${products.length})` },
+            { id: 'payments', label: 'Payment & Shipping' },
+            { id: 'orders', label: `Orders (${orders.length})` },
+          ] as Array<{ id: AdminTab; label: string }>
+        ).map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setActiveTab(tab.id)}
+              className={`min-h-[38px] cursor-pointer whitespace-nowrap rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors ${
+                active ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: PRODUCTS */}
+      {activeTab === 'products' && (
+        <div className="mt-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-display text-xl font-semibold text-slate-900">Store Catalog</h2>
+            <button
+              type="button"
+              onClick={openNewProductForm}
+              className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1E40AF]"
+            >
+              <Plus className="h-4 w-4" />
+              Upload Product
+            </button>
+          </div>
+
+          <div className="mt-4 overflow-x-auto rounded-xl bg-white ring-1 ring-slate-200/80">
+            <table className="w-full min-w-[640px] text-left text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                <tr>
+                  <th className="px-5 py-3.5">Product</th>
+                  <th className="px-4 py-3.5">Category</th>
+                  <th className="px-4 py-3.5">Price</th>
+                  <th className="px-4 py-3.5">Stock</th>
+                  <th className="px-5 py-3.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {products.map((product) => (
+                  <tr key={product.id} className="hover:bg-slate-50/70">
+                    <td className="px-5 py-3.5">
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-12 w-14 shrink-0 items-center justify-center overflow-hidden rounded-md bg-slate-100">
+                          {product.imageUrl ? (
+                            <img
+                              src={product.imageUrl}
+                              alt={product.name}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <Package className="h-5 w-5 text-slate-400" aria-hidden="true" />
+                          )}
+                        </div>
+                        <div>
+                          <p className="font-semibold text-slate-900">{product.name}</p>
+                          <p className="text-xs text-slate-500">
+                            {product.subtitle}
+                            {Array.isArray(product.images) && product.images.length > 1 && (
+                              <span> · {product.images.length} photos</span>
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3.5 text-xs text-slate-600">{product.category}</td>
+                    <td className="px-4 py-3.5">
+                      <span className="font-mono text-sm font-medium text-slate-900 tabular-nums">
+                        {formatInr(product.priceInr)}
+                      </span>
+                      {product.mrpInr && product.mrpInr > product.priceInr && (
+                        <span className="ml-1.5 font-mono text-xs text-slate-400 line-through tabular-nums">
+                          {formatInr(product.mrpInr)}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3.5 text-xs text-slate-600">{product.availability}</td>
+                    <td className="px-5 py-3.5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditProductForm(product)}
+                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                          aria-label={`Edit ${product.name}`}
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteProduct(product)}
+                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-600"
+                          aria-label={`Delete ${product.name}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: PAYMENT & SHIPPING */}
+      {activeTab === 'payments' && settings && (
+        <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <form
+            onSubmit={handleSaveSettings}
+            className="space-y-6 rounded-xl bg-white p-6 ring-1 ring-slate-200/80 sm:p-7 lg:col-span-7"
+          >
+            <div>
+              <h2 className="font-display text-lg font-semibold text-slate-900">
+                Enabled Razorpay Payment Methods
+              </h2>
+              <p className="mt-1 text-xs text-slate-600">
+                Choose which prepaid options customers see at checkout.
+              </p>
+
+              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {ALL_PAYMENT_METHODS.map((method) => {
+                  const active = settings.enabledPaymentMethods.includes(method);
+                  return (
+                    <button
+                      key={method}
+                      type="button"
+                      onClick={() => togglePaymentMethod(method)}
+                      className={`flex min-h-[48px] cursor-pointer items-center justify-between rounded-lg px-4 py-2.5 text-sm font-medium transition-colors ${
+                        active
+                          ? 'bg-[#1D4ED8]/8 text-slate-900 ring-2 ring-[#1D4ED8]'
+                          : 'bg-slate-50 text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span>{method}</span>
+                      <span
+                        className={`flex h-5 w-5 items-center justify-center rounded ${
+                          active ? 'bg-[#1D4ED8] text-white' : 'border border-slate-300'
+                        }`}
+                      >
+                        {active && <Check className="h-3.5 w-3.5" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-4 flex items-center justify-between rounded-lg bg-slate-50 px-4 py-3 text-xs text-slate-600 ring-1 ring-slate-200/70">
+                <span>Cash on Delivery (COD)</span>
+                <span className="font-semibold text-slate-900">Disabled — Prepaid only</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 border-t border-slate-200 pt-5 sm:grid-cols-2">
+              <div>
+                <label htmlFor="store-name" className="block text-xs font-semibold text-slate-700">
+                  Store Name
+                </label>
+                <input
+                  id="store-name"
+                  type="text"
+                  value={settings.storeName}
+                  onChange={(e) => setSettings({ ...settings, storeName: e.target.value })}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="support-email" className="block text-xs font-semibold text-slate-700">
+                  Customer Support Email
+                </label>
+                <input
+                  id="support-email"
+                  type="email"
+                  value={settings.supportEmail}
+                  onChange={(e) => setSettings({ ...settings, supportEmail: e.target.value })}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="support-phone" className="block text-xs font-semibold text-slate-700">
+                  Customer Support Phone
+                </label>
+                <input
+                  id="support-phone"
+                  type="tel"
+                  value={settings.supportPhone || ''}
+                  onChange={(e) => setSettings({ ...settings, supportPhone: e.target.value })}
+                  placeholder="+91 98765 43210"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="support-whatsapp" className="block text-xs font-semibold text-slate-700">
+                  WhatsApp Support Number (with country code)
+                </label>
+                <input
+                  id="support-whatsapp"
+                  type="tel"
+                  inputMode="numeric"
+                  value={settings.supportWhatsapp || ''}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      supportWhatsapp: e.target.value.replace(/\D/g, '').slice(0, 15),
+                    })
+                  }
+                  placeholder="919876543210"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="free-threshold" className="block text-xs font-semibold text-slate-700">
+                  Free Shipping Over (INR)
+                </label>
+                <input
+                  id="free-threshold"
+                  type="number"
+                  min={0}
+                  value={settings.freeShippingThresholdInr}
+                  onChange={(e) =>
+                    setSettings({ ...settings, freeShippingThresholdInr: Number(e.target.value) })
+                  }
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="flat-shipping" className="block text-xs font-semibold text-slate-700">
+                  Standard Shipping Fee (INR)
+                </label>
+                <input
+                  id="flat-shipping"
+                  type="number"
+                  min={0}
+                  value={settings.flatShippingInr}
+                  onChange={(e) => setSettings({ ...settings, flatShippingInr: Number(e.target.value) })}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="promo-code" className="block text-xs font-semibold text-slate-700">
+                  Offer Promo Code
+                </label>
+                <input
+                  id="promo-code"
+                  type="text"
+                  value={settings.promoCode || ''}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      promoCode: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24),
+                    })
+                  }
+                  placeholder="SAIDUL10"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm font-semibold uppercase text-slate-900 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="promo-pct" className="block text-xs font-semibold text-slate-700">
+                  Promo Discount (%)
+                </label>
+                <input
+                  id="promo-pct"
+                  type="number"
+                  min={0}
+                  max={80}
+                  value={settings.promoDiscountPercent ?? 10}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      promoDiscountPercent: Math.min(Math.max(Number(e.target.value) || 0, 0), 80),
+                    })
+                  }
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="inline-flex min-h-[42px] cursor-pointer items-center justify-center rounded-lg bg-[#1D4ED8] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1E40AF] disabled:opacity-60"
+            >
+              {savingSettings ? 'Saving...' : 'Save Settings'}
+            </button>
+          </form>
+
+          {/* Read-only server credential status (no API key input boxes) */}
+          <aside className="rounded-xl bg-white p-6 ring-1 ring-slate-200/80 sm:p-7 lg:col-span-5">
+            <div className="flex items-center gap-2 text-slate-900">
+              <ShieldCheck className="h-5 w-5 text-[#1D4ED8]" aria-hidden="true" />
+              <h2 className="font-display text-lg font-semibold">Razorpay Account Link</h2>
+            </div>
+
+            <p className="mt-3 text-sm text-slate-600">
+              For security, Razorpay keys are never entered in the browser UI. Set them in server environment Secrets:
+            </p>
+
+            <dl className="mt-5 space-y-3 border-t border-slate-200 pt-4 text-xs">
+              <div className="flex items-center justify-between">
+                <dt className="font-mono text-slate-600">RAZORPAY_KEY_ID</dt>
+                <dd className="font-semibold text-slate-900">
+                  {authStatus.razorpayConfigured ? 'Configured on server' : 'Not set yet'}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between">
+                <dt className="font-mono text-slate-600">RAZORPAY_KEY_SECRET</dt>
+                <dd className="font-semibold text-slate-900">
+                  {authStatus.razorpayConfigured ? 'Protected on server' : 'Not set yet'}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between">
+                <dt className="text-slate-600">Checkout mode</dt>
+                <dd className="font-semibold text-slate-900">
+                  {authStatus.razorpayConfigured ? 'Live / Test verified' : 'Preview mode'}
+                </dd>
+              </div>
+            </dl>
+
+            <p className="mt-5 rounded-lg bg-slate-50 px-4 py-3 text-xs leading-relaxed text-slate-600 ring-1 ring-slate-200/70">
+              Open <strong>Settings → Secrets</strong> (or your hosting provider environment variables) and add{' '}
+              <code className="font-mono">RAZORPAY_KEY_ID</code> and{' '}
+              <code className="font-mono">RAZORPAY_KEY_SECRET</code>. Optionally set{' '}
+              <code className="font-mono">ADMIN_PASSWORD</code> there as well.
+            </p>
+          </aside>
+        </div>
+      )}
+
+      {/* TAB 3: ORDERS */}
+      {activeTab === 'orders' && (
+        <div className="mt-6">
+          <h2 className="font-display text-xl font-semibold text-slate-900">Customer Orders</h2>
+          {orders.length === 0 ? (
+            <div className="mt-4 rounded-xl bg-white px-6 py-14 text-center text-sm text-slate-600 ring-1 ring-slate-200/80">
+              Orders completed through Razorpay checkout will appear here automatically.
+            </div>
+          ) : (
+            <div className="mt-4 overflow-x-auto rounded-xl bg-white ring-1 ring-slate-200/80">
+              <table className="w-full min-w-[700px] text-left text-sm">
+                <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <tr>
+                    <th className="px-5 py-3.5">Order ID</th>
+                    <th className="px-4 py-3.5">Customer</th>
+                    <th className="px-4 py-3.5">Payment</th>
+                    <th className="px-4 py-3.5">Total</th>
+                    <th className="px-5 py-3.5 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {orders.map((order) => (
+                    <tr key={order.orderNumber} className="hover:bg-slate-50/70">
+                      <td className="px-5 py-3.5">
+                        <p className="font-mono text-xs font-medium text-slate-900 tabular-nums">
+                          {order.orderNumber}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {new Date(order.createdAt).toLocaleDateString('en-IN')}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <p className="font-medium text-slate-900">{order.customer.fullName}</p>
+                        <p className="text-xs text-slate-500">{order.customer.email}</p>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-600">
+                        {order.paymentMethod}
+                        <span className="mx-1.5" aria-hidden="true">·</span>
+                        {order.paymentStatus}
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-sm font-medium text-slate-900 tabular-nums">
+                        {formatInr(order.totalInr)}
+                      </td>
+                      <td className="px-5 py-3.5 text-right">
+                        <select
+                          value={order.fulfillmentStatus || 'Confirmed'}
+                          onChange={(e) =>
+                            handleOrderStatusChange(
+                              order.orderNumber,
+                              e.target.value as OrderFulfillmentStatus
+                            )
+                          }
+                          aria-label={`Fulfillment status for ${order.orderNumber}`}
+                          className="cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#1D4ED8] focus:outline-none"
+                        >
+                          {FULFILLMENT_OPTIONS.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Product Upload / Edit Modal */}
+      {formOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label={form.id ? 'Edit product' : 'Upload new product'}
+          onClick={() => setFormOpen(false)}
+        >
+          <form
+            onSubmit={handleSaveProduct}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl sm:p-7"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+              <h2 className="font-display text-xl font-bold text-slate-900">
+                {form.id ? 'Edit Product' : 'Upload New Product'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setFormOpen(false)}
+                className="cursor-pointer rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                aria-label="Close modal"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label htmlFor="p-name" className="block text-xs font-semibold text-slate-700">
+                  Product Name
+                </label>
+                <input
+                  id="p-name"
+                  type="text"
+                  required
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  placeholder="Minimal Leather Wallet"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="p-category" className="block text-xs font-semibold text-slate-700">
+                  Category
+                </label>
+                <select
+                  id="p-category"
+                  value={form.category}
+                  onChange={(e) =>
+                    setForm({ ...form, category: e.target.value as Exclude<ProductCategory, 'All'> })
+                  }
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
+                >
+                  {PRODUCT_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="p-price" className="block text-xs font-semibold text-slate-700">
+                  Selling / Original Price (INR)
+                </label>
+                <input
+                  id="p-price"
+                  type="number"
+                  min={1}
+                  required
+                  value={form.priceInr}
+                  onChange={(e) => setForm({ ...form, priceInr: e.target.value })}
+                  placeholder="1499"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="p-mrp" className="block text-xs font-semibold text-slate-700">
+                  MRP Price (INR, optional)
+                </label>
+                <input
+                  id="p-mrp"
+                  type="number"
+                  min={1}
+                  value={form.mrpInr}
+                  onChange={(e) => setForm({ ...form, mrpInr: e.target.value })}
+                  placeholder="1999"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label htmlFor="p-subtitle" className="block text-xs font-semibold text-slate-700">
+                  Short Subtitle
+                </label>
+                <input
+                  id="p-subtitle"
+                  type="text"
+                  value={form.subtitle}
+                  onChange={(e) => setForm({ ...form, subtitle: e.target.value })}
+                  placeholder="Full-grain leather · Slim 6-card layout"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label htmlFor="p-desc" className="block text-xs font-semibold text-slate-700">
+                  Description
+                </label>
+                <textarea
+                  id="p-desc"
+                  rows={3}
+                  value={form.description}
+                  onChange={(e) => setForm({ ...form, description: e.target.value })}
+                  placeholder="Write product details, material, and warranty info..."
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="p-variants" className="block text-xs font-semibold text-slate-700">
+                  Variants (comma separated)
+                </label>
+                <input
+                  id="p-variants"
+                  type="text"
+                  value={form.variantsText}
+                  onChange={(e) => setForm({ ...form, variantsText: e.target.value })}
+                  placeholder="Black, Brown, Slate"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="p-stock" className="block text-xs font-semibold text-slate-700">
+                  Availability
+                </label>
+                <select
+                  id="p-stock"
+                  value={form.availability}
+                  onChange={(e) =>
+                    setForm({ ...form, availability: e.target.value as 'In Stock' | 'Limited Run' })
+                  }
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
+                >
+                  <option value="In Stock">In Stock</option>
+                  <option value="Limited Run">Limited Run</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-2">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Product Photos (up to 5)
+                  </label>
+                  <span className="text-xs text-slate-500 tabular-nums">
+                    {form.images.length} / 5 added
+                  </span>
+                </div>
+
+                <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                  <label
+                    className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold ${
+                      form.images.length >= 5
+                        ? 'cursor-not-allowed bg-slate-100 text-slate-400'
+                        : 'cursor-pointer bg-slate-100 text-slate-800 hover:bg-slate-200'
+                    }`}
+                  >
+                    <ImagePlus className="h-4 w-4" aria-hidden="true" />
+                    <span>
+                      {uploadingImage ? 'Uploading...' : 'Upload Photos (JPG/PNG/WebP)'}
+                    </span>
+                    <input
+                      type="file"
+                      multiple
+                      disabled={form.images.length >= 5 || uploadingImage}
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handleImageFileChange}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+
+                <div className="mt-2 flex gap-2">
+                  <input
+                    type="url"
+                    value={imageUrlDraft}
+                    onChange={(e) => setImageUrlDraft(e.target.value)}
+                    placeholder="Or paste https:// image URL and click Add"
+                    className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-xs text-slate-900 focus:border-[#1D4ED8] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddImageUrl}
+                    disabled={form.images.length >= 5}
+                    className="cursor-pointer whitespace-nowrap rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Add URL
+                  </button>
+                </div>
+
+                {form.images.length > 0 && (
+                  <div className="mt-3 grid grid-cols-3 gap-2.5 sm:grid-cols-5">
+                    {form.images.map((src, idx) => (
+                      <div
+                        key={`${src}-${idx}`}
+                        className="group relative overflow-hidden rounded-lg bg-slate-100 ring-1 ring-slate-200"
+                      >
+                        <img
+                          src={src}
+                          alt={`Product photo ${idx + 1}`}
+                          referrerPolicy="no-referrer"
+                          className="aspect-[4/3] w-full object-cover"
+                        />
+                        <div className="flex items-center justify-between bg-white px-1.5 py-1 text-[10px]">
+                          {idx === 0 ? (
+                            <span className="font-semibold text-[#1D4ED8]">Main</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleMakePrimary(idx)}
+                              className="cursor-pointer font-medium text-slate-600 hover:text-[#1D4ED8]"
+                            >
+                              Set main
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveImage(idx)}
+                            className="cursor-pointer text-slate-400 hover:text-red-600"
+                            aria-label={`Remove photo ${idx + 1}`}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <label className="sm:col-span-2 flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={form.isDigital}
+                  onChange={(e) => setForm({ ...form, isDigital: e.target.checked })}
+                  className="h-4 w-4 rounded border-slate-300 text-[#1D4ED8]"
+                />
+                <span>Digital product (no shipping address required)</span>
+              </label>
+            </div>
+
+            <div className="mt-6 flex items-center justify-end gap-3 border-t border-slate-200 pt-4">
+              <button
+                type="button"
+                onClick={() => setFormOpen(false)}
+                className="min-h-[40px] cursor-pointer rounded-lg px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingProduct || uploadingImage}
+                className="min-h-[40px] cursor-pointer rounded-lg bg-[#1D4ED8] px-5 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
+              >
+                {savingProduct ? 'Saving...' : form.id ? 'Save Changes' : 'Add Product'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </section>
+  );
+}
