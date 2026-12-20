@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   ArrowUpDown,
@@ -92,6 +92,87 @@ export default function App() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [highlightedOrder, setHighlightedOrder] = useState<string | null>(null);
   const [posterImgFailed, setPosterImgFailed] = useState(false);
+
+  const bagOpenRef = useRef(bagOpen);
+  const catalogRef = useRef(catalog);
+  const viewRef = useRef(view);
+  const selectedProductRef = useRef(selectedProduct);
+  const closingBagFromPopRef = useRef(false);
+
+  useEffect(() => {
+    bagOpenRef.current = bagOpen;
+  }, [bagOpen]);
+
+  useEffect(() => {
+    catalogRef.current = catalog;
+  }, [catalog]);
+
+  useEffect(() => {
+    viewRef.current = view;
+  }, [view]);
+
+  useEffect(() => {
+    selectedProductRef.current = selectedProduct;
+  }, [selectedProduct]);
+
+  // Sync browser/mobile hardware Back button with app views
+  useEffect(() => {
+    window.history.replaceState({ view: 'store', productId: null }, '');
+    const handlePopState = (event: PopStateEvent) => {
+      const state = event.state as {
+        view?: AppView;
+        productId?: string | null;
+        lightbox?: boolean;
+        drawer?: boolean;
+      } | null;
+      if (state?.lightbox || state?.drawer) return;
+      if (bagOpenRef.current) {
+        closingBagFromPopRef.current = true;
+        setBagOpen(false);
+        return;
+      }
+      const nextView = state?.view || 'store';
+      if (nextView === 'product' && state?.productId) {
+        const found = catalogRef.current.find((p) => p.id === state.productId);
+        if (found) {
+          setSelectedProduct(found);
+          setView('product');
+          window.scrollTo({ top: 0, behavior: 'auto' });
+          return;
+        }
+      }
+      setView(nextView === 'product' ? 'store' : nextView);
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const openBagDrawer = () => {
+    if (!bagOpenRef.current) {
+      window.history.pushState(
+        {
+          view: viewRef.current,
+          productId: viewRef.current === 'product' ? selectedProductRef.current?.id || null : null,
+          drawer: true,
+        },
+        ''
+      );
+      setBagOpen(true);
+    }
+  };
+
+  const closeBagDrawer = (fromProceed = false) => {
+    if (!bagOpenRef.current) return;
+    setBagOpen(false);
+    if (!fromProceed && !closingBagFromPopRef.current) {
+      const st = window.history.state as { drawer?: boolean } | null;
+      if (st?.drawer) {
+        window.history.back();
+      }
+    }
+    closingBagFromPopRef.current = false;
+  };
 
   // Sync live catalog and store settings from server (falls back to browser-local Admin edits on static GitHub Pages)
   useEffect(() => {
@@ -275,6 +356,15 @@ export default function App() {
               courierName?: string;
               trackingNumber?: string;
               statusNote?: string;
+              deliveredAt?: string;
+              cancelledAt?: string;
+              cancelReason?: string;
+              returnSummary?: {
+                requestedAt: string;
+                reason: string;
+                status: 'Requested' | 'Approved' | 'Rejected' | 'Refunded';
+                adminNote?: string;
+              } | null;
               updatedAt?: string;
             };
             return {
@@ -283,6 +373,17 @@ export default function App() {
               courierName: live.courierName || undefined,
               trackingNumber: live.trackingNumber || undefined,
               statusNote: live.statusNote || undefined,
+              deliveredAt: live.deliveredAt || order.deliveredAt,
+              cancelledAt: live.cancelledAt || order.cancelledAt,
+              cancelReason: live.cancelReason || order.cancelReason,
+              returnRequest:
+                live.returnSummary && order.returnRequest
+                  ? {
+                      ...order.returnRequest,
+                      status: live.returnSummary.status,
+                      adminNote: live.returnSummary.adminNote || order.returnRequest.adminNote,
+                    }
+                  : order.returnRequest,
               updatedAt: live.updatedAt || order.updatedAt,
             };
           } catch {
@@ -298,6 +399,7 @@ export default function App() {
 
   const handleNavigate = (nextView: AppView, sectionId?: string) => {
     setView(nextView);
+    window.history.pushState({ view: nextView, productId: null }, '');
     if (nextView === 'orders') {
       refreshOrders();
     }
@@ -331,6 +433,7 @@ export default function App() {
   const handleOpenProduct = (product: Product) => {
     setSelectedProduct(product);
     setView('product');
+    window.history.pushState({ view: 'product', productId: product.id }, '');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -346,7 +449,20 @@ export default function App() {
       return [...prev, { productId: product.id, variant: chosenVariant, quantity }];
     });
     setView('checkout');
+    window.history.pushState({ view: 'checkout', productId: null }, '');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOrderUpdated = (updated: OrderRecord) => {
+    setOrders((prev) => {
+      const next = prev.map((o) => (o.orderNumber === updated.orderNumber ? updated : o));
+      try {
+        localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
   };
 
   const handleUpdateQty = (productId: string, variant: string, delta: number) => {
@@ -378,6 +494,7 @@ export default function App() {
     setCart([]);
     setHighlightedOrder(order.orderNumber);
     setView('orders');
+    window.history.pushState({ view: 'orders', productId: null }, '');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -398,7 +515,7 @@ export default function App() {
         cartCount={cartCount}
         orderCount={orders.length}
         onNavigate={handleNavigate}
-        onOpenBag={() => setBagOpen(true)}
+        onOpenBag={openBagDrawer}
       />
 
       {/* Sleek Worldwide Country & Currency Bar */}
@@ -446,7 +563,6 @@ export default function App() {
       <main className="flex-1">
         {view === 'admin' ? (
           <AdminPanel
-            onBackToStore={() => handleNavigate('store', 'collection')}
             onCatalogUpdated={(nextProducts, nextSettings) => {
               setCatalog(nextProducts);
               setSettings(nextSettings);
@@ -488,6 +604,7 @@ export default function App() {
             highlightedOrderNumber={highlightedOrder}
             onBackToStore={() => handleNavigate('store', 'collection')}
             onRefreshOrders={refreshOrders}
+            onOrderUpdated={handleOrderUpdated}
           />
         ) : (
           <>
@@ -865,12 +982,13 @@ export default function App() {
         appliedPromo={appliedPromo}
         onApplyPromo={setAppliedPromo}
         onClearPromo={() => setAppliedPromo('')}
-        onClose={() => setBagOpen(false)}
+        onClose={() => closeBagDrawer(false)}
         onUpdateQuantity={handleUpdateQty}
         onRemoveItem={handleRemoveItem}
         onProceedToCheckout={() => {
-          setBagOpen(false);
+          closeBagDrawer(true);
           setView('checkout');
+          window.history.pushState({ view: 'checkout', productId: null }, '');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
       />
@@ -887,7 +1005,7 @@ export default function App() {
             type="button"
             onClick={() => {
               setToastMsg(null);
-              setBagOpen(true);
+              openBagDrawer();
             }}
             className="ml-2 cursor-pointer font-semibold text-[#F5B041] underline underline-offset-2 hover:text-white"
           >

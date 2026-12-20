@@ -393,17 +393,8 @@ export function CheckoutView({
   };
 
   return (
-    <section className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
-      <button
-        type="button"
-        onClick={onBackToStore}
-        className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-medium text-slate-600 transition-colors hover:text-[#1C2B33]"
-      >
-        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-        Back to Store
-      </button>
-
-      <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+    <section className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="font-display text-3xl font-bold tracking-tight text-[#1C2B33]">Checkout</h1>
           <p className="mt-1 text-sm text-slate-600">

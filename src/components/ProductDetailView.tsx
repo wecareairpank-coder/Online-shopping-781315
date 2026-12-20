@@ -1,6 +1,5 @@
 import { TouchEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   ChevronLeft,
   ChevronRight,
   Maximize2,
@@ -99,17 +98,8 @@ export function ProductDetailView({
 
   return (
     <section className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10 lg:px-8">
-      <button
-        type="button"
-        onClick={onBack}
-        className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-medium text-slate-600 transition-colors hover:text-[#1C2B33]"
-      >
-        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-        Back to Store
-      </button>
-
       {/* Main Product Showcase Card */}
-      <div className="mt-5 overflow-hidden rounded-2xl bg-white ring-1 ring-slate-200/90 md:grid md:grid-cols-12">
+      <div className="overflow-hidden rounded-2xl bg-white ring-1 ring-slate-200/90 md:grid md:grid-cols-12">
         {/* Left: Interactive Multi-Photo Gallery with Zoom */}
         <div className="flex flex-col bg-slate-50 md:col-span-6 lg:col-span-7">
           <div

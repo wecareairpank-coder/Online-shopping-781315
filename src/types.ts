@@ -68,7 +68,21 @@ export interface CustomerDetails {
   pincode: string;
 }
 
-export type OrderFulfillmentStatus = 'Confirmed' | 'Packed' | 'Shipped' | 'Delivered';
+export type OrderFulfillmentStatus = 'Confirmed' | 'Packed' | 'Shipped' | 'Delivered' | 'Cancelled';
+
+export type ReturnRequestStatus = 'Requested' | 'Approved' | 'Rejected' | 'Refunded';
+
+export interface ReturnRequest {
+  requestedAt: string;
+  reason: string;
+  bankAccountHolder: string;
+  bankName: string;
+  accountNumber: string;
+  ifscCode: string;
+  upiId?: string;
+  status: ReturnRequestStatus;
+  adminNote?: string;
+}
 
 export interface OrderRecord {
   orderNumber: string;
@@ -80,6 +94,10 @@ export interface OrderRecord {
   courierName?: string;
   trackingNumber?: string;
   statusNote?: string;
+  deliveredAt?: string;
+  cancelledAt?: string;
+  cancelReason?: string;
+  returnRequest?: ReturnRequest;
   updatedAt?: string;
   mode: 'live' | 'preview';
   createdAt: string;

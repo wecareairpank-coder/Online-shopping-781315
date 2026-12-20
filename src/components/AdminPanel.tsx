@@ -1,6 +1,5 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
 import {
-  ArrowLeft,
   Check,
   Download,
   ImagePlus,
@@ -28,12 +27,12 @@ import {
   Product,
   ProductCategory,
   RazorpayMethod,
+  ReturnRequestStatus,
   StoreSettings,
 } from '../types';
 import { buildCustomerWhatsAppUrl, formatFullAddress } from '../utils/orderHelpers';
 
 interface AdminPanelProps {
-  onBackToStore: () => void;
   onCatalogUpdated: (products: Product[], settings: StoreSettings) => void;
   onOrdersUpdated?: (orders: OrderRecord[]) => void;
 }
@@ -97,6 +96,14 @@ const FULFILLMENT_OPTIONS: OrderFulfillmentStatus[] = [
   'Packed',
   'Shipped',
   'Delivered',
+  'Cancelled',
+];
+
+const RETURN_STATUS_OPTIONS: ReturnRequestStatus[] = [
+  'Requested',
+  'Approved',
+  'Rejected',
+  'Refunded',
 ];
 
 const LOCAL_ADMIN_HASH_KEY = 'saidul_store_admin_hash_v1';
@@ -162,7 +169,7 @@ async function compressImageToDataUrl(file: File): Promise<string> {
   return canvas.toDataURL('image/jpeg', 0.72);
 }
 
-export function AdminPanel({ onBackToStore, onCatalogUpdated, onOrdersUpdated }: AdminPanelProps) {
+export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProps) {
   const [authStatus, setAuthStatus] = useState<AuthStatus>({
     loading: true,
     serverAvailable: true,
@@ -190,7 +197,17 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated, onOrdersUpdated }:
   const [savingProduct, setSavingProduct] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [orderDrafts, setOrderDrafts] = useState<
-    Record<string, { status: OrderFulfillmentStatus; courierName: string; trackingNumber: string; statusNote: string }>
+    Record<
+      string,
+      {
+        status: OrderFulfillmentStatus;
+        courierName: string;
+        trackingNumber: string;
+        statusNote: string;
+        returnStatus: ReturnRequestStatus;
+        returnAdminNote: string;
+      }
+    >
   >({});
   const [savingOrderId, setSavingOrderId] = useState<string | null>(null);
 
@@ -719,11 +736,20 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated, onOrdersUpdated }:
       courierName: order.courierName || '',
       trackingNumber: order.trackingNumber || '',
       statusNote: order.statusNote || '',
+      returnStatus: (order.returnRequest?.status || 'Requested') as ReturnRequestStatus,
+      returnAdminNote: order.returnRequest?.adminNote || '',
     };
 
   const updateOrderDraft = (
     order: OrderRecord,
-    patch: Partial<{ status: OrderFulfillmentStatus; courierName: string; trackingNumber: string; statusNote: string }>
+    patch: Partial<{
+      status: OrderFulfillmentStatus;
+      courierName: string;
+      trackingNumber: string;
+      statusNote: string;
+      returnStatus: ReturnRequestStatus;
+      returnAdminNote: string;
+    }>
   ) => {
     const current = getOrderDraft(order);
     setOrderDrafts((prev) => ({
@@ -744,9 +770,20 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated, onOrdersUpdated }:
           ? {
               ...o,
               fulfillmentStatus: draft.status,
+              deliveredAt:
+                draft.status === 'Delivered' ? o.deliveredAt || updatedAt : o.deliveredAt,
+              cancelledAt:
+                draft.status === 'Cancelled' ? o.cancelledAt || updatedAt : o.cancelledAt,
               courierName: draft.courierName.trim() || undefined,
               trackingNumber: draft.trackingNumber.trim() || undefined,
               statusNote: draft.statusNote.trim() || undefined,
+              returnRequest: o.returnRequest
+                ? {
+                    ...o.returnRequest,
+                    status: draft.returnStatus,
+                    adminNote: draft.returnAdminNote.trim() || undefined,
+                  }
+                : o.returnRequest,
               updatedAt,
             }
           : o
@@ -771,6 +808,12 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated, onOrdersUpdated }:
           courierName: draft.courierName.trim(),
           trackingNumber: draft.trackingNumber.trim(),
           statusNote: draft.statusNote.trim(),
+          ...(order.returnRequest
+            ? {
+                returnStatus: draft.returnStatus,
+                returnAdminNote: draft.returnAdminNote.trim(),
+              }
+            : {}),
         }),
       });
       const data = (await res.json()) as { orders?: OrderRecord[]; error?: string };
@@ -815,17 +858,8 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated, onOrdersUpdated }:
   // First-run setup or Admin Sign-In
   if (!token) {
     return (
-      <section className="mx-auto max-w-md px-4 py-14 sm:px-6">
-        <button
-          type="button"
-          onClick={onBackToStore}
-          className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to Store
-        </button>
-
-        <div className="mt-6 rounded-2xl bg-white p-7 shadow-sm ring-1 ring-slate-200/80">
+      <section className="mx-auto max-w-md px-4 py-12 sm:px-6">
+        <div className="rounded-2xl bg-white p-7 shadow-sm ring-1 ring-slate-200/80">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#111827] text-white">
             <Lock className="h-5 w-5" aria-hidden="true" />
           </div>
@@ -895,18 +929,10 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated, onOrdersUpdated }:
   }
 
   return (
-    <section className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+    <section className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-6">
         <div>
-          <button
-            type="button"
-            onClick={onBackToStore}
-            className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Back to Storefront
-          </button>
-          <h1 className="mt-1 font-display text-3xl font-bold tracking-tight text-slate-900">
+          <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900">
             Admin Panel
           </h1>
           <p className="mt-0.5 text-sm text-slate-600">
@@ -1456,6 +1482,84 @@ export function AdminPanel({ onBackToStore, onCatalogUpdated, onOrdersUpdated }:
                         ) : null}
                       </div>
                     </div>
+
+                    {order.fulfillmentStatus === 'Cancelled' && order.cancelReason && (
+                      <div className="mt-3 rounded-lg bg-red-50 px-3.5 py-2.5 text-xs text-red-800 ring-1 ring-red-200">
+                        <strong>Cancelled by customer:</strong> {order.cancelReason}
+                      </div>
+                    )}
+
+                    {order.returnRequest && (
+                      <div className="mt-3 rounded-lg bg-amber-50 p-3.5 text-xs text-amber-950 ring-1 ring-amber-200">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold">
+                            Return Request — {order.returnRequest.status}
+                          </span>
+                          <span className="text-[11px] text-amber-800">
+                            {new Date(order.returnRequest.requestedAt).toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                        <p className="mt-1">
+                          <strong>Reason:</strong> {order.returnRequest.reason}
+                        </p>
+                        <div className="mt-2 grid grid-cols-1 gap-1 border-t border-amber-200/80 pt-2 sm:grid-cols-2">
+                          <p>
+                            <strong>Account Holder:</strong> {order.returnRequest.bankAccountHolder}
+                          </p>
+                          <p>
+                            <strong>Bank Name:</strong> {order.returnRequest.bankName}
+                          </p>
+                          <p className="font-mono">
+                            <strong>A/C No:</strong> {order.returnRequest.accountNumber}
+                          </p>
+                          <p className="font-mono">
+                            <strong>IFSC/SWIFT:</strong> {order.returnRequest.ifscCode}
+                          </p>
+                          {order.returnRequest.upiId && (
+                            <p className="sm:col-span-2">
+                              <strong>UPI ID:</strong> {order.returnRequest.upiId}
+                            </p>
+                          )}
+                        </div>
+                        <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-amber-200/80 pt-3 sm:grid-cols-3">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-amber-900">
+                              Return Status
+                            </label>
+                            <select
+                              value={draft.returnStatus}
+                              onChange={(e) =>
+                                updateOrderDraft(order, {
+                                  returnStatus: e.target.value as ReturnRequestStatus,
+                                })
+                              }
+                              aria-label={`Return status for ${order.orderNumber}`}
+                              className="mt-1 w-full cursor-pointer rounded-lg border border-amber-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-800 focus:border-[#EA8C1E] focus:outline-none"
+                            >
+                              {RETURN_STATUS_OPTIONS.map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="block text-[11px] font-semibold text-amber-900">
+                              Admin Return / Refund Note
+                            </label>
+                            <input
+                              type="text"
+                              value={draft.returnAdminNote}
+                              onChange={(e) =>
+                                updateOrderDraft(order, { returnAdminNote: e.target.value })
+                              }
+                              placeholder="e.g. Pickup scheduled / Refund sent via IMPS"
+                              className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-2.5 py-2 text-xs text-slate-800 focus:border-[#EA8C1E] focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Fulfillment & Tracking Editor */}
                     <div className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-4">

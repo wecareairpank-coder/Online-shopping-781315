@@ -1,5 +1,5 @@
 import { TouchEvent, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 interface PhotoLightboxProps {
   images: string[];
@@ -18,6 +18,10 @@ export function PhotoLightbox({
     initialIndex >= 0 && initialIndex < images.length ? initialIndex : 0
   );
   const touchStartX = useRef<number | null>(null);
+  const closedByPopRef = useRef(false);
+  const pushedHistoryRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     setIndex(initialIndex >= 0 && initialIndex < images.length ? initialIndex : 0);
@@ -27,22 +31,39 @@ export function PhotoLightbox({
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
+    // Push a history entry so the mobile hardware/browser Back button closes the photo viewer
+    if (!pushedHistoryRef.current) {
+      window.history.pushState({ ...(window.history.state || {}), lightbox: true }, '');
+      pushedHistoryRef.current = true;
+    }
+
+    const handlePopState = () => {
+      closedByPopRef.current = true;
+      onCloseRef.current();
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
       } else if (e.key === 'ArrowLeft' && images.length > 1) {
         setIndex((i) => (i - 1 + images.length) % images.length);
       } else if (e.key === 'ArrowRight' && images.length > 1) {
         setIndex((i) => (i + 1) % images.length);
       }
     };
+
+    window.addEventListener('popstate', handlePopState);
     window.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.body.style.overflow = prevOverflow;
+      window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('keydown', onKeyDown, true);
+      if (pushedHistoryRef.current && !closedByPopRef.current && window.history.state?.lightbox) {
+        window.history.back();
+      }
     };
-  }, [images.length, onClose]);
+  }, [images.length]);
 
   if (images.length === 0) return null;
 
@@ -73,9 +94,9 @@ export function PhotoLightbox({
       aria-label={`${title} photo viewer`}
       onClick={onClose}
     >
-      {/* Top bar */}
+      {/* Clean top info bar (closed via mobile Back button or tapping dark backdrop) */}
       <div
-        className="flex items-center justify-between gap-4 px-4 py-3 sm:px-6"
+        className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-6"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="min-w-0">
@@ -84,14 +105,6 @@ export function PhotoLightbox({
             Photo {safeIdx + 1} of {images.length}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close full-screen photo viewer"
-          className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
-        >
-          <X className="h-5 w-5" />
-        </button>
       </div>
 
       {/* Main full-screen photo with swipe support */}
@@ -99,12 +112,13 @@ export function PhotoLightbox({
         className="relative flex flex-1 items-center justify-center overflow-hidden px-4 py-2 sm:px-14"
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        onClick={(e) => e.stopPropagation()}
+        onClick={onClose}
       >
         <img
           src={activeSrc}
           alt={`${title} full photo ${safeIdx + 1}`}
           referrerPolicy="no-referrer"
+          onClick={(e) => e.stopPropagation()}
           className="max-h-full max-w-full select-none object-contain"
         />
 
@@ -112,7 +126,10 @@ export function PhotoLightbox({
           <>
             <button
               type="button"
-              onClick={goPrev}
+              onClick={(e) => {
+                e.stopPropagation();
+                goPrev();
+              }}
               aria-label="Previous photo"
               className="absolute left-3 top-1/2 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white backdrop-blur transition-colors hover:bg-white/30"
             >
@@ -120,7 +137,10 @@ export function PhotoLightbox({
             </button>
             <button
               type="button"
-              onClick={goNext}
+              onClick={(e) => {
+                e.stopPropagation();
+                goNext();
+              }}
               aria-label="Next photo"
               className="absolute right-3 top-1/2 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white backdrop-blur transition-colors hover:bg-white/30"
             >

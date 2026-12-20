@@ -1,6 +1,5 @@
 import { FormEvent, useState } from 'react';
 import {
-  ArrowLeft,
   Check,
   CheckCircle2,
   Copy,
@@ -9,17 +8,21 @@ import {
   Package,
   Printer,
   RefreshCw,
+  RotateCcw,
   Search,
   ShoppingBag,
   Truck,
+  XCircle,
 } from 'lucide-react';
 import { formatInr, getCountryByCode } from '../catalog/pricing';
-import { OrderFulfillmentStatus, OrderRecord, StoreSettings } from '../types';
+import { OrderFulfillmentStatus, OrderRecord, ReturnRequest, StoreSettings } from '../types';
 import {
   buildOwnerWhatsAppUrl,
+  canCancelOrder,
   formatFullAddress,
   FULFILLMENT_META,
   FULFILLMENT_STEPS,
+  getReturnEligibility,
 } from '../utils/orderHelpers';
 
 interface OrdersViewProps {
@@ -28,6 +31,7 @@ interface OrdersViewProps {
   highlightedOrderNumber: string | null;
   onBackToStore: () => void;
   onRefreshOrders: () => Promise<void> | void;
+  onOrderUpdated: (updated: OrderRecord) => void;
 }
 
 interface TrackLookupResult {
@@ -36,6 +40,15 @@ interface TrackLookupResult {
   courierName?: string;
   trackingNumber?: string;
   statusNote?: string;
+  deliveredAt?: string;
+  cancelledAt?: string;
+  cancelReason?: string;
+  returnSummary?: {
+    requestedAt: string;
+    reason: string;
+    status: string;
+    adminNote?: string;
+  } | null;
   updatedAt: string;
   createdAt: string;
   paymentMethod: string;
@@ -45,7 +58,25 @@ interface TrackLookupResult {
   destination: { city: string; state: string; country: string };
 }
 
+const RETURN_REASONS = [
+  'Damaged or defective product',
+  'Wrong item received',
+  'Product looks different from photos',
+  'Size or fit issue',
+  'Quality not as expected',
+  'Other reason',
+];
+
 function TrackingStepper({ status }: { status: OrderFulfillmentStatus }) {
+  if (status === 'Cancelled') {
+    return (
+      <div className="mt-4 flex items-center gap-2 rounded-lg bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700 ring-1 ring-red-200">
+        <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span>{FULFILLMENT_META.Cancelled.customerSummary}</span>
+      </div>
+    );
+  }
+
   const activeIdx = Math.max(0, FULFILLMENT_STEPS.indexOf(status));
   return (
     <div className="mt-4">
@@ -106,6 +137,7 @@ export function OrdersView({
   highlightedOrderNumber,
   onBackToStore,
   onRefreshOrders,
+  onOrderUpdated,
 }: OrdersViewProps) {
   const [trackInput, setTrackInput] = useState('');
   const [trackLoading, setTrackLoading] = useState(false);
@@ -113,6 +145,22 @@ export function OrdersView({
   const [trackResult, setTrackResult] = useState<TrackLookupResult | null>(null);
   const [copiedTracking, setCopiedTracking] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [actionMsg, setActionMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Cancel order inline state
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelSubmitting, setCancelSubmitting] = useState(false);
+
+  // Return request inline state
+  const [returnOpenId, setReturnOpenId] = useState<string | null>(null);
+  const [returnReason, setReturnReason] = useState(RETURN_REASONS[0]);
+  const [bankAccountHolder, setBankAccountHolder] = useState('');
+  const [bankName, setBankName] = useState('');
+  const [accountNumber, setAccountNumber] = useState('');
+  const [ifscCode, setIfscCode] = useState('');
+  const [upiId, setUpiId] = useState('');
+  const [returnSubmitting, setReturnSubmitting] = useState(false);
 
   const handleTrackSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -136,7 +184,6 @@ export function OrdersView({
         setTrackLoading(false);
         return;
       }
-      // If server returned 404 or isn't running (GitHub Pages), check local orders
       const localMatch = orders.find((o) => o.orderNumber.toUpperCase() === id);
       if (localMatch) {
         setTrackResult({
@@ -145,6 +192,17 @@ export function OrdersView({
           courierName: localMatch.courierName,
           trackingNumber: localMatch.trackingNumber,
           statusNote: localMatch.statusNote,
+          deliveredAt: localMatch.deliveredAt,
+          cancelledAt: localMatch.cancelledAt,
+          cancelReason: localMatch.cancelReason,
+          returnSummary: localMatch.returnRequest
+            ? {
+                requestedAt: localMatch.returnRequest.requestedAt,
+                reason: localMatch.returnRequest.reason,
+                status: localMatch.returnRequest.status,
+                adminNote: localMatch.returnRequest.adminNote,
+              }
+            : null,
           updatedAt: localMatch.updatedAt || localMatch.createdAt,
           createdAt: localMatch.createdAt,
           paymentMethod: localMatch.paymentMethod,
@@ -199,6 +257,138 @@ export function OrdersView({
     }
   };
 
+  const handleConfirmCancel = async (order: OrderRecord) => {
+    if (!canCancelOrder(order)) {
+      setActionMsg({ type: 'err', text: 'This order is already packed and cannot be cancelled.' });
+      setCancellingId(null);
+      return;
+    }
+    setCancelSubmitting(true);
+    setActionMsg(null);
+    const nowIso = new Date().toISOString();
+    const cleanReason = cancelReason.trim() || 'Cancelled by customer before packing';
+
+    try {
+      const res = await fetch(`./api/orders/${encodeURIComponent(order.orderNumber)}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: cleanReason }),
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('application/json') && !res.ok) {
+        const errData = (await res.json()) as { error?: string };
+        setActionMsg({ type: 'err', text: errData.error || 'Could not cancel order.' });
+        setCancelSubmitting(false);
+        return;
+      }
+    } catch {
+      // Static GitHub Pages fallback continues below
+    }
+
+    const updated: OrderRecord = {
+      ...order,
+      fulfillmentStatus: 'Cancelled',
+      cancelledAt: nowIso,
+      cancelReason: cleanReason,
+      updatedAt: nowIso,
+    };
+    onOrderUpdated(updated);
+    setCancellingId(null);
+    setCancelReason('');
+    setCancelSubmitting(false);
+    setActionMsg({ type: 'ok', text: `Order ${order.orderNumber} cancelled before packing.` });
+  };
+
+  const handleSubmitReturn = async (e: FormEvent, order: OrderRecord) => {
+    e.preventDefault();
+    setActionMsg(null);
+
+    const eligibility = getReturnEligibility(order);
+    if (!eligibility.eligible) {
+      setActionMsg({
+        type: 'err',
+        text: eligibility.expired
+          ? 'The 6-day return window has expired.'
+          : 'Returns are not available for this order.',
+      });
+      setReturnOpenId(null);
+      return;
+    }
+
+    const holder = bankAccountHolder.trim();
+    const bank = bankName.trim();
+    const acc = accountNumber.replace(/\s+/g, '');
+    const ifsc = ifscCode.trim().toUpperCase();
+    const upi = upiId.trim();
+
+    if (holder.length < 2 || bank.length < 2) {
+      setActionMsg({ type: 'err', text: 'Enter account holder name and bank name.' });
+      return;
+    }
+    if (!/^[A-Za-z0-9]{6,30}$/.test(acc)) {
+      setActionMsg({ type: 'err', text: 'Enter a valid bank account number.' });
+      return;
+    }
+    if (ifsc.length < 4) {
+      setActionMsg({ type: 'err', text: 'Enter a valid IFSC / SWIFT / Routing code.' });
+      return;
+    }
+
+    setReturnSubmitting(true);
+    try {
+      const res = await fetch(`./api/orders/${encodeURIComponent(order.orderNumber)}/return`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reason: returnReason,
+          bankAccountHolder: holder,
+          bankName: bank,
+          accountNumber: acc,
+          ifscCode: ifsc,
+          upiId: upi || undefined,
+        }),
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('application/json') && !res.ok) {
+        const errData = (await res.json()) as { error?: string };
+        setActionMsg({ type: 'err', text: errData.error || 'Could not submit return request.' });
+        setReturnSubmitting(false);
+        return;
+      }
+    } catch {
+      // Static GitHub Pages fallback continues below
+    }
+
+    const nowIso = new Date().toISOString();
+    const returnRequest: ReturnRequest = {
+      requestedAt: nowIso,
+      reason: returnReason,
+      bankAccountHolder: holder,
+      bankName: bank,
+      accountNumber: acc,
+      ifscCode: ifsc,
+      upiId: upi || undefined,
+      status: 'Requested',
+    };
+    const updated: OrderRecord = {
+      ...order,
+      returnRequest,
+      updatedAt: nowIso,
+    };
+    onOrderUpdated(updated);
+    setReturnOpenId(null);
+    setBankAccountHolder('');
+    setBankName('');
+    setAccountNumber('');
+    setIfscCode('');
+    setUpiId('');
+    setReturnSubmitting(false);
+    setActionMsg({
+      type: 'ok',
+      text: `Return request & bank details submitted for ${order.orderNumber}.`,
+    });
+  };
+
   const handleCopyTracking = async (code: string) => {
     try {
       await navigator.clipboard.writeText(code);
@@ -219,23 +409,14 @@ export function OrdersView({
   };
 
   return (
-    <section className="mx-auto max-w-4xl px-4 py-10 sm:px-6 lg:px-8">
-      <button
-        type="button"
-        onClick={onBackToStore}
-        className="inline-flex cursor-pointer items-center gap-1.5 text-sm font-medium text-slate-600 transition-colors hover:text-[#1C2B33] print:hidden"
-      >
-        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-        Back to Store
-      </button>
-
-      <div className="mt-6 flex flex-wrap items-end justify-between gap-4">
+    <section className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl font-bold tracking-tight text-[#1C2B33]">
             Orders &amp; Tracking
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Track live delivery status, send your full order to WhatsApp, or print receipts.
+            Track delivery status, cancel before packing, or request a return within 6 days of delivery.
           </p>
         </div>
         <div className="flex items-center gap-2 print:hidden">
@@ -261,6 +442,19 @@ export function OrdersView({
           )}
         </div>
       </div>
+
+      {actionMsg && (
+        <div
+          role="status"
+          className={`mt-5 rounded-xl px-4 py-3 text-xs font-semibold ${
+            actionMsg.type === 'ok'
+              ? 'bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200'
+              : 'bg-red-50 text-red-800 ring-1 ring-red-200'
+          }`}
+        >
+          {actionMsg.text}
+        </div>
+      )}
 
       {/* Order Tracking Lookup Box */}
       <div className="mt-6 rounded-2xl bg-white p-5 ring-1 ring-slate-200/90 print:hidden">
@@ -314,7 +508,13 @@ export function OrdersView({
                     .join(', ')}
                 </p>
               </div>
-              <span className="rounded-full bg-[#EA8C1E]/15 px-3 py-1 text-xs font-bold text-[#C26D0B]">
+              <span
+                className={`rounded-full px-3 py-1 text-xs font-bold ${
+                  trackResult.fulfillmentStatus === 'Cancelled'
+                    ? 'bg-red-100 text-red-700'
+                    : 'bg-[#EA8C1E]/15 text-[#C26D0B]'
+                }`}
+              >
                 {trackResult.fulfillmentStatus}
               </span>
             </div>
@@ -376,6 +576,8 @@ export function OrdersView({
             const isRecent = order.orderNumber === highlightedOrderNumber;
             const status: OrderFulfillmentStatus = order.fulfillmentStatus || 'Confirmed';
             const ownerWaUrl = buildOwnerWhatsAppUrl(order, settings);
+            const allowCancel = canCancelOrder(order);
+            const returnEligibility = getReturnEligibility(order);
             const dateLabel = new Date(order.createdAt).toLocaleString('en-IN', {
               day: 'numeric',
               month: 'short',
@@ -391,7 +593,7 @@ export function OrdersView({
                   isRecent ? 'ring-2 ring-[#EA8C1E]' : 'ring-1 ring-slate-200/80'
                 }`}
               >
-                {isRecent && (
+                {isRecent && status !== 'Cancelled' && (
                   <div className="mb-5 rounded-xl bg-[#FFF8EE] p-4 ring-1 ring-[#EA8C1E]/40 print:hidden">
                     <div className="flex items-start gap-2.5">
                       <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#C26D0B]" aria-hidden="true" />
@@ -426,7 +628,13 @@ export function OrdersView({
                       <h2 className="font-mono text-base font-semibold text-[#1C2B33] tabular-nums">
                         {order.orderNumber}
                       </h2>
-                      <span className="rounded-full bg-[#1C2B33]/8 px-2.5 py-0.5 text-[11px] font-bold text-[#1C2B33]">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          status === 'Cancelled'
+                            ? 'bg-red-100 text-red-700'
+                            : 'bg-[#1C2B33]/8 text-[#1C2B33]'
+                        }`}
+                      >
                         {status}
                       </span>
                     </div>
@@ -448,9 +656,14 @@ export function OrdersView({
                   </div>
                 </div>
 
-                {/* Live 4-step tracking progress */}
+                {/* Live tracking stepper */}
                 <div className="border-b border-slate-100 pb-4">
                   <TrackingStepper status={status} />
+                  {status === 'Cancelled' && order.cancelReason && (
+                    <p className="mt-2 text-xs text-slate-600">
+                      <strong>Reason:</strong> {order.cancelReason}
+                    </p>
+                  )}
                   {(order.courierName || order.trackingNumber || order.statusNote) && (
                     <div className="mt-3 rounded-lg bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700 ring-1 ring-slate-200/70">
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -522,31 +735,243 @@ export function OrdersView({
                   </div>
                 </div>
 
-                {/* WhatsApp & Email actions */}
-                {(ownerWaUrl || settings.supportEmail) && (
-                  <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-slate-100 pt-4 print:hidden">
-                    {ownerWaUrl && (
-                      <a
-                        href={ownerWaUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#16A34A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#15803D]"
-                      >
-                        <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Send Order on WhatsApp</span>
-                      </a>
-                    )}
-                    {settings.supportEmail && (
-                      <a
-                        href={`mailto:${settings.supportEmail}?subject=${encodeURIComponent(`Order Support: ${order.orderNumber}`)}`}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-slate-100 px-3.5 py-2 text-xs font-semibold text-[#1C2B33] transition-colors hover:bg-slate-200"
-                      >
-                        <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Email Support</span>
-                      </a>
+                {/* Existing Return Request Status Banner */}
+                {order.returnRequest && (
+                  <div className="mt-4 rounded-xl bg-amber-50 p-4 text-xs text-amber-950 ring-1 ring-amber-200">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-bold">
+                        <RotateCcw className="h-3.5 w-3.5 text-[#C26D0B]" />
+                        Return Request — {order.returnRequest.status}
+                      </span>
+                      <span className="text-[11px] text-amber-800">
+                        {new Date(order.returnRequest.requestedAt).toLocaleDateString('en-IN')}
+                      </span>
+                    </div>
+                    <p className="mt-1">
+                      <strong>Reason:</strong> {order.returnRequest.reason}
+                    </p>
+                    <p className="mt-0.5 text-amber-900">
+                      Refund bank details submitted securely ({order.returnRequest.bankName} · ****
+                      {order.returnRequest.accountNumber.slice(-4)}).
+                    </p>
+                    {order.returnRequest.adminNote && (
+                      <p className="mt-1 font-medium">
+                        <strong>Store Note:</strong> {order.returnRequest.adminNote}
+                      </p>
                     )}
                   </div>
                 )}
+
+                {/* Inline Cancel Order confirmation box (ONLY before Packed) */}
+                {allowCancel && cancellingId === order.orderNumber && (
+                  <div className="mt-4 rounded-xl bg-red-50 p-4 ring-1 ring-red-200 print:hidden">
+                    <p className="text-xs font-bold text-red-900">Cancel Order {order.orderNumber}?</p>
+                    <p className="mt-0.5 text-[11px] text-red-700">
+                      This order has not been packed yet, so you can cancel it now.
+                    </p>
+                    <input
+                      type="text"
+                      value={cancelReason}
+                      onChange={(e) => setCancelReason(e.target.value)}
+                      placeholder="Optional reason (e.g., ordered by mistake)"
+                      className="mt-2.5 w-full rounded-lg border border-red-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-red-500 focus:outline-none"
+                    />
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={cancelSubmitting}
+                        onClick={() => handleConfirmCancel(order)}
+                        className="min-h-[36px] cursor-pointer rounded-lg bg-red-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+                      >
+                        {cancelSubmitting ? 'Cancelling...' : 'Confirm Cancel'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCancellingId(null);
+                          setCancelReason('');
+                        }}
+                        className="min-h-[36px] cursor-pointer rounded-lg bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50"
+                      >
+                        Keep Order
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Inline 6-Day Return + Bank Account Details Form (auto-hidden after 6 days) */}
+                {returnEligibility.eligible && returnOpenId === order.orderNumber && (
+                  <form
+                    onSubmit={(e) => handleSubmitReturn(e, order)}
+                    className="mt-4 rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200 print:hidden"
+                  >
+                    <p className="text-xs font-bold text-[#1C2B33]">
+                      Request Return &amp; Refund Bank Details
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-600">
+                      Time remaining in 6-day return window:{' '}
+                      <strong>
+                        {returnEligibility.daysLeft > 0
+                          ? `${returnEligibility.daysLeft}d ${returnEligibility.hoursLeft}h left`
+                          : `${returnEligibility.hoursLeft}h left`}
+                      </strong>
+                    </p>
+                    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] font-semibold text-slate-700">
+                          Reason for Return *
+                        </label>
+                        <select
+                          value={returnReason}
+                          onChange={(e) => setReturnReason(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                        >
+                          {RETURN_REASONS.map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700">
+                          Account Holder Name *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={bankAccountHolder}
+                          onChange={(e) => setBankAccountHolder(e.target.value)}
+                          placeholder="Full name as on bank passbook"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700">
+                          Bank Name *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={bankName}
+                          onChange={(e) => setBankName(e.target.value)}
+                          placeholder="e.g. SBI / HDFC / Axis"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700">
+                          Bank Account Number *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={accountNumber}
+                          onChange={(e) => setAccountNumber(e.target.value)}
+                          placeholder="Account number"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700">
+                          IFSC / SWIFT / Routing Code *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={ifscCode}
+                          onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
+                          placeholder="e.g. SBIN0001234"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs uppercase text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] font-semibold text-slate-700">
+                          UPI ID (optional, for faster refund in India)
+                        </label>
+                        <input
+                          type="text"
+                          value={upiId}
+                          onChange={(e) => setUpiId(e.target.value)}
+                          placeholder="name@okaxis"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        type="submit"
+                        disabled={returnSubmitting}
+                        className="min-h-[38px] cursor-pointer rounded-lg bg-[#1C2B33] px-4 py-2 text-xs font-semibold text-white hover:bg-[#EA8C1E] hover:text-[#141E24] disabled:opacity-60"
+                      >
+                        {returnSubmitting ? 'Submitting...' : 'Submit Return Request'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReturnOpenId(null)}
+                        className="min-h-[38px] cursor-pointer rounded-lg bg-white px-4 py-2 text-xs font-semibold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Action buttons row */}
+                <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-slate-100 pt-4 print:hidden">
+                  {ownerWaUrl && status !== 'Cancelled' && (
+                    <a
+                      href={ownerWaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#16A34A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#15803D]"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Send Order on WhatsApp</span>
+                    </a>
+                  )}
+                  {settings.supportEmail && (
+                    <a
+                      href={`mailto:${settings.supportEmail}?subject=${encodeURIComponent(`Order Support: ${order.orderNumber}`)}`}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-slate-100 px-3.5 py-2 text-xs font-semibold text-[#1C2B33] transition-colors hover:bg-slate-200"
+                    >
+                      <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Email Support</span>
+                    </a>
+                  )}
+                  {allowCancel && cancellingId !== order.orderNumber && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCancellingId(order.orderNumber);
+                        setReturnOpenId(null);
+                      }}
+                      className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 ring-1 ring-red-200 transition-colors hover:bg-red-100"
+                    >
+                      <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Cancel Order</span>
+                    </button>
+                  )}
+                  {returnEligibility.eligible && returnOpenId !== order.orderNumber && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReturnOpenId(order.orderNumber);
+                        setCancellingId(null);
+                      }}
+                      className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#FFF8EE] px-3.5 py-2 text-xs font-semibold text-[#C26D0B] ring-1 ring-[#EA8C1E]/50 transition-colors hover:bg-[#EA8C1E]/20"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        Return Product (
+                        {returnEligibility.daysLeft > 0
+                          ? `${returnEligibility.daysLeft}d left`
+                          : `${returnEligibility.hoursLeft}h left`}
+                        )
+                      </span>
+                    </button>
+                  )}
+                </div>
               </article>
             );
           })}

@@ -14,11 +14,11 @@ export const FULFILLMENT_META: Record<
 > = {
   Confirmed: {
     label: 'Confirmed',
-    customerSummary: 'Payment received. Your order is confirmed and queued for packing.',
+    customerSummary: 'Payment received. You can still cancel before the order is packed.',
   },
   Packed: {
     label: 'Packed',
-    customerSummary: 'Your items have been packed carefully and are ready for pickup.',
+    customerSummary: 'Your items have been packed carefully. Cancellation is no longer available.',
   },
   Shipped: {
     label: 'Shipped',
@@ -26,9 +26,68 @@ export const FULFILLMENT_META: Record<
   },
   Delivered: {
     label: 'Delivered',
-    customerSummary: 'Your order has been delivered. Thank you for shopping with us!',
+    customerSummary: 'Your order has been delivered. Returns are accepted within 6 days of delivery.',
+  },
+  Cancelled: {
+    label: 'Cancelled',
+    customerSummary: 'This order was cancelled before packing.',
   },
 };
+
+export const RETURN_WINDOW_DAYS = 6;
+const RETURN_WINDOW_MS = RETURN_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+
+export function canCancelOrder(order: Pick<OrderRecord, 'fulfillmentStatus'>): boolean {
+  const status = order.fulfillmentStatus || 'Confirmed';
+  return status === 'Confirmed';
+}
+
+export interface ReturnEligibility {
+  eligible: boolean;
+  expired: boolean;
+  alreadyRequested: boolean;
+  daysLeft: number;
+  hoursLeft: number;
+  expiresAtIso?: string;
+}
+
+export function getReturnEligibility(
+  order: Pick<OrderRecord, 'fulfillmentStatus' | 'deliveredAt' | 'returnRequest'>,
+  nowMs: number = Date.now()
+): ReturnEligibility {
+  if (order.returnRequest) {
+    return { eligible: false, expired: false, alreadyRequested: true, daysLeft: 0, hoursLeft: 0 };
+  }
+  if (order.fulfillmentStatus !== 'Delivered' || !order.deliveredAt) {
+    return { eligible: false, expired: false, alreadyRequested: false, daysLeft: 0, hoursLeft: 0 };
+  }
+  const deliveredMs = new Date(order.deliveredAt).getTime();
+  if (!Number.isFinite(deliveredMs)) {
+    return { eligible: false, expired: false, alreadyRequested: false, daysLeft: 0, hoursLeft: 0 };
+  }
+  const expiresMs = deliveredMs + RETURN_WINDOW_MS;
+  const remainingMs = expiresMs - nowMs;
+  if (remainingMs <= 0) {
+    return {
+      eligible: false,
+      expired: true,
+      alreadyRequested: false,
+      daysLeft: 0,
+      hoursLeft: 0,
+      expiresAtIso: new Date(expiresMs).toISOString(),
+    };
+  }
+  const daysLeft = Math.floor(remainingMs / (24 * 60 * 60 * 1000));
+  const hoursLeft = Math.max(1, Math.ceil((remainingMs % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000)));
+  return {
+    eligible: true,
+    expired: false,
+    alreadyRequested: false,
+    daysLeft,
+    hoursLeft,
+    expiresAtIso: new Date(expiresMs).toISOString(),
+  };
+}
 
 export function formatFullAddress(customer: OrderRecord['customer']): string {
   if (!customer.address) return 'Digital delivery (no physical address)';

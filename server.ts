@@ -19,6 +19,7 @@ import type {
   Product,
   ProductCategory,
   RazorpayMethod,
+  ReturnRequestStatus,
   StoreSettings,
 } from './src/types.ts';
 
@@ -542,6 +543,17 @@ app.get('/api/orders/track/:orderNumber', (req: Request, res: Response) => {
     courierName: order.courierName || '',
     trackingNumber: order.trackingNumber || '',
     statusNote: order.statusNote || '',
+    deliveredAt: order.deliveredAt || '',
+    cancelledAt: order.cancelledAt || '',
+    cancelReason: order.cancelReason || '',
+    returnSummary: order.returnRequest
+      ? {
+          requestedAt: order.returnRequest.requestedAt,
+          reason: order.returnRequest.reason,
+          status: order.returnRequest.status,
+          adminNote: order.returnRequest.adminNote || '',
+        }
+      : null,
     updatedAt: order.updatedAt || order.createdAt,
     createdAt: order.createdAt,
     paymentMethod: order.paymentMethod,
@@ -558,6 +570,97 @@ app.get('/api/orders/track/:orderNumber', (req: Request, res: Response) => {
       city: order.customer.city,
       state: order.customer.state,
       country: order.customer.country,
+    },
+  });
+});
+
+// Customer cancels order ONLY before admin packs it (status must be Confirmed)
+app.post('/api/orders/:orderNumber/cancel', (req: Request, res: Response) => {
+  const orderNumber = String(req.params.orderNumber || '').trim();
+  const order = store.orders.find((o) => o.orderNumber.toUpperCase() === orderNumber.toUpperCase());
+  if (!order) {
+    res.status(404).json({ error: 'Order not found.' });
+    return;
+  }
+  const current = order.fulfillmentStatus || 'Confirmed';
+  if (current !== 'Confirmed') {
+    res.status(400).json({ error: 'Order has already been packed and cannot be cancelled.' });
+    return;
+  }
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 200) : '';
+  order.fulfillmentStatus = 'Cancelled';
+  order.cancelledAt = new Date().toISOString();
+  order.cancelReason = reason || 'Cancelled by customer before packing';
+  order.updatedAt = order.cancelledAt;
+  saveStore();
+  res.json({ ok: true, order });
+});
+
+// Customer submits return request with bank details within 6 days of delivery
+const RETURN_WINDOW_MS = 6 * 24 * 60 * 60 * 1000;
+app.post('/api/orders/:orderNumber/return', (req: Request, res: Response) => {
+  const orderNumber = String(req.params.orderNumber || '').trim();
+  const order = store.orders.find((o) => o.orderNumber.toUpperCase() === orderNumber.toUpperCase());
+  if (!order) {
+    res.status(404).json({ error: 'Order not found.' });
+    return;
+  }
+  if (order.returnRequest) {
+    res.status(409).json({ error: 'Return request already submitted for this order.' });
+    return;
+  }
+  if (order.fulfillmentStatus !== 'Delivered' || !order.deliveredAt) {
+    res.status(400).json({ error: 'Returns are available only after delivery.' });
+    return;
+  }
+  const deliveredMs = new Date(order.deliveredAt).getTime();
+  if (!Number.isFinite(deliveredMs) || Date.now() - deliveredMs > RETURN_WINDOW_MS) {
+    res.status(400).json({ error: 'The 6-day return window for this order has expired.' });
+    return;
+  }
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 200) : '';
+  const bankAccountHolder = typeof req.body?.bankAccountHolder === 'string' ? req.body.bankAccountHolder.trim().slice(0, 100) : '';
+  const bankName = typeof req.body?.bankName === 'string' ? req.body.bankName.trim().slice(0, 100) : '';
+  const accountNumber = typeof req.body?.accountNumber === 'string' ? req.body.accountNumber.replace(/\s+/g, '').slice(0, 30) : '';
+  const ifscCode = typeof req.body?.ifscCode === 'string' ? req.body.ifscCode.trim().toUpperCase().slice(0, 20) : '';
+  const upiId = typeof req.body?.upiId === 'string' ? req.body.upiId.trim().slice(0, 80) : '';
+
+  if (reason.length < 3) {
+    res.status(400).json({ error: 'Please select or enter a return reason.' });
+    return;
+  }
+  if (bankAccountHolder.length < 2 || bankName.length < 2) {
+    res.status(400).json({ error: 'Please enter bank name and account holder name.' });
+    return;
+  }
+  if (!/^[A-Za-z0-9]{6,30}$/.test(accountNumber)) {
+    res.status(400).json({ error: 'Please enter a valid bank account number.' });
+    return;
+  }
+  if (ifscCode.length < 4) {
+    res.status(400).json({ error: 'Please enter a valid IFSC / SWIFT / Routing code.' });
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  order.returnRequest = {
+    requestedAt: nowIso,
+    reason,
+    bankAccountHolder,
+    bankName,
+    accountNumber,
+    ifscCode,
+    upiId: upiId || undefined,
+    status: 'Requested',
+  };
+  order.updatedAt = nowIso;
+  saveStore();
+  res.json({
+    ok: true,
+    returnSummary: {
+      requestedAt: order.returnRequest.requestedAt,
+      reason: order.returnRequest.reason,
+      status: order.returnRequest.status,
     },
   });
 });
@@ -774,6 +877,14 @@ const VALID_FULFILLMENT = new Set<OrderFulfillmentStatus>([
   'Packed',
   'Shipped',
   'Delivered',
+  'Cancelled',
+]);
+
+const VALID_RETURN_STATUS = new Set<ReturnRequestStatus>([
+  'Requested',
+  'Approved',
+  'Rejected',
+  'Refunded',
 ]);
 
 app.put('/api/admin/orders/:orderNumber/status', requireAdmin, (req: Request, res: Response) => {
@@ -789,6 +900,12 @@ app.put('/api/admin/orders/:orderNumber/status', requireAdmin, (req: Request, re
     return;
   }
   order.fulfillmentStatus = status;
+  if (status === 'Delivered' && !order.deliveredAt) {
+    order.deliveredAt = new Date().toISOString();
+  }
+  if (status === 'Cancelled' && !order.cancelledAt) {
+    order.cancelledAt = new Date().toISOString();
+  }
   if (typeof req.body?.courierName === 'string') {
     order.courierName = req.body.courierName.trim().slice(0, 80) || undefined;
   }
@@ -797,6 +914,15 @@ app.put('/api/admin/orders/:orderNumber/status', requireAdmin, (req: Request, re
   }
   if (typeof req.body?.statusNote === 'string') {
     order.statusNote = req.body.statusNote.trim().slice(0, 200) || undefined;
+  }
+  if (order.returnRequest && typeof req.body?.returnStatus === 'string') {
+    const rStatus = req.body.returnStatus as ReturnRequestStatus;
+    if (VALID_RETURN_STATUS.has(rStatus)) {
+      order.returnRequest.status = rStatus;
+    }
+    if (typeof req.body?.returnAdminNote === 'string') {
+      order.returnRequest.adminNote = req.body.returnAdminNote.trim().slice(0, 200) || undefined;
+    }
   }
   order.updatedAt = new Date().toISOString();
   saveStore();
