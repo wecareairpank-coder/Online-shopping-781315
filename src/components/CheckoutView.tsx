@@ -150,12 +150,12 @@ export function CheckoutView({
   if (validItems.length === 0) {
     return (
       <section className="mx-auto max-w-2xl px-4 py-20 text-center sm:px-6">
-        <h1 className="font-display text-2xl font-bold text-[#1C2B33]">Your bag is empty</h1>
-        <p className="mt-2 text-sm text-slate-600">Add a product before proceeding to Razorpay checkout.</p>
+        <h1 className="font-display text-2xl font-bold text-white">Your bag is empty</h1>
+        <p className="mt-2 text-sm text-neutral-400">Add a product before proceeding to Razorpay checkout.</p>
         <button
           type="button"
           onClick={onBackToStore}
-          className="mt-6 inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full bg-[#1C2B33] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#EA8C1E] hover:text-[#141E24]"
+          className="mt-6 inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full bg-[#1B9E00] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#158000] hover:text-white"
         >
           <ArrowLeft className="h-4 w-4" />
           Back to Shop
@@ -307,7 +307,7 @@ export function CheckoutView({
             payment_policy: 'Prepaid only — No Cash on Delivery',
             promo_code: totals.appliedPromoCode || 'NONE',
           },
-          theme: { color: '#1C2B33' },
+          theme: { color: '#000000' },
           handler: async (response) => {
             const verified = await verifyServerRazorpayPayment(response);
             setSubmitting(false);
@@ -350,7 +350,7 @@ export function CheckoutView({
             email: customer.email.trim(),
             contact: customer.phone.replace(/\D/g, ''),
           },
-          theme: { color: '#1C2B33' },
+          theme: { color: '#000000' },
           handler: (response) => {
             setSubmitting(false);
             finalizeOrder(
@@ -396,26 +396,26 @@ export function CheckoutView({
     <section className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-display text-3xl font-bold tracking-tight text-[#1C2B33]">Checkout</h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <h1 className="font-display text-3xl font-bold tracking-tight text-white">Checkout</h1>
+          <p className="mt-1 text-sm text-neutral-400">
             Prepaid online payment via Razorpay only. Cash on Delivery is not available.
           </p>
         </div>
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
-          <Lock className="h-3.5 w-3.5 text-[#EA8C1E]" aria-hidden="true" />
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-400">
+          <Lock className="h-3.5 w-3.5 text-[#29B6F6]" aria-hidden="true" />
           256-bit encrypted Razorpay checkout
         </span>
       </div>
 
       <form onSubmit={handleSubmit} className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-12" noValidate>
         <div className="space-y-6 lg:col-span-7">
-          <div className="rounded-xl bg-white p-6 ring-1 ring-slate-200/90 sm:p-7">
-            <h2 className="font-display text-lg font-semibold text-[#1C2B33]">
+          <div className="rounded-xl bg-[#121212] p-6 ring-1 ring-white/12 sm:p-7">
+            <h2 className="font-display text-lg font-semibold text-white">
               {totals.allDigital ? 'Recipient Details' : 'Shipping Details'}
             </h2>
             <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2">
-                <label htmlFor="country" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="country" className="block text-xs font-semibold text-neutral-200">
                   Country / Region
                 </label>
                 <select
@@ -430,7 +430,7 @@ export function CheckoutView({
                       state: nextCode === 'IN' ? 'West Bengal' : '',
                     }));
                   }}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2.5 text-sm text-white focus:border-[#29B6F6] focus:outline-none"
                 >
                   {COUNTRIES.map((c) => (
                     <option key={c.code} value={c.code}>
@@ -441,7 +441,7 @@ export function CheckoutView({
               </div>
 
               <div className="sm:col-span-2">
-                <label htmlFor="fullName" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="fullName" className="block text-xs font-semibold text-neutral-200">
                   Full Name
                 </label>
                 <input
@@ -451,12 +451,12 @@ export function CheckoutView({
                   value={customer.fullName}
                   onChange={(e) => setCustomer((c) => ({ ...c, fullName: e.target.value }))}
                   placeholder="Saidul Islam"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2.5 text-sm text-white placeholder:text-neutral-500 focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                 />
               </div>
 
               <div>
-                <label htmlFor="email" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="email" className="block text-xs font-semibold text-neutral-200">
                   Email Address
                 </label>
                 <input
@@ -466,12 +466,12 @@ export function CheckoutView({
                   value={customer.email}
                   onChange={(e) => setCustomer((c) => ({ ...c, email: e.target.value }))}
                   placeholder="you@example.com"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2.5 text-sm text-white placeholder:text-neutral-500 focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                 />
               </div>
 
               <div>
-                <label htmlFor="phone" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="phone" className="block text-xs font-semibold text-neutral-200">
                   Phone Number ({activeCountryMeta.dialCode})
                 </label>
                 <input
@@ -482,14 +482,14 @@ export function CheckoutView({
                   value={customer.phone}
                   onChange={(e) => setCustomer((c) => ({ ...c, phone: e.target.value }))}
                   placeholder={`${activeCountryMeta.dialCode} 9876543210`}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 tabular-nums placeholder:text-slate-400 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2.5 text-sm text-white tabular-nums placeholder:text-neutral-500 focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                 />
               </div>
 
               {!totals.allDigital && (
                 <>
                   <div className="sm:col-span-2">
-                    <label htmlFor="address" className="block text-xs font-semibold text-slate-700">
+                    <label htmlFor="address" className="block text-xs font-semibold text-neutral-200">
                       Full Delivery Address (House/Flat, Road, Area) <span className="text-red-500">*</span>
                     </label>
                     <textarea
@@ -499,12 +499,12 @@ export function CheckoutView({
                       value={customer.address}
                       onChange={(e) => setCustomer((c) => ({ ...c, address: e.target.value }))}
                       placeholder={isIndia ? 'House 14, Park Street, Flat 3B, Near Metro Gate 2' : '221B Baker Street, Apt 4, Westminster'}
-                      className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                      className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2.5 text-sm text-white placeholder:text-neutral-500 focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                     />
                   </div>
 
                   <div className="sm:col-span-2">
-                    <label htmlFor="landmark" className="block text-xs font-semibold text-slate-700">
+                    <label htmlFor="landmark" className="block text-xs font-semibold text-neutral-200">
                       Landmark / Village / Nearby Place (optional)
                     </label>
                     <input
@@ -513,12 +513,12 @@ export function CheckoutView({
                       value={customer.landmark || ''}
                       onChange={(e) => setCustomer((c) => ({ ...c, landmark: e.target.value }))}
                       placeholder={isIndia ? 'Opposite City Hospital / Near Bus Stand' : 'Near Central Park / Main Plaza'}
-                      className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                      className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2.5 text-sm text-white placeholder:text-neutral-500 focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                     />
                   </div>
 
                   <div>
-                    <label htmlFor="city" className="block text-xs font-semibold text-slate-700">
+                    <label htmlFor="city" className="block text-xs font-semibold text-neutral-200">
                       City / Town <span className="text-red-500">*</span>
                     </label>
                     <input
@@ -528,13 +528,13 @@ export function CheckoutView({
                       value={customer.city}
                       onChange={(e) => setCustomer((c) => ({ ...c, city: e.target.value }))}
                       placeholder={isIndia ? 'Kolkata' : 'London / Dhaka / New York'}
-                      className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                      className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2.5 text-sm text-white placeholder:text-neutral-500 focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                     />
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label htmlFor="state" className="block text-xs font-semibold text-slate-700">
+                      <label htmlFor="state" className="block text-xs font-semibold text-neutral-200">
                         {isIndia ? 'State' : 'State / Region'}
                       </label>
                       {isIndia ? (
@@ -542,7 +542,7 @@ export function CheckoutView({
                           id="state"
                           value={customer.state}
                           onChange={(e) => setCustomer((c) => ({ ...c, state: e.target.value }))}
-                          className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                          className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3 py-2.5 text-sm text-white focus:border-[#29B6F6] focus:outline-none"
                         >
                           {INDIAN_STATES.map((s) => (
                             <option key={s} value={s}>
@@ -558,12 +558,12 @@ export function CheckoutView({
                           value={customer.state}
                           onChange={(e) => setCustomer((c) => ({ ...c, state: e.target.value }))}
                           placeholder="Province / State"
-                          className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                          className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3 py-2.5 text-sm text-white placeholder:text-neutral-500 focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                         />
                       )}
                     </div>
                     <div>
-                      <label htmlFor="pincode" className="block text-xs font-semibold text-slate-700">
+                      <label htmlFor="pincode" className="block text-xs font-semibold text-neutral-200">
                         {isIndia ? 'PIN Code' : 'Postal / ZIP'}
                       </label>
                       <input
@@ -579,7 +579,7 @@ export function CheckoutView({
                           }))
                         }
                         placeholder={isIndia ? '700016' : 'SW1A 1AA'}
-                        className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 tabular-nums placeholder:text-slate-400 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                        className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2.5 text-sm text-white tabular-nums placeholder:text-neutral-500 focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                       />
                     </div>
                   </div>
@@ -588,12 +588,12 @@ export function CheckoutView({
             </div>
           </div>
 
-          <div className="rounded-xl bg-white p-6 ring-1 ring-slate-200/90 sm:p-7">
+          <div className="rounded-xl bg-[#121212] p-6 ring-1 ring-white/12 sm:p-7">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-lg font-semibold text-[#1C2B33]">
+              <h2 className="font-display text-lg font-semibold text-white">
                 Payment Method — Razorpay
               </h2>
-              <span className="text-xs font-medium text-slate-500">Prepaid online only</span>
+              <span className="text-xs font-medium text-neutral-400">Prepaid online only</span>
             </div>
 
             <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -607,28 +607,28 @@ export function CheckoutView({
                     onClick={() => setSelectedMethod(m.id)}
                     className={`flex min-h-[60px] cursor-pointer items-center gap-3 rounded-lg px-4 py-3 text-left transition-colors ${
                       active
-                        ? 'bg-[#FFF8EE] ring-2 ring-[#EA8C1E]'
-                        : 'bg-slate-50 ring-1 ring-slate-200 hover:bg-slate-100'
+                        ? 'bg-[#0A161D] ring-2 ring-[#29B6F6]'
+                        : 'bg-[#181818] ring-1 ring-white/12 hover:bg-[#262626]'
                     }`}
                   >
                     <Icon
-                      className={`h-5 w-5 shrink-0 ${active ? 'text-[#C26D0B]' : 'text-slate-500'}`}
+                      className={`h-5 w-5 shrink-0 ${active ? 'text-[#29B6F6]' : 'text-neutral-400'}`}
                       aria-hidden="true"
                     />
                     <span>
-                      <span className="block text-sm font-semibold text-[#1C2B33]">{m.label}</span>
-                      <span className="block text-xs text-slate-500">{m.detail}</span>
+                      <span className="block text-sm font-semibold text-white">{m.label}</span>
+                      <span className="block text-xs text-neutral-400">{m.detail}</span>
                     </span>
                   </button>
                 );
               })}
             </div>
 
-            <div className="mt-4 rounded-lg bg-slate-50 px-4 py-3 text-xs leading-relaxed text-slate-600 ring-1 ring-slate-200/70">
-              <strong className="font-semibold text-[#1C2B33]">Cash on Delivery is unavailable.</strong>{' '}
+            <div className="mt-4 rounded-lg bg-[#181818] px-4 py-3 text-xs leading-relaxed text-neutral-400 ring-1 ring-white/10">
+              <strong className="font-semibold text-white">Cash on Delivery is unavailable.</strong>{' '}
               Every order is processed online through Razorpay so dispatch begins immediately after payment confirmation.
               {config.mode === 'preview' && (
-                <span className="mt-1.5 block text-slate-500">
+                <span className="mt-1.5 block text-neutral-400">
                   Preview mode is active here until Razorpay keys are set in server Secrets — no real money will be charged during checkout preview.
                 </span>
               )}
@@ -638,21 +638,21 @@ export function CheckoutView({
 
         {/* Right: Order Summary with Promo Code */}
         <aside className="lg:col-span-5">
-          <div className="sticky top-24 rounded-xl bg-white p-6 ring-1 ring-slate-200/90 sm:p-7">
-            <h2 className="font-display text-lg font-semibold text-[#1C2B33]">Order Summary</h2>
+          <div className="sticky top-24 rounded-xl bg-[#121212] p-6 ring-1 ring-white/12 sm:p-7">
+            <h2 className="font-display text-lg font-semibold text-white">Order Summary</h2>
 
-            <ul className="mt-4 divide-y divide-slate-200">
+            <ul className="mt-4 divide-y divide-white/10">
               {totals.lineItems.map((line) => (
                 <li key={`${line.productId}-${line.variant}`} className="flex items-start justify-between gap-4 py-3.5 text-sm">
                   <div>
-                    <p className="font-medium text-[#1C2B33]">{line.name}</p>
-                    <p className="text-xs text-slate-500">
+                    <p className="font-medium text-white">{line.name}</p>
+                    <p className="text-xs text-neutral-400">
                       {line.variant}
                       <span className="mx-1.5" aria-hidden="true">·</span>
                       Qty {line.quantity}
                     </p>
                   </div>
-                  <span className="font-mono font-medium text-[#1C2B33] tabular-nums">
+                  <span className="font-mono font-medium text-white tabular-nums">
                     {formatMoney(line.lineTotalInr, currency)}
                   </span>
                 </li>
@@ -660,16 +660,16 @@ export function CheckoutView({
             </ul>
 
             {/* Promo code box */}
-            <div className="mt-4 border-t border-slate-200 pt-4">
-              <div className="flex items-center gap-2 rounded-lg border border-dashed border-[#EA8C1E] bg-[#FFF8EE] p-1.5">
-                <Tag className="ml-2 h-4 w-4 shrink-0 text-[#C26D0B]" aria-hidden="true" />
+            <div className="mt-4 border-t border-white/12 pt-4">
+              <div className="flex items-center gap-2 rounded-lg border border-dashed border-[#29B6F6] bg-[#0A161D] p-1.5">
+                <Tag className="ml-2 h-4 w-4 shrink-0 text-[#29B6F6]" aria-hidden="true" />
                 <input
                   type="text"
                   value={promoInput}
                   onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
                   placeholder={`Use code ${settings.promoCode}`}
                   aria-label="Coupon code"
-                  className="min-w-0 flex-1 bg-transparent font-mono text-xs font-semibold uppercase text-[#1C2B33] placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-slate-500 focus:outline-none"
+                  className="min-w-0 flex-1 bg-transparent font-mono text-xs font-semibold uppercase text-white placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-neutral-400 focus:outline-none"
                 />
                 {totals.appliedPromoCode ? (
                   <button
@@ -679,7 +679,7 @@ export function CheckoutView({
                       setPromoInput('');
                       setPromoMsg(null);
                     }}
-                    className="cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-white"
+                    className="cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-semibold text-neutral-200 hover:bg-[#262626]"
                   >
                     Remove
                   </button>
@@ -687,14 +687,14 @@ export function CheckoutView({
                   <button
                     type="button"
                     onClick={handleApplyPromo}
-                    className="cursor-pointer rounded-md bg-[#1C2B33] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#EA8C1E] hover:text-[#141E24]"
+                    className="cursor-pointer rounded-md bg-[#1B9E00] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#158000] hover:text-white"
                   >
                     Apply
                   </button>
                 )}
               </div>
               {promoMsg && (
-                <p className={`mt-1.5 text-xs font-medium ${promoMsg.type === 'ok' ? 'text-emerald-700' : 'text-red-600'}`}>
+                <p className={`mt-1.5 text-xs font-medium ${promoMsg.type === 'ok' ? 'text-[#4ADE80]' : 'text-red-400'}`}>
                   {promoMsg.text}
                 </p>
               )}
@@ -709,27 +709,27 @@ export function CheckoutView({
                       text: `${settings.promoCode} applied — ${settings.promoDiscountPercent}% off!`,
                     });
                   }}
-                  className="mt-2 cursor-pointer text-xs font-semibold text-[#C26D0B] underline underline-offset-2 hover:text-[#1C2B33]"
+                  className="mt-2 cursor-pointer text-xs font-semibold text-[#29B6F6] underline underline-offset-2 hover:text-white"
                 >
                   Tap to apply {settings.promoCode} for {settings.promoDiscountPercent}% off
                 </button>
               )}
             </div>
 
-            <dl className="mt-4 space-y-2 border-t border-slate-200 pt-4 text-sm">
-              <div className="flex justify-between text-slate-600">
+            <dl className="mt-4 space-y-2 border-t border-white/12 pt-4 text-sm">
+              <div className="flex justify-between text-neutral-400">
                 <dt>Subtotal</dt>
                 <dd className="font-mono tabular-nums">{formatMoney(totals.subtotalInr, currency)}</dd>
               </div>
               {totals.discountInr > 0 && (
-                <div className="flex justify-between text-emerald-700">
+                <div className="flex justify-between text-[#4ADE80]">
                   <dt>Promo discount ({totals.appliedPromoCode})</dt>
                   <dd className="font-mono font-semibold tabular-nums">
                     −{formatMoney(totals.discountInr, currency)}
                   </dd>
                 </div>
               )}
-              <div className="flex justify-between text-slate-600">
+              <div className="flex justify-between text-neutral-400">
                 <dt>
                   Shipping ({totals.shippingZone === 'international' ? 'Worldwide' : totals.shippingZone === 'digital' ? 'Digital' : 'India'})
                 </dt>
@@ -737,18 +737,18 @@ export function CheckoutView({
                   {totals.shippingInr === 0 ? 'Free' : formatMoney(totals.shippingInr, currency)}
                 </dd>
               </div>
-              <div className="flex justify-between text-slate-600">
+              <div className="flex justify-between text-neutral-400">
                 <dt>Payment mode</dt>
-                <dd className="font-medium text-[#1C2B33]">Razorpay ({selectedMethod})</dd>
+                <dd className="font-medium text-white">Razorpay ({selectedMethod})</dd>
               </div>
-              <div className="flex justify-between border-t border-slate-200 pt-3 text-base font-bold text-[#1C2B33]">
+              <div className="flex justify-between border-t border-white/12 pt-3 text-base font-bold text-white">
                 <dt>Total payable</dt>
                 <dd className="font-mono tabular-nums">{formatMoney(totals.totalInr, currency)}</dd>
               </div>
             </dl>
 
             {currency !== 'INR' && (
-              <p className="mt-2.5 rounded-lg bg-slate-50 px-3 py-2 text-[11px] leading-relaxed text-slate-600 ring-1 ring-slate-200/80">
+              <p className="mt-2.5 rounded-lg bg-[#181818] px-3 py-2 text-[11px] leading-relaxed text-neutral-400 ring-1 ring-white/12">
                 Display estimate in <strong>{currency}</strong>. Razorpay settles international cards in{' '}
                 <strong className="font-mono">{formatMoney(totals.totalInr, 'INR')}</strong> — your bank converts automatically.
               </p>
@@ -757,7 +757,7 @@ export function CheckoutView({
             {errorMsg && (
               <p
                 role="alert"
-                className="mt-4 rounded-lg bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 ring-1 ring-red-200"
+                className="mt-4 rounded-lg bg-[#260B0D] px-3.5 py-2.5 text-xs font-medium text-red-300 ring-1 ring-red-500/35"
               >
                 {errorMsg}
               </p>
@@ -766,7 +766,7 @@ export function CheckoutView({
             <button
               type="submit"
               disabled={submitting}
-              className="mt-5 flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#1C2B33] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24] disabled:cursor-not-allowed disabled:opacity-60"
+              className="mt-5 flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#1B9E00] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#158000] hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
             >
               <ShieldCheck className="h-4 w-4" aria-hidden="true" />
               <span>
@@ -776,7 +776,7 @@ export function CheckoutView({
               </span>
             </button>
 
-            <p className="mt-3 text-center text-[11px] text-slate-500">
+            <p className="mt-3 text-center text-[11px] text-neutral-400">
               Worldwide prepaid Razorpay checkout · No Cash on Delivery
             </p>
           </div>
@@ -785,19 +785,19 @@ export function CheckoutView({
 
       {previewModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
           aria-label="Razorpay checkout preview"
           onClick={() => setPreviewModalOpen(false)}
         >
           <div
-            className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="w-full max-w-md overflow-hidden rounded-2xl bg-[#121212] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between bg-[#1C2B33] px-6 py-5 text-white">
+            <div className="flex items-start justify-between bg-[#0A0A0A] border-b border-white/10 px-6 py-5 text-white">
               <div>
-                <p className="text-xs font-medium text-[#F5B041]">Razorpay Checkout Preview</p>
+                <p className="text-xs font-medium text-[#29B6F6]">Razorpay Checkout Preview</p>
                 <p className="mt-0.5 font-display text-lg font-semibold">{settings.storeName}</p>
                 <p className="mt-1 font-mono text-2xl font-medium tabular-nums">
                   {formatMoney(totals.totalInr, currency)}
@@ -806,7 +806,7 @@ export function CheckoutView({
               <button
                 type="button"
                 onClick={() => setPreviewModalOpen(false)}
-                className="cursor-pointer rounded-lg p-1.5 text-slate-200 hover:bg-white/10"
+                className="cursor-pointer rounded-lg p-1.5 text-neutral-300 hover:bg-white/10 hover:text-white"
                 aria-label="Close payment preview"
               >
                 <X className="h-5 w-5" />
@@ -814,13 +814,13 @@ export function CheckoutView({
             </div>
 
             <div className="p-6">
-              <p className="rounded-lg bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900 ring-1 ring-amber-200">
+              <p className="rounded-lg bg-[#1F1707] px-3.5 py-2.5 text-xs leading-relaxed text-amber-200 ring-1 ring-amber-500/35">
                 Preview only — add your rotated <code className="font-mono">RAZORPAY_KEY_ID</code> and{' '}
                 <code className="font-mono">RAZORPAY_KEY_SECRET</code> in <strong>Settings → Secrets</strong> to accept live payments.
               </p>
 
               <div className="mt-5">
-                <span className="text-xs font-semibold text-slate-700">Selected payment method</span>
+                <span className="text-xs font-semibold text-neutral-200">Selected payment method</span>
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   {availableMethods.map((m) => (
                     <button
@@ -829,8 +829,8 @@ export function CheckoutView({
                       onClick={() => setPreviewMethod(m.id)}
                       className={`min-h-[40px] cursor-pointer rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
                         previewMethod === m.id
-                          ? 'bg-[#1C2B33] text-white'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          ? 'bg-[#1B9E00] text-white'
+                          : 'bg-[#1E1E1E] text-neutral-200 hover:bg-[#262626]'
                       }`}
                     >
                       {m.label}
@@ -839,31 +839,31 @@ export function CheckoutView({
                 </div>
               </div>
 
-              <div className="mt-5 space-y-1.5 border-t border-slate-200 pt-4 text-xs text-slate-600">
+              <div className="mt-5 space-y-1.5 border-t border-white/12 pt-4 text-xs text-neutral-400">
                 {totals.discountInr > 0 && (
-                  <div className="flex justify-between text-emerald-700">
+                  <div className="flex justify-between text-[#4ADE80]">
                     <span>Promo ({totals.appliedPromoCode})</span>
                     <span className="font-mono font-semibold tabular-nums">−{formatMoney(totals.discountInr, currency)}</span>
                   </div>
                 )}
                 <div className="flex justify-between">
                   <span>Customer</span>
-                  <span className="font-medium text-slate-900">{customer.fullName}</span>
+                  <span className="font-medium text-white">{customer.fullName}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Destination</span>
-                  <span className="font-medium text-slate-900">{activeCountryMeta.name}</span>
+                  <span className="font-medium text-white">{activeCountryMeta.name}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Contact</span>
-                  <span className="font-mono text-slate-900 tabular-nums">{customer.phone}</span>
+                  <span className="font-mono text-white tabular-nums">{customer.phone}</span>
                 </div>
               </div>
 
               <button
                 type="button"
                 onClick={confirmPreviewPayment}
-                className="mt-5 flex min-h-[46px] w-full cursor-pointer items-center justify-center rounded-full bg-[#1C2B33] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24]"
+                className="mt-5 flex min-h-[46px] w-full cursor-pointer items-center justify-center rounded-full bg-[#1B9E00] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#158000] hover:text-white"
               >
                 Complete Preview Payment ({formatMoney(totals.totalInr, currency)})
               </button>

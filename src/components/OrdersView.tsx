@@ -70,7 +70,7 @@ const RETURN_REASONS = [
 function TrackingStepper({ status }: { status: OrderFulfillmentStatus }) {
   if (status === 'Cancelled') {
     return (
-      <div className="mt-4 flex items-center gap-2 rounded-lg bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700 ring-1 ring-red-200">
+      <div className="mt-4 flex items-center gap-2 rounded-lg bg-[#260B0D] px-3.5 py-2.5 text-xs font-semibold text-red-300 ring-1 ring-red-500/35">
         <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span>{FULFILLMENT_META.Cancelled.customerSummary}</span>
       </div>
@@ -89,16 +89,16 @@ function TrackingStepper({ status }: { status: OrderFulfillmentStatus }) {
               <div className="flex w-full items-center">
                 <div
                   className={`h-1 flex-1 rounded-full ${
-                    idx === 0 ? 'bg-transparent' : idx <= activeIdx ? 'bg-[#EA8C1E]' : 'bg-slate-200'
+                    idx === 0 ? 'bg-transparent' : idx <= activeIdx ? 'bg-[#29B6F6]' : 'bg-[#262626]'
                   }`}
                 />
                 <div
                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold transition-colors ${
                     current
-                      ? 'bg-[#EA8C1E] text-[#141E24] ring-4 ring-[#EA8C1E]/20'
+                      ? 'bg-[#29B6F6] text-black ring-4 ring-[#29B6F6]/25'
                       : done
-                        ? 'bg-[#1C2B33] text-white'
-                        : 'bg-slate-200 text-slate-500'
+                        ? 'bg-[#1B9E00] text-white'
+                        : 'bg-[#262626] text-neutral-400'
                   }`}
                 >
                   {done ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : idx + 1}
@@ -108,14 +108,14 @@ function TrackingStepper({ status }: { status: OrderFulfillmentStatus }) {
                     idx === FULFILLMENT_STEPS.length - 1
                       ? 'bg-transparent'
                       : idx < activeIdx
-                        ? 'bg-[#EA8C1E]'
-                        : 'bg-slate-200'
+                        ? 'bg-[#29B6F6]'
+                        : 'bg-[#262626]'
                   }`}
                 />
               </div>
               <span
                 className={`mt-1.5 text-[11px] font-semibold ${
-                  current ? 'text-[#C26D0B]' : done ? 'text-[#1C2B33]' : 'text-slate-400'
+                  current ? 'text-[#29B6F6]' : done ? 'text-white' : 'text-neutral-500'
                 }`}
               >
                 {step}
@@ -124,7 +124,7 @@ function TrackingStepper({ status }: { status: OrderFulfillmentStatus }) {
           );
         })}
       </div>
-      <p className="mt-2.5 text-center text-xs text-slate-600">
+      <p className="mt-2.5 text-center text-xs text-neutral-400">
         {FULFILLMENT_META[status]?.customerSummary}
       </p>
     </div>
@@ -412,10 +412,10 @@ export function OrdersView({
     <section className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-3xl font-bold tracking-tight text-[#1C2B33]">
+          <h1 className="font-display text-3xl font-bold tracking-tight text-white">
             Orders &amp; Tracking
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-neutral-400">
             Track delivery status, cancel before packing, or request a return within 6 days of delivery.
           </p>
         </div>
@@ -425,7 +425,7 @@ export function OrdersView({
               <button
                 type="button"
                 onClick={handleRefresh}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-slate-100 px-3.5 py-2 text-xs font-semibold text-[#1C2B33] transition-colors hover:bg-slate-200"
+                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#1E1E1E] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#262626]"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
                 Refresh Status
@@ -433,7 +433,7 @@ export function OrdersView({
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-slate-100 px-3.5 py-2 text-xs font-semibold text-[#1C2B33] transition-colors hover:bg-slate-200"
+                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#1E1E1E] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#262626]"
               >
                 <Printer className="h-3.5 w-3.5" aria-hidden="true" />
                 Print
@@ -448,8 +448,8 @@ export function OrdersView({
           role="status"
           className={`mt-5 rounded-xl px-4 py-3 text-xs font-semibold ${
             actionMsg.type === 'ok'
-              ? 'bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200'
-              : 'bg-red-50 text-red-800 ring-1 ring-red-200'
+              ? 'bg-[#072111] text-emerald-200 ring-1 ring-emerald-500/35'
+              : 'bg-[#260B0D] text-red-300 ring-1 ring-red-500/35'
           }`}
         >
           {actionMsg.text}
@@ -457,15 +457,15 @@ export function OrdersView({
       )}
 
       {/* Order Tracking Lookup Box */}
-      <div className="mt-6 rounded-2xl bg-white p-5 ring-1 ring-slate-200/90 print:hidden">
-        <div className="flex items-center gap-2 text-sm font-semibold text-[#1C2B33]">
-          <Truck className="h-4 w-4 text-[#EA8C1E]" aria-hidden="true" />
+      <div className="mt-6 rounded-2xl bg-[#121212] p-5 ring-1 ring-white/12 print:hidden">
+        <div className="flex items-center gap-2 text-sm font-semibold text-white">
+          <Truck className="h-4 w-4 text-[#29B6F6]" aria-hidden="true" />
           <span>Track Your Order by Order ID</span>
         </div>
         <form onSubmit={handleTrackSubmit} className="mt-3 flex flex-col gap-2.5 sm:flex-row">
           <div className="relative flex-1">
             <Search
-              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500"
               aria-hidden="true"
             />
             <input
@@ -474,30 +474,30 @@ export function OrdersView({
               onChange={(e) => setTrackInput(e.target.value)}
               placeholder="Enter Order ID (e.g., SAIDUL-123456)"
               aria-label="Order ID for tracking"
-              className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white pl-10 pr-4 font-mono text-xs uppercase text-[#1C2B33] placeholder:font-sans placeholder:normal-case placeholder:text-slate-400 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+              className="min-h-[42px] w-full rounded-lg border border-white/20 bg-[#121212] pl-10 pr-4 font-mono text-xs uppercase text-white placeholder:font-sans placeholder:normal-case placeholder:text-neutral-500 focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
             />
           </div>
           <button
             type="submit"
             disabled={trackLoading}
-            className="inline-flex min-h-[42px] cursor-pointer items-center justify-center rounded-lg bg-[#1C2B33] px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24] disabled:opacity-60"
+            className="inline-flex min-h-[42px] cursor-pointer items-center justify-center rounded-lg bg-[#1B9E00] px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#158000] hover:text-white disabled:opacity-60"
           >
             {trackLoading ? 'Checking...' : 'Track Order'}
           </button>
         </form>
 
         {trackError && (
-          <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3.5 py-2 text-xs font-medium text-red-700">
+          <p role="alert" className="mt-3 rounded-lg bg-[#260B0D] px-3.5 py-2 text-xs font-medium text-red-300">
             {trackError}
           </p>
         )}
 
         {trackResult && (
-          <div className="mt-4 rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200/80">
+          <div className="mt-4 rounded-xl bg-[#181818] p-4 ring-1 ring-white/12">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="font-mono text-sm font-semibold text-[#1C2B33]">{trackResult.orderNumber}</p>
-                <p className="text-xs text-slate-500">
+                <p className="font-mono text-sm font-semibold text-white">{trackResult.orderNumber}</p>
+                <p className="text-xs text-neutral-400">
                   Destination:{' '}
                   {[
                     trackResult.destination.city,
@@ -511,8 +511,8 @@ export function OrdersView({
               <span
                 className={`rounded-full px-3 py-1 text-xs font-bold ${
                   trackResult.fulfillmentStatus === 'Cancelled'
-                    ? 'bg-red-100 text-red-700'
-                    : 'bg-[#EA8C1E]/15 text-[#C26D0B]'
+                    ? 'bg-[#3A1115] text-red-300'
+                    : 'bg-[#29B6F6]/15 text-[#29B6F6]'
                 }`}
               >
                 {trackResult.fulfillmentStatus}
@@ -520,7 +520,7 @@ export function OrdersView({
             </div>
             <TrackingStepper status={trackResult.fulfillmentStatus} />
             {(trackResult.courierName || trackResult.trackingNumber || trackResult.statusNote) && (
-              <div className="mt-3 space-y-1 border-t border-slate-200 pt-3 text-xs text-slate-700">
+              <div className="mt-3 space-y-1 border-t border-white/12 pt-3 text-xs text-neutral-200">
                 {trackResult.courierName && (
                   <p>
                     <strong>Courier:</strong> {trackResult.courierName}
@@ -535,7 +535,7 @@ export function OrdersView({
                     <button
                       type="button"
                       onClick={() => handleCopyTracking(trackResult.trackingNumber!)}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-[#1C2B33] ring-1 ring-slate-200 hover:bg-slate-100"
+                      className="inline-flex cursor-pointer items-center gap-1 rounded bg-[#121212] px-2 py-0.5 text-[11px] font-semibold text-white ring-1 ring-white/12 hover:bg-[#262626]"
                     >
                       <Copy className="h-3 w-3" />
                       {copiedTracking === trackResult.trackingNumber ? 'Copied' : 'Copy'}
@@ -554,18 +554,18 @@ export function OrdersView({
       </div>
 
       {orders.length === 0 ? (
-        <div className="mt-8 flex flex-col items-center justify-center rounded-2xl bg-white px-6 py-16 text-center ring-1 ring-slate-200/80">
-          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-slate-500">
+        <div className="mt-8 flex flex-col items-center justify-center rounded-2xl bg-[#121212] px-6 py-16 text-center ring-1 ring-white/12">
+          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[#1E1E1E] text-neutral-400">
             <ShoppingBag className="h-6 w-6" aria-hidden="true" />
           </div>
-          <h2 className="mt-4 font-display text-xl font-semibold text-[#1C2B33]">No orders yet</h2>
-          <p className="mt-1.5 max-w-sm text-sm text-slate-600">
+          <h2 className="mt-4 font-display text-xl font-semibold text-white">No orders yet</h2>
+          <p className="mt-1.5 max-w-sm text-sm text-neutral-400">
             Completed prepaid Razorpay orders, tracking status, and WhatsApp order confirmation will appear here immediately.
           </p>
           <button
             type="button"
             onClick={onBackToStore}
-            className="mt-6 inline-flex min-h-[44px] cursor-pointer items-center rounded-lg bg-[#1C2B33] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24]"
+            className="mt-6 inline-flex min-h-[44px] cursor-pointer items-center rounded-lg bg-[#1B9E00] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#158000] hover:text-white"
           >
             Explore Collection
           </button>
@@ -589,21 +589,21 @@ export function OrdersView({
             return (
               <article
                 key={order.orderNumber}
-                className={`rounded-xl bg-white p-6 sm:p-7 ${
-                  isRecent ? 'ring-2 ring-[#EA8C1E]' : 'ring-1 ring-slate-200/80'
+                className={`rounded-xl bg-[#121212] p-6 sm:p-7 ${
+                  isRecent ? 'ring-2 ring-[#29B6F6]' : 'ring-1 ring-white/12'
                 }`}
               >
                 {isRecent && status !== 'Cancelled' && (
-                  <div className="mb-5 rounded-xl bg-[#FFF8EE] p-4 ring-1 ring-[#EA8C1E]/40 print:hidden">
+                  <div className="mb-5 rounded-xl bg-[#0A161D] p-4 ring-1 ring-[#29B6F6]/40 print:hidden">
                     <div className="flex items-start gap-2.5">
-                      <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#C26D0B]" aria-hidden="true" />
+                      <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#29B6F6]" aria-hidden="true" />
                       <div className="flex-1">
-                        <p className="text-sm font-bold text-[#1C2B33]">
+                        <p className="text-sm font-bold text-white">
                           {order.mode === 'live'
                             ? 'Order Confirmed — Thank you!'
                             : 'Preview Order Recorded!'}
                         </p>
-                        <p className="mt-0.5 text-xs text-slate-700">
+                        <p className="mt-0.5 text-xs text-neutral-200">
                           Send your full order details &amp; delivery address directly to our WhatsApp for fast dispatch confirmation.
                         </p>
                         {ownerWaUrl && (
@@ -611,7 +611,7 @@ export function OrdersView({
                             href={ownerWaUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="mt-3 inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#16A34A] px-5 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#15803D]"
+                            className="mt-3 inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#1B9E00] px-5 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#158000]"
                           >
                             <MessageCircle className="h-4 w-4" aria-hidden="true" />
                             <span>Send Order &amp; Full Address on WhatsApp</span>
@@ -622,23 +622,23 @@ export function OrdersView({
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/12 pb-4">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-mono text-base font-semibold text-[#1C2B33] tabular-nums">
+                      <h2 className="font-mono text-base font-semibold text-white tabular-nums">
                         {order.orderNumber}
                       </h2>
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                           status === 'Cancelled'
-                            ? 'bg-red-100 text-red-700'
-                            : 'bg-[#1C2B33]/8 text-[#1C2B33]'
+                            ? 'bg-[#3A1115] text-red-300'
+                            : 'bg-[#29B6F6]/15 text-white'
                         }`}
                       >
                         {status}
                       </span>
                     </div>
-                    <p className="mt-0.5 text-xs text-slate-500">
+                    <p className="mt-0.5 text-xs text-neutral-400">
                       {dateLabel}
                       <span className="mx-1.5" aria-hidden="true">·</span>
                       Razorpay {order.paymentMethod}
@@ -647,29 +647,29 @@ export function OrdersView({
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="font-mono text-lg font-semibold text-[#1C2B33] tabular-nums">
+                    <p className="font-mono text-lg font-semibold text-white tabular-nums">
                       {formatInr(order.totalInr)}
                     </p>
-                    <p className="font-mono text-[11px] text-slate-500 tabular-nums">
+                    <p className="font-mono text-[11px] text-neutral-400 tabular-nums">
                       {order.razorpayPaymentId}
                     </p>
                   </div>
                 </div>
 
                 {/* Live tracking stepper */}
-                <div className="border-b border-slate-100 pb-4">
+                <div className="border-b border-white/10 pb-4">
                   <TrackingStepper status={status} />
                   {status === 'Cancelled' && order.cancelReason && (
-                    <p className="mt-2 text-xs text-slate-600">
+                    <p className="mt-2 text-xs text-neutral-400">
                       <strong>Reason:</strong> {order.cancelReason}
                     </p>
                   )}
                   {(order.courierName || order.trackingNumber || order.statusNote) && (
-                    <div className="mt-3 rounded-lg bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700 ring-1 ring-slate-200/70">
+                    <div className="mt-3 rounded-lg bg-[#181818] px-3.5 py-2.5 text-xs text-neutral-200 ring-1 ring-white/10">
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                         {order.courierName && (
                           <span className="inline-flex items-center gap-1">
-                            <Package className="h-3.5 w-3.5 text-[#EA8C1E]" />
+                            <Package className="h-3.5 w-3.5 text-[#29B6F6]" />
                             <strong>Courier:</strong> {order.courierName}
                           </span>
                         )}
@@ -680,31 +680,31 @@ export function OrdersView({
                             <button
                               type="button"
                               onClick={() => handleCopyTracking(order.trackingNumber!)}
-                              className="cursor-pointer text-[11px] font-semibold text-[#C26D0B] underline"
+                              className="cursor-pointer text-[11px] font-semibold text-[#29B6F6] underline"
                             >
                               {copiedTracking === order.trackingNumber ? 'Copied' : 'Copy'}
                             </button>
                           </span>
                         )}
                       </div>
-                      {order.statusNote && <p className="mt-1 text-slate-600">{order.statusNote}</p>}
+                      {order.statusNote && <p className="mt-1 text-neutral-400">{order.statusNote}</p>}
                     </div>
                   )}
                 </div>
 
-                <ul className="divide-y divide-slate-100 py-2">
+                <ul className="divide-y divide-white/10 py-2">
                   {order.items.map((item) => (
                     <li
                       key={`${order.orderNumber}-${item.productId}-${item.variant}`}
                       className="flex items-center justify-between gap-4 py-2.5 text-sm"
                     >
-                      <span className="text-slate-700">
+                      <span className="text-neutral-200">
                         {item.name}
-                        <span className="text-slate-500">
+                        <span className="text-neutral-400">
                           {' '}· {item.variant} · ×{item.quantity}
                         </span>
                       </span>
-                      <span className="font-mono text-[#1C2B33] tabular-nums">
+                      <span className="font-mono text-white tabular-nums">
                         {formatInr(item.lineTotalInr)}
                       </span>
                     </li>
@@ -712,7 +712,7 @@ export function OrdersView({
                 </ul>
 
                 {order.discountInr && order.discountInr > 0 ? (
-                  <div className="flex items-center justify-between border-t border-slate-100 py-2 text-xs text-emerald-700">
+                  <div className="flex items-center justify-between border-t border-white/10 py-2 text-xs text-[#4ADE80]">
                     <span>Promo discount ({order.promoCode || 'OFFER'})</span>
                     <span className="font-mono font-semibold tabular-nums">
                       −{formatInr(order.discountInr)}
@@ -720,16 +720,16 @@ export function OrdersView({
                   </div>
                 ) : null}
 
-                <div className="mt-2 grid grid-cols-1 gap-4 border-t border-slate-200 pt-4 text-xs text-slate-600 sm:grid-cols-2">
+                <div className="mt-2 grid grid-cols-1 gap-4 border-t border-white/12 pt-4 text-xs text-neutral-400 sm:grid-cols-2">
                   <div>
-                    <p className="font-semibold text-[#1C2B33]">Customer</p>
+                    <p className="font-semibold text-white">Customer</p>
                     <p className="mt-1">{order.customer.fullName}</p>
                     <p>{order.customer.email}</p>
                     <p className="font-mono tabular-nums">{order.customer.phone}</p>
                   </div>
                   <div>
-                    <p className="font-semibold text-[#1C2B33]">Full Delivery Address</p>
-                    <p className="mt-1 leading-relaxed text-slate-700">
+                    <p className="font-semibold text-white">Full Delivery Address</p>
+                    <p className="mt-1 leading-relaxed text-neutral-200">
                       {formatFullAddress(order.customer)}
                     </p>
                   </div>
@@ -737,20 +737,20 @@ export function OrdersView({
 
                 {/* Existing Return Request Status Banner */}
                 {order.returnRequest && (
-                  <div className="mt-4 rounded-xl bg-amber-50 p-4 text-xs text-amber-950 ring-1 ring-amber-200">
+                  <div className="mt-4 rounded-xl bg-[#1F1707] p-4 text-xs text-amber-100 ring-1 ring-amber-500/35">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 font-bold">
-                        <RotateCcw className="h-3.5 w-3.5 text-[#C26D0B]" />
+                        <RotateCcw className="h-3.5 w-3.5 text-[#29B6F6]" />
                         Return Request — {order.returnRequest.status}
                       </span>
-                      <span className="text-[11px] text-amber-800">
+                      <span className="text-[11px] text-amber-300">
                         {new Date(order.returnRequest.requestedAt).toLocaleDateString('en-IN')}
                       </span>
                     </div>
                     <p className="mt-1">
                       <strong>Reason:</strong> {order.returnRequest.reason}
                     </p>
-                    <p className="mt-0.5 text-amber-900">
+                    <p className="mt-0.5 text-amber-200">
                       Refund bank details submitted securely ({order.returnRequest.bankName} · ****
                       {order.returnRequest.accountNumber.slice(-4)}).
                     </p>
@@ -764,9 +764,9 @@ export function OrdersView({
 
                 {/* Inline Cancel Order confirmation box (ONLY before Packed) */}
                 {allowCancel && cancellingId === order.orderNumber && (
-                  <div className="mt-4 rounded-xl bg-red-50 p-4 ring-1 ring-red-200 print:hidden">
-                    <p className="text-xs font-bold text-red-900">Cancel Order {order.orderNumber}?</p>
-                    <p className="mt-0.5 text-[11px] text-red-700">
+                  <div className="mt-4 rounded-xl bg-[#260B0D] p-4 ring-1 ring-red-500/35 print:hidden">
+                    <p className="text-xs font-bold text-red-200">Cancel Order {order.orderNumber}?</p>
+                    <p className="mt-0.5 text-[11px] text-red-300">
                       This order has not been packed yet, so you can cancel it now.
                     </p>
                     <input
@@ -774,7 +774,7 @@ export function OrdersView({
                       value={cancelReason}
                       onChange={(e) => setCancelReason(e.target.value)}
                       placeholder="Optional reason (e.g., ordered by mistake)"
-                      className="mt-2.5 w-full rounded-lg border border-red-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-red-500 focus:outline-none"
+                      className="mt-2.5 w-full rounded-lg border border-red-500/40 bg-[#121212] px-3 py-2 text-xs text-white focus:border-red-500 focus:outline-none"
                     />
                     <div className="mt-3 flex flex-wrap gap-2">
                       <button
@@ -791,7 +791,7 @@ export function OrdersView({
                           setCancellingId(null);
                           setCancelReason('');
                         }}
-                        className="min-h-[36px] cursor-pointer rounded-lg bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50"
+                        className="min-h-[36px] cursor-pointer rounded-lg bg-[#121212] px-4 py-1.5 text-xs font-semibold text-neutral-200 ring-1 ring-white/12 hover:bg-[#1A1A1A]"
                       >
                         Keep Order
                       </button>
@@ -803,12 +803,12 @@ export function OrdersView({
                 {returnEligibility.eligible && returnOpenId === order.orderNumber && (
                   <form
                     onSubmit={(e) => handleSubmitReturn(e, order)}
-                    className="mt-4 rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200 print:hidden"
+                    className="mt-4 rounded-xl bg-[#181818] p-4 ring-1 ring-white/12 print:hidden"
                   >
-                    <p className="text-xs font-bold text-[#1C2B33]">
+                    <p className="text-xs font-bold text-white">
                       Request Return &amp; Refund Bank Details
                     </p>
-                    <p className="mt-0.5 text-[11px] text-slate-600">
+                    <p className="mt-0.5 text-[11px] text-neutral-400">
                       Time remaining in 6-day return window:{' '}
                       <strong>
                         {returnEligibility.daysLeft > 0
@@ -818,13 +818,13 @@ export function OrdersView({
                     </p>
                     <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-semibold text-slate-700">
+                        <label className="block text-[11px] font-semibold text-neutral-200">
                           Reason for Return *
                         </label>
                         <select
                           value={returnReason}
                           onChange={(e) => setReturnReason(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-white/20 bg-[#121212] px-3 py-2 text-xs text-white focus:border-[#29B6F6] focus:outline-none"
                         >
                           {RETURN_REASONS.map((r) => (
                             <option key={r} value={r}>
@@ -834,7 +834,7 @@ export function OrdersView({
                         </select>
                       </div>
                       <div>
-                        <label className="block text-[11px] font-semibold text-slate-700">
+                        <label className="block text-[11px] font-semibold text-neutral-200">
                           Account Holder Name *
                         </label>
                         <input
@@ -843,11 +843,11 @@ export function OrdersView({
                           value={bankAccountHolder}
                           onChange={(e) => setBankAccountHolder(e.target.value)}
                           placeholder="Full name as on bank passbook"
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-white/20 bg-[#121212] px-3 py-2 text-xs text-white focus:border-[#29B6F6] focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-semibold text-slate-700">
+                        <label className="block text-[11px] font-semibold text-neutral-200">
                           Bank Name *
                         </label>
                         <input
@@ -856,11 +856,11 @@ export function OrdersView({
                           value={bankName}
                           onChange={(e) => setBankName(e.target.value)}
                           placeholder="e.g. SBI / HDFC / Axis"
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-white/20 bg-[#121212] px-3 py-2 text-xs text-white focus:border-[#29B6F6] focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-semibold text-slate-700">
+                        <label className="block text-[11px] font-semibold text-neutral-200">
                           Bank Account Number *
                         </label>
                         <input
@@ -869,11 +869,11 @@ export function OrdersView({
                           value={accountNumber}
                           onChange={(e) => setAccountNumber(e.target.value)}
                           placeholder="Account number"
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-white/20 bg-[#121212] px-3 py-2 font-mono text-xs text-white focus:border-[#29B6F6] focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-semibold text-slate-700">
+                        <label className="block text-[11px] font-semibold text-neutral-200">
                           IFSC / SWIFT / Routing Code *
                         </label>
                         <input
@@ -882,11 +882,11 @@ export function OrdersView({
                           value={ifscCode}
                           onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
                           placeholder="e.g. SBIN0001234"
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs uppercase text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-white/20 bg-[#121212] px-3 py-2 font-mono text-xs uppercase text-white focus:border-[#29B6F6] focus:outline-none"
                         />
                       </div>
                       <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-semibold text-slate-700">
+                        <label className="block text-[11px] font-semibold text-neutral-200">
                           UPI ID (optional, for faster refund in India)
                         </label>
                         <input
@@ -894,7 +894,7 @@ export function OrdersView({
                           value={upiId}
                           onChange={(e) => setUpiId(e.target.value)}
                           placeholder="name@okaxis"
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-white/20 bg-[#121212] px-3 py-2 text-xs text-white focus:border-[#29B6F6] focus:outline-none"
                         />
                       </div>
                     </div>
@@ -902,14 +902,14 @@ export function OrdersView({
                       <button
                         type="submit"
                         disabled={returnSubmitting}
-                        className="min-h-[38px] cursor-pointer rounded-lg bg-[#1C2B33] px-4 py-2 text-xs font-semibold text-white hover:bg-[#EA8C1E] hover:text-[#141E24] disabled:opacity-60"
+                        className="min-h-[38px] cursor-pointer rounded-lg bg-[#1B9E00] px-4 py-2 text-xs font-semibold text-white hover:bg-[#158000] hover:text-white disabled:opacity-60"
                       >
                         {returnSubmitting ? 'Submitting...' : 'Submit Return Request'}
                       </button>
                       <button
                         type="button"
                         onClick={() => setReturnOpenId(null)}
-                        className="min-h-[38px] cursor-pointer rounded-lg bg-white px-4 py-2 text-xs font-semibold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100"
+                        className="min-h-[38px] cursor-pointer rounded-lg bg-[#121212] px-4 py-2 text-xs font-semibold text-neutral-200 ring-1 ring-white/12 hover:bg-[#262626]"
                       >
                         Cancel
                       </button>
@@ -918,13 +918,13 @@ export function OrdersView({
                 )}
 
                 {/* Action buttons row */}
-                <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-slate-100 pt-4 print:hidden">
+                <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-white/10 pt-4 print:hidden">
                   {ownerWaUrl && status !== 'Cancelled' && (
                     <a
                       href={ownerWaUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#16A34A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#15803D]"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1B9E00] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#158000]"
                     >
                       <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Send Order on WhatsApp</span>
@@ -933,7 +933,7 @@ export function OrdersView({
                   {settings.supportEmail && (
                     <a
                       href={`mailto:${settings.supportEmail}?subject=${encodeURIComponent(`Order Support: ${order.orderNumber}`)}`}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-slate-100 px-3.5 py-2 text-xs font-semibold text-[#1C2B33] transition-colors hover:bg-slate-200"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1E1E1E] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#262626]"
                     >
                       <Mail className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Email Support</span>
@@ -946,7 +946,7 @@ export function OrdersView({
                         setCancellingId(order.orderNumber);
                         setReturnOpenId(null);
                       }}
-                      className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 ring-1 ring-red-200 transition-colors hover:bg-red-100"
+                      className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#260B0D] px-3.5 py-2 text-xs font-semibold text-red-300 ring-1 ring-red-500/35 transition-colors hover:bg-[#3A1115]"
                     >
                       <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Cancel Order</span>
@@ -959,7 +959,7 @@ export function OrdersView({
                         setReturnOpenId(order.orderNumber);
                         setCancellingId(null);
                       }}
-                      className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#FFF8EE] px-3.5 py-2 text-xs font-semibold text-[#C26D0B] ring-1 ring-[#EA8C1E]/50 transition-colors hover:bg-[#EA8C1E]/20"
+                      className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#0A161D] px-3.5 py-2 text-xs font-semibold text-[#29B6F6] ring-1 ring-[#29B6F6]/50 transition-colors hover:bg-[#158000]/20"
                     >
                       <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>

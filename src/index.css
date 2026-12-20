@@ -10,8 +10,14 @@
   html {
     scroll-behavior: smooth;
     font-family: var(--font-sans);
-    background-color: #FAFAFA;
-    color: #111827;
+    background-color: #000000;
+    color: #ffffff;
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: #000000;
+    color: #ffffff;
   }
 
   h1, h2, h3, h4 {
@@ -26,6 +32,14 @@
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
+    }
+  }
+
+  @media print {
+    html, body {
+      background-color: #ffffff !important;
+      color: #111827 !important;
+      color-scheme: light !important;
     }
   }
 }

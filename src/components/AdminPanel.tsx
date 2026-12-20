@@ -849,7 +849,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
 
   if (authStatus.loading) {
     return (
-      <section className="mx-auto max-w-md px-4 py-20 text-center text-sm text-slate-600">
+      <section className="mx-auto max-w-md px-4 py-20 text-center text-sm text-neutral-400">
         Loading admin panel...
       </section>
     );
@@ -859,14 +859,14 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
   if (!token) {
     return (
       <section className="mx-auto max-w-md px-4 py-12 sm:px-6">
-        <div className="rounded-2xl bg-white p-7 shadow-sm ring-1 ring-slate-200/80">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#111827] text-white">
+        <div className="rounded-2xl bg-[#121212] p-7 shadow-sm ring-1 ring-white/12">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#29B6F6] text-black">
             <Lock className="h-5 w-5" aria-hidden="true" />
           </div>
-          <h1 className="mt-4 font-display text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="mt-4 font-display text-2xl font-bold tracking-tight text-white">
             {authStatus.needsSetup ? 'Set up Admin Password' : 'Admin Sign In'}
           </h1>
-          <p className="mt-1.5 text-sm text-slate-600">
+          <p className="mt-1.5 text-sm text-neutral-400">
             {authStatus.needsSetup
               ? 'Create your admin password once to upload products, adjust pricing, and manage Razorpay payment options.'
               : 'Sign in with your admin password to manage products, payment settings, and orders.'}
@@ -874,7 +874,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
 
           <form onSubmit={handleAuthSubmit} className="mt-6 space-y-4">
             <div>
-              <label htmlFor="admin-password" className="block text-xs font-semibold text-slate-700">
+              <label htmlFor="admin-password" className="block text-xs font-semibold text-neutral-200">
                 {authStatus.needsSetup ? 'New Admin Password' : 'Admin Password'}
               </label>
               <input
@@ -884,13 +884,13 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={authStatus.needsSetup ? 'Minimum 6 characters' : 'Enter password'}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2.5 text-sm text-white focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
               />
             </div>
 
             {authStatus.needsSetup && (
               <div>
-                <label htmlFor="admin-confirm" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="admin-confirm" className="block text-xs font-semibold text-neutral-200">
                   Confirm Password
                 </label>
                 <input
@@ -900,13 +900,13 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Re-enter password"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2.5 text-sm text-white focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                 />
               </div>
             )}
 
             {authError && (
-              <p role="alert" className="rounded-lg bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 ring-1 ring-red-200">
+              <p role="alert" className="rounded-lg bg-[#260B0D] px-3.5 py-2.5 text-xs font-medium text-red-300 ring-1 ring-red-500/35">
                 {authError}
               </p>
             )}
@@ -914,7 +914,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
             <button
               type="submit"
               disabled={authSubmitting}
-              className="flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-lg bg-[#1C2B33] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24] disabled:opacity-60"
+              className="flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-lg bg-[#1B9E00] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#158000] hover:text-white disabled:opacity-60"
             >
               {authSubmitting
                 ? 'Please wait...'
@@ -930,12 +930,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
 
   return (
     <section className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-6">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/12 pb-6">
         <div>
-          <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900">
+          <h1 className="font-display text-3xl font-bold tracking-tight text-white">
             Admin Panel
           </h1>
-          <p className="mt-0.5 text-sm text-slate-600">
+          <p className="mt-0.5 text-sm text-neutral-400">
             Upload products, configure Razorpay prepaid methods, and track customer orders.
           </p>
         </div>
@@ -943,7 +943,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         <button
           type="button"
           onClick={handleLogout}
-          className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-200"
+          className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#1E1E1E] px-4 py-2 text-xs font-semibold text-neutral-100 transition-colors hover:bg-[#262626]"
         >
           <LogOut className="h-3.5 w-3.5" />
           Sign Out
@@ -952,7 +952,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
 
       {/* Static GitHub Pages Mode Notice */}
       {!authStatus.serverAvailable && (
-        <div className="mt-5 rounded-xl bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-900 ring-1 ring-amber-200">
+        <div className="mt-5 rounded-xl bg-[#1F1707] px-4 py-3 text-xs leading-relaxed text-amber-200 ring-1 ring-amber-500/35">
           <strong className="font-semibold">GitHub Pages Browser Mode:</strong> You can upload products, edit pricing, promo codes, shipping, and support details right here — saved immediately in this browser. For permanent updates visible to every visitor worldwide, click <strong>Export JSON</strong> below and update <code className="font-mono">src/catalog/pricing.ts</code> in GitHub (or deploy <code className="font-mono">server.ts</code> to Render/Railway).
         </div>
       )}
@@ -963,8 +963,8 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
           role="status"
           className={`mt-5 flex items-center justify-between rounded-lg px-4 py-3 text-xs font-medium ${
             notice.type === 'ok'
-              ? 'bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200'
-              : 'bg-red-50 text-red-800 ring-1 ring-red-200'
+              ? 'bg-[#072111] text-emerald-200 ring-1 ring-emerald-500/35'
+              : 'bg-[#260B0D] text-red-300 ring-1 ring-red-500/35'
           }`}
         >
           <span>{notice.text}</span>
@@ -980,7 +980,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       )}
 
       {/* Navigation Tabs */}
-      <div className="mt-6 flex w-full items-center gap-1 overflow-x-auto rounded-xl bg-slate-200/60 p-1 sm:w-fit" role="tablist">
+      <div className="mt-6 flex w-full items-center gap-1 overflow-x-auto rounded-xl bg-[#1A1A1A] p-1 sm:w-fit" role="tablist">
         {(
           [
             { id: 'products', label: `Products (${products.length})` },
@@ -997,7 +997,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
               aria-selected={active}
               onClick={() => setActiveTab(tab.id)}
               className={`min-h-[38px] shrink-0 cursor-pointer whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors sm:px-4 ${
-                active ? 'bg-white text-[#1C2B33] shadow-sm' : 'text-slate-600 hover:text-[#1C2B33]'
+                active ? 'bg-[#29B6F6] text-black shadow-sm' : 'text-neutral-400 hover:text-white'
               }`}
             >
               {tab.label}
@@ -1010,12 +1010,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       {activeTab === 'products' && (
         <div className="mt-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-display text-xl font-semibold text-slate-900">Store Catalog</h2>
+            <h2 className="font-display text-xl font-semibold text-white">Store Catalog</h2>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleExportCatalog}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-slate-100 px-3.5 py-2 text-xs font-semibold text-[#1C2B33] transition-colors hover:bg-slate-200"
+                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#1E1E1E] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#262626]"
               >
                 <Download className="h-3.5 w-3.5" />
                 Export JSON
@@ -1023,7 +1023,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
               <button
                 type="button"
                 onClick={openNewProductForm}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#1C2B33] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24]"
+                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#1B9E00] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#158000] hover:text-white"
               >
                 <Plus className="h-4 w-4" />
                 Upload Product
@@ -1031,9 +1031,9 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
             </div>
           </div>
 
-          <div className="mt-4 overflow-x-auto rounded-xl bg-white ring-1 ring-slate-200/80">
+          <div className="mt-4 overflow-x-auto rounded-xl bg-[#121212] ring-1 ring-white/12">
             <table className="w-full min-w-[640px] text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+              <thead className="border-b border-white/12 bg-[#181818] text-xs font-semibold text-neutral-400">
                 <tr>
                   <th className="px-5 py-3.5">Product</th>
                   <th className="px-4 py-3.5">Category</th>
@@ -1042,12 +1042,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   <th className="px-5 py-3.5 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-white/10">
                 {products.map((product) => (
-                  <tr key={product.id} className="hover:bg-slate-50/70">
+                  <tr key={product.id} className="hover:bg-[#1A1A1A]">
                     <td className="px-5 py-3.5">
                       <div className="flex items-center gap-3">
-                        <div className="flex h-12 w-14 shrink-0 items-center justify-center overflow-hidden rounded-md bg-slate-100">
+                        <div className="flex h-12 w-14 shrink-0 items-center justify-center overflow-hidden rounded-md bg-[#1E1E1E]">
                           {product.imageUrl ? (
                             <img
                               src={product.imageUrl}
@@ -1056,12 +1056,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                               className="h-full w-full object-cover"
                             />
                           ) : (
-                            <Package className="h-5 w-5 text-slate-400" aria-hidden="true" />
+                            <Package className="h-5 w-5 text-neutral-500" aria-hidden="true" />
                           )}
                         </div>
                         <div>
-                          <p className="font-semibold text-slate-900">{product.name}</p>
-                          <p className="text-xs text-slate-500">
+                          <p className="font-semibold text-white">{product.name}</p>
+                          <p className="text-xs text-neutral-400">
                             {product.subtitle}
                             {Array.isArray(product.images) && product.images.length > 1 && (
                               <span> · {product.images.length} photos</span>
@@ -1070,24 +1070,24 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3.5 text-xs text-slate-600">{product.category}</td>
+                    <td className="px-4 py-3.5 text-xs text-neutral-400">{product.category}</td>
                     <td className="px-4 py-3.5">
-                      <span className="font-mono text-sm font-medium text-slate-900 tabular-nums">
+                      <span className="font-mono text-sm font-medium text-white tabular-nums">
                         {formatInr(product.priceInr)}
                       </span>
                       {product.mrpInr && product.mrpInr > product.priceInr && (
-                        <span className="ml-1.5 font-mono text-xs text-slate-400 line-through tabular-nums">
+                        <span className="ml-1.5 font-mono text-xs text-neutral-500 line-through tabular-nums">
                           {formatInr(product.mrpInr)}
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-3.5 text-xs text-slate-600">{product.availability}</td>
+                    <td className="px-4 py-3.5 text-xs text-neutral-400">{product.availability}</td>
                     <td className="px-5 py-3.5 text-right">
                       <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => openEditProductForm(product)}
-                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-neutral-400 hover:bg-[#262626] hover:text-white"
                           aria-label={`Edit ${product.name}`}
                         >
                           <Pencil className="h-4 w-4" />
@@ -1095,7 +1095,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                         <button
                           type="button"
                           onClick={() => handleDeleteProduct(product)}
-                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-600"
+                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-neutral-400 hover:bg-[#260B0D] hover:text-red-400"
                           aria-label={`Delete ${product.name}`}
                         >
                           <Trash2 className="h-4 w-4" />
@@ -1115,13 +1115,13 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
           <form
             onSubmit={handleSaveSettings}
-            className="space-y-6 rounded-xl bg-white p-6 ring-1 ring-slate-200/80 sm:p-7 lg:col-span-7"
+            className="space-y-6 rounded-xl bg-[#121212] p-6 ring-1 ring-white/12 sm:p-7 lg:col-span-7"
           >
             <div>
-              <h2 className="font-display text-lg font-semibold text-slate-900">
+              <h2 className="font-display text-lg font-semibold text-white">
                 Enabled Razorpay Payment Methods
               </h2>
-              <p className="mt-1 text-xs text-slate-600">
+              <p className="mt-1 text-xs text-neutral-400">
                 Choose which prepaid options customers see at checkout.
               </p>
 
@@ -1135,14 +1135,14 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                       onClick={() => togglePaymentMethod(method)}
                       className={`flex min-h-[48px] cursor-pointer items-center justify-between rounded-lg px-4 py-2.5 text-sm font-medium transition-colors ${
                         active
-                          ? 'bg-[#EA8C1E]/10 text-[#1C2B33] ring-2 ring-[#EA8C1E]'
-                          : 'bg-slate-50 text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
+                          ? 'bg-[#29B6F6]/15 text-white ring-2 ring-[#29B6F6]'
+                          : 'bg-[#181818] text-neutral-400 ring-1 ring-white/12 hover:bg-[#262626]'
                       }`}
                     >
                       <span>{method}</span>
                       <span
                         className={`flex h-5 w-5 items-center justify-center rounded ${
-                          active ? 'bg-[#1C2B33] text-white' : 'border border-slate-300'
+                          active ? 'bg-[#29B6F6] text-black' : 'border border-white/25'
                         }`}
                       >
                         {active && <Check className="h-3.5 w-3.5" />}
@@ -1152,15 +1152,15 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                 })}
               </div>
 
-              <div className="mt-4 flex items-center justify-between rounded-lg bg-slate-50 px-4 py-3 text-xs text-slate-600 ring-1 ring-slate-200/70">
+              <div className="mt-4 flex items-center justify-between rounded-lg bg-[#181818] px-4 py-3 text-xs text-neutral-400 ring-1 ring-white/10">
                 <span>Cash on Delivery (COD)</span>
-                <span className="font-semibold text-slate-900">Disabled — Prepaid only</span>
+                <span className="font-semibold text-white">Disabled — Prepaid only</span>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 border-t border-slate-200 pt-5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 border-t border-white/12 pt-5 sm:grid-cols-2">
               <div>
-                <label htmlFor="store-name" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="store-name" className="block text-xs font-semibold text-neutral-200">
                   Store Name
                 </label>
                 <input
@@ -1168,12 +1168,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   type="text"
                   value={settings.storeName}
                   onChange={(e) => setSettings({ ...settings, storeName: e.target.value })}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2 text-sm text-white focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                 />
               </div>
 
               <div>
-                <label htmlFor="support-email" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="support-email" className="block text-xs font-semibold text-neutral-200">
                   Customer Support Email
                 </label>
                 <input
@@ -1181,12 +1181,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   type="email"
                   value={settings.supportEmail}
                   onChange={(e) => setSettings({ ...settings, supportEmail: e.target.value })}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2 text-sm text-white focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                 />
               </div>
 
               <div>
-                <label htmlFor="support-phone" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="support-phone" className="block text-xs font-semibold text-neutral-200">
                   Customer Support Phone
                 </label>
                 <input
@@ -1195,12 +1195,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   value={settings.supportPhone || ''}
                   onChange={(e) => setSettings({ ...settings, supportPhone: e.target.value })}
                   placeholder="+91 98765 43210"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2 font-mono text-sm text-white tabular-nums focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                 />
               </div>
 
               <div>
-                <label htmlFor="support-whatsapp" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="support-whatsapp" className="block text-xs font-semibold text-neutral-200">
                   WhatsApp Support Number (with country code)
                 </label>
                 <input
@@ -1215,12 +1215,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                     })
                   }
                   placeholder="919876543210"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2 font-mono text-sm text-white tabular-nums focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                 />
               </div>
 
               <div>
-                <label htmlFor="free-threshold" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="free-threshold" className="block text-xs font-semibold text-neutral-200">
                   Free Shipping Over (INR)
                 </label>
                 <input
@@ -1231,12 +1231,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   onChange={(e) =>
                     setSettings({ ...settings, freeShippingThresholdInr: Number(e.target.value) })
                   }
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2 font-mono text-sm text-white tabular-nums focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                 />
               </div>
 
               <div>
-                <label htmlFor="flat-shipping" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="flat-shipping" className="block text-xs font-semibold text-neutral-200">
                   Domestic Shipping Fee (INR)
                 </label>
                 <input
@@ -1245,12 +1245,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   min={0}
                   value={settings.flatShippingInr}
                   onChange={(e) => setSettings({ ...settings, flatShippingInr: Number(e.target.value) })}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2 font-mono text-sm text-white tabular-nums focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                 />
               </div>
 
               <div>
-                <label htmlFor="intl-free-threshold" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="intl-free-threshold" className="block text-xs font-semibold text-neutral-200">
                   Free Worldwide Shipping Over (INR)
                 </label>
                 <input
@@ -1264,12 +1264,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                       freeInternationalShippingThresholdInr: Number(e.target.value),
                     })
                   }
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2 font-mono text-sm text-white tabular-nums focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                 />
               </div>
 
               <div>
-                <label htmlFor="intl-shipping" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="intl-shipping" className="block text-xs font-semibold text-neutral-200">
                   International Shipping Fee (INR)
                 </label>
                 <input
@@ -1280,12 +1280,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   onChange={(e) =>
                     setSettings({ ...settings, internationalShippingInr: Number(e.target.value) })
                   }
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2 font-mono text-sm text-white tabular-nums focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                 />
               </div>
 
               <div>
-                <label htmlFor="promo-code" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="promo-code" className="block text-xs font-semibold text-neutral-200">
                   Offer Promo Code
                 </label>
                 <input
@@ -1299,12 +1299,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                     })
                   }
                   placeholder="SAIDUL10"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm font-semibold uppercase text-slate-900 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2 font-mono text-sm font-semibold uppercase text-white focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                 />
               </div>
 
               <div>
-                <label htmlFor="promo-pct" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="promo-pct" className="block text-xs font-semibold text-neutral-200">
                   Promo Discount (%)
                 </label>
                 <input
@@ -1319,7 +1319,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                       promoDiscountPercent: Math.min(Math.max(Number(e.target.value) || 0, 0), 80),
                     })
                   }
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3.5 py-2 font-mono text-sm text-white tabular-nums focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                 />
               </div>
             </div>
@@ -1327,52 +1327,52 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
             <button
               type="submit"
               disabled={savingSettings}
-              className="inline-flex min-h-[42px] cursor-pointer items-center justify-center rounded-lg bg-[#1C2B33] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24] disabled:opacity-60"
+              className="inline-flex min-h-[42px] cursor-pointer items-center justify-center rounded-lg bg-[#1B9E00] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#158000] hover:text-white disabled:opacity-60"
             >
               {savingSettings ? 'Saving...' : 'Save Settings'}
             </button>
           </form>
 
           {/* Read-only credential status (no API key input boxes) */}
-          <aside className="rounded-xl bg-white p-6 ring-1 ring-slate-200/80 sm:p-7 lg:col-span-5">
-            <div className="flex items-center gap-2 text-[#1C2B33]">
-              <ShieldCheck className="h-5 w-5 text-[#EA8C1E]" aria-hidden="true" />
+          <aside className="rounded-xl bg-[#121212] p-6 ring-1 ring-white/12 sm:p-7 lg:col-span-5">
+            <div className="flex items-center gap-2 text-white">
+              <ShieldCheck className="h-5 w-5 text-[#29B6F6]" aria-hidden="true" />
               <h2 className="font-display text-lg font-semibold">Razorpay Account Link</h2>
             </div>
 
-            <p className="mt-3 text-sm text-slate-600">
+            <p className="mt-3 text-sm text-neutral-400">
               {authStatus.serverAvailable
                 ? 'For security, Razorpay keys are never entered in the browser UI. Set them in server environment Secrets:'
                 : 'On GitHub Pages static hosting, only the public Key ID is bundled at build time via GitHub Actions Secrets:'}
             </p>
 
-            <dl className="mt-5 space-y-3 border-t border-slate-200 pt-4 text-xs">
+            <dl className="mt-5 space-y-3 border-t border-white/12 pt-4 text-xs">
               {authStatus.serverAvailable ? (
                 <>
                   <div className="flex items-center justify-between">
-                    <dt className="font-mono text-slate-600">RAZORPAY_KEY_ID</dt>
-                    <dd className="font-semibold text-slate-900">
+                    <dt className="font-mono text-neutral-400">RAZORPAY_KEY_ID</dt>
+                    <dd className="font-semibold text-white">
                       {authStatus.razorpayConfigured ? 'Configured on server' : 'Not set yet'}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between">
-                    <dt className="font-mono text-slate-600">RAZORPAY_KEY_SECRET</dt>
-                    <dd className="font-semibold text-slate-900">
+                    <dt className="font-mono text-neutral-400">RAZORPAY_KEY_SECRET</dt>
+                    <dd className="font-semibold text-white">
                       {authStatus.razorpayConfigured ? 'Protected on server' : 'Not set yet'}
                     </dd>
                   </div>
                 </>
               ) : (
                 <div className="flex items-center justify-between">
-                  <dt className="font-mono text-slate-600">VITE_RAZORPAY_KEY_ID</dt>
-                  <dd className="font-semibold text-slate-900">
+                  <dt className="font-mono text-neutral-400">VITE_RAZORPAY_KEY_ID</dt>
+                  <dd className="font-semibold text-white">
                     {authStatus.razorpayConfigured ? 'Configured in GitHub' : 'Not set yet'}
                   </dd>
                 </div>
               )}
               <div className="flex items-center justify-between">
-                <dt className="text-slate-600">Checkout mode</dt>
-                <dd className="font-semibold text-slate-900">
+                <dt className="text-neutral-400">Checkout mode</dt>
+                <dd className="font-semibold text-white">
                   {authStatus.razorpayConfigured
                     ? authStatus.serverAvailable
                       ? 'Live / Test verified'
@@ -1382,7 +1382,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
               </div>
             </dl>
 
-            <p className="mt-5 rounded-lg bg-slate-50 px-4 py-3 text-xs leading-relaxed text-slate-600 ring-1 ring-slate-200/70">
+            <p className="mt-5 rounded-lg bg-[#181818] px-4 py-3 text-xs leading-relaxed text-neutral-400 ring-1 ring-white/10">
               {authStatus.serverAvailable ? (
                 <>
                   Open <strong>Settings → Secrets</strong> (or your hosting provider environment variables) and add{' '}
@@ -1405,9 +1405,9 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       {/* TAB 3: ORDERS */}
       {activeTab === 'orders' && (
         <div className="mt-6">
-          <h2 className="font-display text-xl font-semibold text-[#1C2B33]">Customer Orders</h2>
+          <h2 className="font-display text-xl font-semibold text-white">Customer Orders</h2>
           {orders.length === 0 ? (
-            <div className="mt-4 rounded-xl bg-white px-6 py-14 text-center text-sm text-slate-600 ring-1 ring-slate-200/80">
+            <div className="mt-4 rounded-xl bg-[#121212] px-6 py-14 text-center text-sm text-neutral-400 ring-1 ring-white/12">
               Orders completed through Razorpay checkout will appear here automatically with full customer address &amp; items.
             </div>
           ) : (
@@ -1418,48 +1418,48 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                 return (
                   <article
                     key={order.orderNumber}
-                    className="rounded-xl bg-white p-5 ring-1 ring-slate-200/90 sm:p-6"
+                    className="rounded-xl bg-[#121212] p-5 ring-1 ring-white/12 sm:p-6"
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-4">
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-sm font-bold text-[#1C2B33] tabular-nums">
+                          <span className="font-mono text-sm font-bold text-white tabular-nums">
                             {order.orderNumber}
                           </span>
-                          <span className="rounded-full bg-[#EA8C1E]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#C26D0B]">
+                          <span className="rounded-full bg-[#29B6F6]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#29B6F6]">
                             {order.fulfillmentStatus || 'Confirmed'}
                           </span>
                         </div>
-                        <p className="mt-0.5 text-xs text-slate-500">
+                        <p className="mt-0.5 text-xs text-neutral-400">
                           {new Date(order.createdAt).toLocaleString('en-IN')} · Razorpay {order.paymentMethod} ({order.paymentStatus})
                         </p>
                       </div>
                       <div className="text-right">
-                        <p className="font-mono text-lg font-bold text-[#1C2B33] tabular-nums">
+                        <p className="font-mono text-lg font-bold text-white tabular-nums">
                           {formatInr(order.totalInr)}
                         </p>
-                        <p className="font-mono text-[11px] text-slate-500">{order.razorpayPaymentId}</p>
+                        <p className="font-mono text-[11px] text-neutral-400">{order.razorpayPaymentId}</p>
                       </div>
                     </div>
 
                     <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-                      <div className="rounded-lg bg-slate-50 p-3.5 text-xs text-slate-700 ring-1 ring-slate-200/70">
-                        <p className="font-semibold text-[#1C2B33]">Customer &amp; Full Address</p>
-                        <p className="mt-1.5 font-semibold text-slate-900">{order.customer.fullName}</p>
-                        <p className="font-mono text-slate-700">{order.customer.phone}</p>
-                        <p className="text-slate-600">{order.customer.email}</p>
-                        <p className="mt-2 leading-relaxed text-slate-800">
+                      <div className="rounded-lg bg-[#181818] p-3.5 text-xs text-neutral-200 ring-1 ring-white/10">
+                        <p className="font-semibold text-white">Customer &amp; Full Address</p>
+                        <p className="mt-1.5 font-semibold text-white">{order.customer.fullName}</p>
+                        <p className="font-mono text-neutral-200">{order.customer.phone}</p>
+                        <p className="text-neutral-400">{order.customer.email}</p>
+                        <p className="mt-2 leading-relaxed text-neutral-100">
                           {formatFullAddress(order.customer)}
                         </p>
-                        <p className="mt-1 text-[11px] font-medium text-slate-500">
+                        <p className="mt-1 text-[11px] font-medium text-neutral-400">
                           Zone: {order.shippingZone === 'international' ? 'Worldwide' : order.shippingZone === 'digital' ? 'Digital' : 'India'}
                           {' · '}
                           {getCountryByCode(order.customer.country).name}
                         </p>
                       </div>
 
-                      <div className="rounded-lg bg-slate-50 p-3.5 text-xs text-slate-700 ring-1 ring-slate-200/70">
-                        <p className="font-semibold text-[#1C2B33]">Ordered Products</p>
+                      <div className="rounded-lg bg-[#181818] p-3.5 text-xs text-neutral-200 ring-1 ring-white/10">
+                        <p className="font-semibold text-white">Ordered Products</p>
                         <ul className="mt-1.5 space-y-1.5">
                           {order.items.map((item) => (
                             <li
@@ -1469,14 +1469,14 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                               <span>
                                 <strong>{item.name}</strong> ({item.variant}) ×{item.quantity}
                               </span>
-                              <span className="font-mono font-medium text-[#1C2B33] tabular-nums">
+                              <span className="font-mono font-medium text-white tabular-nums">
                                 {formatInr(item.lineTotalInr)}
                               </span>
                             </li>
                           ))}
                         </ul>
                         {order.discountInr && order.discountInr > 0 ? (
-                          <p className="mt-2 border-t border-slate-200 pt-1.5 text-emerald-700">
+                          <p className="mt-2 border-t border-white/12 pt-1.5 text-[#4ADE80]">
                             Discount ({order.promoCode}): −{formatInr(order.discountInr)}
                           </p>
                         ) : null}
@@ -1484,25 +1484,25 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                     </div>
 
                     {order.fulfillmentStatus === 'Cancelled' && order.cancelReason && (
-                      <div className="mt-3 rounded-lg bg-red-50 px-3.5 py-2.5 text-xs text-red-800 ring-1 ring-red-200">
+                      <div className="mt-3 rounded-lg bg-[#260B0D] px-3.5 py-2.5 text-xs text-red-300 ring-1 ring-red-500/35">
                         <strong>Cancelled by customer:</strong> {order.cancelReason}
                       </div>
                     )}
 
                     {order.returnRequest && (
-                      <div className="mt-3 rounded-lg bg-amber-50 p-3.5 text-xs text-amber-950 ring-1 ring-amber-200">
+                      <div className="mt-3 rounded-lg bg-[#1F1707] p-3.5 text-xs text-amber-100 ring-1 ring-amber-500/35">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-bold">
                             Return Request — {order.returnRequest.status}
                           </span>
-                          <span className="text-[11px] text-amber-800">
+                          <span className="text-[11px] text-amber-300">
                             {new Date(order.returnRequest.requestedAt).toLocaleString('en-IN')}
                           </span>
                         </div>
                         <p className="mt-1">
                           <strong>Reason:</strong> {order.returnRequest.reason}
                         </p>
-                        <div className="mt-2 grid grid-cols-1 gap-1 border-t border-amber-200/80 pt-2 sm:grid-cols-2">
+                        <div className="mt-2 grid grid-cols-1 gap-1 border-t border-amber-500/30 pt-2 sm:grid-cols-2">
                           <p>
                             <strong>Account Holder:</strong> {order.returnRequest.bankAccountHolder}
                           </p>
@@ -1521,9 +1521,9 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                             </p>
                           )}
                         </div>
-                        <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-amber-200/80 pt-3 sm:grid-cols-3">
+                        <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-amber-500/30 pt-3 sm:grid-cols-3">
                           <div>
-                            <label className="block text-[11px] font-semibold text-amber-900">
+                            <label className="block text-[11px] font-semibold text-amber-200">
                               Return Status
                             </label>
                             <select
@@ -1534,7 +1534,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                                 })
                               }
                               aria-label={`Return status for ${order.orderNumber}`}
-                              className="mt-1 w-full cursor-pointer rounded-lg border border-amber-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-800 focus:border-[#EA8C1E] focus:outline-none"
+                              className="mt-1 w-full cursor-pointer rounded-lg border border-amber-500/40 bg-[#121212] px-2.5 py-2 text-xs font-medium text-neutral-100 focus:border-[#29B6F6] focus:outline-none"
                             >
                               {RETURN_STATUS_OPTIONS.map((st) => (
                                 <option key={st} value={st}>
@@ -1544,7 +1544,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                             </select>
                           </div>
                           <div className="sm:col-span-2">
-                            <label className="block text-[11px] font-semibold text-amber-900">
+                            <label className="block text-[11px] font-semibold text-amber-200">
                               Admin Return / Refund Note
                             </label>
                             <input
@@ -1554,7 +1554,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                                 updateOrderDraft(order, { returnAdminNote: e.target.value })
                               }
                               placeholder="e.g. Pickup scheduled / Refund sent via IMPS"
-                              className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-2.5 py-2 text-xs text-slate-800 focus:border-[#EA8C1E] focus:outline-none"
+                              className="mt-1 w-full rounded-lg border border-amber-500/40 bg-[#121212] px-2.5 py-2 text-xs text-neutral-100 focus:border-[#29B6F6] focus:outline-none"
                             />
                           </div>
                         </div>
@@ -1562,16 +1562,16 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                     )}
 
                     {/* Fulfillment & Tracking Editor */}
-                    <div className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-4">
+                    <div className="mt-4 grid grid-cols-1 gap-3 border-t border-white/10 pt-4 sm:grid-cols-4">
                       <div>
-                        <label className="block text-[11px] font-semibold text-slate-600">Order Status</label>
+                        <label className="block text-[11px] font-semibold text-neutral-400">Order Status</label>
                         <select
                           value={draft.status}
                           onChange={(e) =>
                             updateOrderDraft(order, { status: e.target.value as OrderFulfillmentStatus })
                           }
                           aria-label={`Fulfillment status for ${order.orderNumber}`}
-                          className="mt-1 w-full cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-800 focus:border-[#EA8C1E] focus:outline-none"
+                          className="mt-1 w-full cursor-pointer rounded-lg border border-white/20 bg-[#121212] px-2.5 py-2 text-xs font-medium text-neutral-100 focus:border-[#29B6F6] focus:outline-none"
                         >
                           {FULFILLMENT_OPTIONS.map((st) => (
                             <option key={st} value={st}>
@@ -1581,33 +1581,33 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                         </select>
                       </div>
                       <div>
-                        <label className="block text-[11px] font-semibold text-slate-600">Courier Name</label>
+                        <label className="block text-[11px] font-semibold text-neutral-400">Courier Name</label>
                         <input
                           type="text"
                           value={draft.courierName}
                           onChange={(e) => updateOrderDraft(order, { courierName: e.target.value })}
                           placeholder="e.g. Delhivery / DHL"
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 focus:border-[#EA8C1E] focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-white/20 bg-[#121212] px-2.5 py-2 text-xs text-neutral-100 focus:border-[#29B6F6] focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-semibold text-slate-600">Tracking ID</label>
+                        <label className="block text-[11px] font-semibold text-neutral-400">Tracking ID</label>
                         <input
                           type="text"
                           value={draft.trackingNumber}
                           onChange={(e) => updateOrderDraft(order, { trackingNumber: e.target.value })}
                           placeholder="Optional tracking #"
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs text-slate-800 focus:border-[#EA8C1E] focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-white/20 bg-[#121212] px-2.5 py-2 font-mono text-xs text-neutral-100 focus:border-[#29B6F6] focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-semibold text-slate-600">Customer Note</label>
+                        <label className="block text-[11px] font-semibold text-neutral-400">Customer Note</label>
                         <input
                           type="text"
                           value={draft.statusNote}
                           onChange={(e) => updateOrderDraft(order, { statusNote: e.target.value })}
                           placeholder="e.g. Arriving Tuesday"
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800 focus:border-[#EA8C1E] focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-white/20 bg-[#121212] px-2.5 py-2 text-xs text-neutral-100 focus:border-[#29B6F6] focus:outline-none"
                         />
                       </div>
                     </div>
@@ -1618,7 +1618,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                           href={customerWaUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#16A34A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#15803D]"
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1B9E00] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#158000]"
                         >
                           <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>WhatsApp Customer</span>
@@ -1628,7 +1628,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                         type="button"
                         disabled={savingOrderId === order.orderNumber}
                         onClick={() => handleSaveOrderUpdate(order)}
-                        className="inline-flex min-h-[38px] cursor-pointer items-center justify-center rounded-lg bg-[#1C2B33] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24] disabled:opacity-60"
+                        className="inline-flex min-h-[38px] cursor-pointer items-center justify-center rounded-lg bg-[#1B9E00] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#158000] hover:text-white disabled:opacity-60"
                       >
                         {savingOrderId === order.orderNumber ? 'Saving...' : 'Save Status Update'}
                       </button>
@@ -1644,7 +1644,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       {/* Product Upload / Edit Modal */}
       {formOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
           aria-label={form.id ? 'Edit product' : 'Upload new product'}
@@ -1653,16 +1653,16 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
           <form
             onSubmit={handleSaveProduct}
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl sm:p-7"
+            className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-[#121212] p-6 shadow-2xl sm:p-7"
           >
-            <div className="flex items-center justify-between border-b border-slate-200 pb-4">
-              <h2 className="font-display text-xl font-bold text-slate-900">
+            <div className="flex items-center justify-between border-b border-white/12 pb-4">
+              <h2 className="font-display text-xl font-bold text-white">
                 {form.id ? 'Edit Product' : 'Upload New Product'}
               </h2>
               <button
                 type="button"
                 onClick={() => setFormOpen(false)}
-                className="cursor-pointer rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                className="cursor-pointer rounded-lg p-1.5 text-neutral-400 hover:bg-[#262626]"
                 aria-label="Close modal"
               >
                 <X className="h-5 w-5" />
@@ -1671,7 +1671,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
 
             <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2">
-                <label htmlFor="p-name" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="p-name" className="block text-xs font-semibold text-neutral-200">
                   Product Name
                 </label>
                 <input
@@ -1681,12 +1681,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   placeholder="Minimal Leather Wallet"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 px-3.5 py-2 text-sm text-white focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                 />
               </div>
 
               <div>
-                <label htmlFor="p-category" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="p-category" className="block text-xs font-semibold text-neutral-200">
                   Category
                 </label>
                 <select
@@ -1695,7 +1695,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   onChange={(e) =>
                     setForm({ ...form, category: e.target.value as Exclude<ProductCategory, 'All'> })
                   }
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3 py-2 text-sm text-white focus:border-[#29B6F6] focus:outline-none"
                 >
                   {PRODUCT_CATEGORIES.map((c) => (
                     <option key={c} value={c}>
@@ -1706,7 +1706,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
               </div>
 
               <div>
-                <label htmlFor="p-price" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="p-price" className="block text-xs font-semibold text-neutral-200">
                   Selling / Original Price (INR)
                 </label>
                 <input
@@ -1717,12 +1717,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   value={form.priceInr}
                   onChange={(e) => setForm({ ...form, priceInr: e.target.value })}
                   placeholder="1499"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 px-3.5 py-2 font-mono text-sm text-white tabular-nums focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                 />
               </div>
 
               <div>
-                <label htmlFor="p-mrp" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="p-mrp" className="block text-xs font-semibold text-neutral-200">
                   MRP Price (INR, optional)
                 </label>
                 <input
@@ -1732,12 +1732,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   value={form.mrpInr}
                   onChange={(e) => setForm({ ...form, mrpInr: e.target.value })}
                   placeholder="1999"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/25"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 px-3.5 py-2 font-mono text-sm text-white tabular-nums focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                 />
               </div>
 
               <div className="sm:col-span-2">
-                <label htmlFor="p-subtitle" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="p-subtitle" className="block text-xs font-semibold text-neutral-200">
                   Short Subtitle
                 </label>
                 <input
@@ -1746,12 +1746,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   value={form.subtitle}
                   onChange={(e) => setForm({ ...form, subtitle: e.target.value })}
                   placeholder="Full-grain leather · Slim 6-card layout"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 px-3.5 py-2 text-sm text-white focus:border-[#29B6F6] focus:outline-none"
                 />
               </div>
 
               <div className="sm:col-span-2">
-                <label htmlFor="p-desc" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="p-desc" className="block text-xs font-semibold text-neutral-200">
                   Description
                 </label>
                 <textarea
@@ -1760,12 +1760,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   value={form.description}
                   onChange={(e) => setForm({ ...form, description: e.target.value })}
                   placeholder="Write product details, material, and warranty info..."
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 px-3.5 py-2 text-sm text-white focus:border-[#29B6F6] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label htmlFor="p-variants" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="p-variants" className="block text-xs font-semibold text-neutral-200">
                   Variants (comma separated)
                 </label>
                 <input
@@ -1774,12 +1774,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   value={form.variantsText}
                   onChange={(e) => setForm({ ...form, variantsText: e.target.value })}
                   placeholder="Black, Brown, Slate"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 px-3.5 py-2 text-sm text-white focus:border-[#29B6F6] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label htmlFor="p-stock" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="p-stock" className="block text-xs font-semibold text-neutral-200">
                   Availability
                 </label>
                 <select
@@ -1788,7 +1788,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   onChange={(e) =>
                     setForm({ ...form, availability: e.target.value as 'In Stock' | 'Limited Run' })
                   }
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-white/20 bg-[#121212] px-3 py-2 text-sm text-white focus:border-[#29B6F6] focus:outline-none"
                 >
                   <option value="In Stock">In Stock</option>
                   <option value="Limited Run">Limited Run</option>
@@ -1797,10 +1797,10 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
 
               <div className="sm:col-span-2">
                 <div className="flex items-center justify-between">
-                  <label className="block text-xs font-semibold text-slate-700">
+                  <label className="block text-xs font-semibold text-neutral-200">
                     Product Photos (up to 5)
                   </label>
-                  <span className="text-xs text-slate-500 tabular-nums">
+                  <span className="text-xs text-neutral-400 tabular-nums">
                     {form.images.length} / 5 added
                   </span>
                 </div>
@@ -1809,8 +1809,8 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   <label
                     className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold ${
                       form.images.length >= 5
-                        ? 'cursor-not-allowed bg-slate-100 text-slate-400'
-                        : 'cursor-pointer bg-slate-100 text-slate-800 hover:bg-slate-200'
+                        ? 'cursor-not-allowed bg-[#1E1E1E] text-neutral-500'
+                        : 'cursor-pointer bg-[#1E1E1E] text-neutral-100 hover:bg-[#262626]'
                     }`}
                   >
                     <ImagePlus className="h-4 w-4" aria-hidden="true" />
@@ -1834,18 +1834,18 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                     value={imageUrlDraft}
                     onChange={(e) => setImageUrlDraft(e.target.value)}
                     placeholder="Optional: paste https:// image link (skip if uploaded)"
-                    className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-xs text-slate-900 focus:border-[#EA8C1E] focus:outline-none"
+                    className="flex-1 rounded-lg border border-white/20 px-3.5 py-2 text-xs text-white focus:border-[#29B6F6] focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={handleAddImageUrl}
                     disabled={form.images.length >= 5}
-                    className="cursor-pointer whitespace-nowrap rounded-lg bg-[#1C2B33] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#EA8C1E] hover:text-[#141E24] disabled:cursor-not-allowed disabled:opacity-40"
+                    className="cursor-pointer whitespace-nowrap rounded-lg bg-[#1B9E00] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#158000] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     Add URL
                   </button>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-500">
+                <p className="mt-1 text-[11px] text-neutral-400">
                   Leave empty if you already uploaded photos from your phone gallery.
                 </p>
 
@@ -1854,7 +1854,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                     {form.images.map((src, idx) => (
                       <div
                         key={`${src}-${idx}`}
-                        className="group relative overflow-hidden rounded-lg bg-slate-100 ring-1 ring-slate-200"
+                        className="group relative overflow-hidden rounded-lg bg-[#1E1E1E] ring-1 ring-white/12"
                       >
                         <img
                           src={src}
@@ -1862,14 +1862,14 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                           referrerPolicy="no-referrer"
                           className="aspect-[4/3] w-full object-cover"
                         />
-                        <div className="flex items-center justify-between bg-white px-1.5 py-1 text-[10px]">
+                        <div className="flex items-center justify-between bg-[#121212] px-1.5 py-1 text-[10px]">
                           {idx === 0 ? (
-                            <span className="font-semibold text-[#C26D0B]">Main</span>
+                            <span className="font-semibold text-[#29B6F6]">Main</span>
                           ) : (
                             <button
                               type="button"
                               onClick={() => handleMakePrimary(idx)}
-                              className="cursor-pointer font-medium text-slate-600 hover:text-[#C26D0B]"
+                              className="cursor-pointer font-medium text-neutral-400 hover:text-[#7DD3FC]"
                             >
                               Set main
                             </button>
@@ -1877,7 +1877,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                           <button
                             type="button"
                             onClick={() => handleRemoveImage(idx)}
-                            className="cursor-pointer text-slate-400 hover:text-red-600"
+                            className="cursor-pointer text-neutral-500 hover:text-red-400"
                             aria-label={`Remove photo ${idx + 1}`}
                           >
                             <Trash2 className="h-3 w-3" />
@@ -1890,30 +1890,30 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
               </div>
 
               {form.category === 'Gift' && (
-                <label className="sm:col-span-2 flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+                <label className="sm:col-span-2 flex cursor-pointer items-center gap-2 text-xs font-medium text-neutral-200">
                   <input
                     type="checkbox"
                     checked={form.isDigital}
                     onChange={(e) => setForm({ ...form, isDigital: e.target.checked })}
-                    className="h-4 w-4 rounded border-slate-300 accent-[#1C2B33]"
+                    className="h-4 w-4 rounded border-white/20 accent-[#29B6F6]"
                   />
                   <span>Digital gift card / email voucher (no shipping address required)</span>
                 </label>
               )}
             </div>
 
-            <div className="mt-6 flex items-center justify-end gap-3 border-t border-slate-200 pt-4">
+            <div className="mt-6 flex items-center justify-end gap-3 border-t border-white/12 pt-4">
               <button
                 type="button"
                 onClick={() => setFormOpen(false)}
-                className="min-h-[40px] cursor-pointer rounded-lg px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                className="min-h-[40px] cursor-pointer rounded-lg px-4 py-2 text-xs font-semibold text-neutral-400 hover:bg-[#262626]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingProduct || uploadingImage}
-                className="min-h-[40px] cursor-pointer rounded-lg bg-[#1C2B33] px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24] disabled:opacity-60"
+                className="min-h-[40px] cursor-pointer rounded-lg bg-[#1B9E00] px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#158000] hover:text-white disabled:opacity-60"
               >
                 {savingProduct ? 'Saving...' : form.id ? 'Save Changes' : 'Add Product'}
               </button>

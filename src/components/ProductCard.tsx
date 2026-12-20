@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Package } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Package, ShoppingCart, Zap } from 'lucide-react';
 import { formatMoney } from '../catalog/pricing';
 import { getDiscountPercent, getProductGallery } from '../catalog/products';
 import { CurrencyCode, Product } from '../types';
@@ -41,13 +41,13 @@ export function ProductCard({
   }, [product.id]);
 
   return (
-    <article className="group flex h-full flex-col overflow-hidden rounded-xl bg-white ring-1 ring-slate-200/90 transition-[transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md">
-      {/* Uniform 4:3 visual surface with quick multi-photo switcher */}
-      <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#F1F3F5]">
+    <article className="group flex h-full flex-col overflow-hidden rounded-xl bg-[#121212] ring-1 ring-white/12 transition-[transform,border-color,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:ring-white/25">
+      {/* Full-bleed dark photo stage with quick multi-photo switcher */}
+      <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#1A1A1A]">
         <button
           type="button"
           onClick={() => onSelect(product)}
-          className="block h-full w-full cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EA8C1E]"
+          className="block h-full w-full cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#29B6F6]"
           aria-label={`View details and photos for ${product.name}`}
         >
           {primaryImage && !imgFailed ? (
@@ -56,27 +56,35 @@ export function ProductCard({
               alt={`${product.imageAlt}${gallery.length > 1 ? ` (${safeIdx + 1}/${gallery.length})` : ''}`}
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
-              className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+              className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
             />
           ) : showGiftCardGraphic ? (
-            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#F8F3EC] via-[#F2E9DB] to-[#E9DCC7] p-5">
-              <div className="flex aspect-[1.6/1] w-full max-w-[250px] flex-col justify-between rounded-xl bg-[#1C2B33] p-5 text-white shadow-lg transition-transform duration-200 ease-out group-hover:scale-[1.02]">
+            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F172A] via-[#111827] to-[#000000] p-3 sm:p-5">
+              <div className="flex aspect-[1.6/1] w-full max-w-[240px] flex-col justify-between rounded-xl bg-[#18181B] p-3 text-white shadow-lg ring-1 ring-[#29B6F6]/40 sm:p-5">
                 <div className="flex items-start justify-between">
-                  <span className="font-display text-sm font-semibold tracking-tight">{storeName}</span>
-                  <span className="text-[11px] font-medium text-[#F5B041]">Digital</span>
+                  <span className="font-display text-xs font-bold tracking-tight sm:text-sm">
+                    {storeName}
+                  </span>
+                  <span className="text-[10px] font-semibold text-[#29B6F6] sm:text-[11px]">
+                    Digital
+                  </span>
                 </div>
-                <div className="space-y-1">
-                  <p className="font-display text-xl font-semibold tracking-tight tabular-nums">
+                <div className="space-y-0.5">
+                  <p className="font-display text-sm font-bold tracking-tight tabular-nums sm:text-xl">
                     {formatMoney(product.priceInr, currency)} – {formatMoney(5000, currency)}
                   </p>
-                  <p className="text-[11px] text-slate-300">Instant email voucher · No expiry</p>
+                  <p className="hidden text-[11px] text-neutral-400 sm:block">
+                    Instant email voucher · No expiry
+                  </p>
                 </div>
               </div>
             </div>
           ) : (
-            <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-slate-100 text-slate-500">
-              <Package className="h-8 w-8" aria-hidden="true" />
-              <span className="px-4 text-center text-xs font-medium">{product.name}</span>
+            <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#1A1A1A] text-neutral-400">
+              <Package className="h-7 w-7 sm:h-8 sm:w-8" aria-hidden="true" />
+              <span className="line-clamp-2 px-3 text-center text-[11px] font-medium">
+                {product.name}
+              </span>
             </div>
           )}
         </button>
@@ -91,9 +99,9 @@ export function ProductCard({
                 setActiveIdx((i) => (i - 1 + gallery.length) % gallery.length);
               }}
               aria-label={`Previous photo of ${product.name}`}
-              className="absolute left-2 top-1/2 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-white/90 text-[#1C2B33] shadow-sm ring-1 ring-slate-200 transition-colors hover:bg-white"
+              className="absolute left-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/75 text-white ring-1 ring-white/25 transition-colors hover:bg-black sm:left-2 sm:h-8 sm:w-8"
             >
-              <ChevronLeft className="h-4 w-4" />
+              <ChevronLeft className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </button>
             <button
               type="button"
@@ -103,80 +111,77 @@ export function ProductCard({
                 setActiveIdx((i) => (i + 1) % gallery.length);
               }}
               aria-label={`Next photo of ${product.name}`}
-              className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-white/90 text-[#1C2B33] shadow-sm ring-1 ring-slate-200 transition-colors hover:bg-white"
+              className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/75 text-white ring-1 ring-white/25 transition-colors hover:bg-black sm:right-2 sm:h-8 sm:w-8"
             >
-              <ChevronRight className="h-4 w-4" />
+              <ChevronRight className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </button>
-            <span className="pointer-events-none absolute bottom-2 right-2 rounded-full bg-[#1C2B33]/80 px-2 py-0.5 text-[10px] font-semibold text-white tabular-nums">
+            <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded-full bg-black/80 px-2 py-0.5 text-[10px] font-semibold text-white ring-1 ring-white/15 tabular-nums sm:bottom-2 sm:right-2">
               {safeIdx + 1}/{gallery.length}
             </span>
           </>
         )}
       </div>
 
-      {/* Clean unboxed metadata strip matching warm D2C storefront */}
-      <div className="flex flex-1 flex-col p-4">
-        <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-slate-500">
-          <span>
-            {product.category}
-            <span className="mx-1.5" aria-hidden="true">·</span>
-            {product.availability}
-            {gallery.length > 1 && (
-              <>
-                <span className="mx-1.5" aria-hidden="true">·</span>
-                {gallery.length} photos
-              </>
-            )}
-          </span>
-        </div>
-
+      {/* Stylish dark card content inspired by bold D2C mobile grids */}
+      <div className="flex flex-1 flex-col p-2.5 sm:p-4">
         <button
           type="button"
           onClick={() => onSelect(product)}
-          className="mt-1.5 cursor-pointer text-left font-display text-[16px] font-bold leading-snug text-[#1C2B33] transition-colors hover:text-[#EA8C1E] sm:text-[17px]"
+          className="line-clamp-2 cursor-pointer text-left font-display text-[13px] font-bold leading-snug text-white transition-colors hover:text-[#29B6F6] sm:text-[17px]"
         >
           {product.name}
         </button>
 
-        <p className="mt-1 text-xs text-slate-600 sm:text-sm">{product.subtitle}</p>
+        <p className="mt-1 line-clamp-2 text-[11px] font-medium leading-snug text-[#29B6F6] sm:text-[13px]">
+          {product.subtitle}
+        </p>
 
-        {/* Selling Price + Crossed-out MRP + Discount */}
-        <div className="mt-auto pt-4">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="font-mono text-base font-semibold text-[#1C2B33] tabular-nums">
+        <p className="mt-1.5 truncate text-[10px] text-neutral-400 sm:text-[11px]">
+          {product.category}
+          <span className="mx-1" aria-hidden="true">·</span>
+          {product.availability}
+        </p>
+
+        {/* Price + crossed-out MRP + green Save % badge */}
+        <div className="mt-auto pt-2.5 sm:pt-3.5">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+            <span className="font-mono text-[13px] font-bold text-white tabular-nums sm:text-base">
               {hasTieredPrices
                 ? `From ${formatMoney(product.priceInr, currency)}`
                 : formatMoney(product.priceInr, currency)}
             </span>
             {!showGiftCardGraphic && product.mrpInr && product.mrpInr > product.priceInr && (
               <>
-                <span className="font-mono text-xs text-slate-400 line-through tabular-nums">
-                  MRP {formatMoney(product.mrpInr, currency)}
+                <span className="font-mono text-[10px] text-neutral-500 line-through tabular-nums sm:text-xs">
+                  {formatMoney(product.mrpInr, currency)}
                 </span>
                 {discountPct > 0 && (
-                  <span className="text-xs font-bold text-[#C26D0B] tabular-nums">
-                    {discountPct}% off
+                  <span className="rounded bg-[#168A00] px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums sm:text-[11px]">
+                    Save {discountPct}%
                   </span>
                 )}
               </>
             )}
           </div>
 
-          {/* Two clear action buttons: Add to cart & Buy */}
-          <div className="mt-3 grid grid-cols-2 gap-2">
+          {/* Signature vibrant Red Add to Cart & Green Buy pill buttons */}
+          <div className="mt-2.5 grid grid-cols-2 gap-1.5 sm:mt-3 sm:gap-2.5">
             <button
               type="button"
               onClick={() => onAddToCart(product)}
-              className="inline-flex min-h-[40px] cursor-pointer items-center justify-center whitespace-nowrap rounded-lg bg-slate-100 px-3 py-2 text-xs font-semibold text-[#1C2B33] transition-colors hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C2B33]"
+              className="inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full bg-[#E51926] px-2 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#C91420] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E51926] sm:min-h-[42px] sm:gap-1.5 sm:px-3 sm:text-xs"
             >
-              Add to cart
+              <ShoppingCart className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Add to Cart</span>
+              <span className="sm:hidden">Add</span>
             </button>
             <button
               type="button"
               onClick={() => onBuyNow(product)}
-              className="inline-flex min-h-[40px] cursor-pointer items-center justify-center whitespace-nowrap rounded-lg bg-[#1C2B33] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EA8C1E]"
+              className="inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full bg-[#1B9E00] px-2 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#158000] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B9E00] sm:min-h-[42px] sm:gap-1.5 sm:px-3 sm:text-xs"
             >
-              Buy
+              <Zap className="h-3.5 w-3.5 shrink-0 fill-current" aria-hidden="true" />
+              <span>Buy</span>
             </button>
           </div>
         </div>

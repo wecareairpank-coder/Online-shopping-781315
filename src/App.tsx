@@ -17,10 +17,12 @@ import {
 import { AdminPanel } from './components/AdminPanel';
 import { CartDrawer } from './components/CartDrawer';
 import { CheckoutView } from './components/CheckoutView';
-import { AppView, Header } from './components/Header';
+import { Header, AppView } from './components/Header';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { OrdersView } from './components/OrdersView';
 import { ProductCard } from './components/ProductCard';
 import { ProductDetailView } from './components/ProductDetailView';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import {
   COUNTRIES,
   DEFAULT_STORE_SETTINGS,
@@ -508,7 +510,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#FAFAFA] text-[#1C2B33]">
+    <div className="flex min-h-screen flex-col bg-black text-white">
       <Header
         storeName={settings.storeName}
         activeView={view}
@@ -519,10 +521,10 @@ export default function App() {
       />
 
       {/* Sleek Worldwide Country & Currency Bar */}
-      <div className="border-b border-slate-200 bg-white print:hidden">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs text-slate-600 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-1.5 font-medium text-[#1C2B33]">
-            <Globe className="h-3.5 w-3.5 text-[#EA8C1E]" aria-hidden="true" />
+      <div className="border-b border-white/10 bg-[#0A0A0A] print:hidden">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs text-neutral-300 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-1.5 font-medium text-white">
+            <Globe className="h-3.5 w-3.5 text-[#29B6F6]" aria-hidden="true" />
             <span>Worldwide shipping to {activeCountryMeta.name === 'Other Country (Worldwide)' ? 'all countries' : `${activeCountryMeta.name} & worldwide`}</span>
           </div>
           <div className="flex items-center gap-2">
@@ -533,7 +535,7 @@ export default function App() {
               id="global-country"
               value={country}
               onChange={(e) => handleCountryChange(e.target.value)}
-              className="h-8 max-w-[155px] cursor-pointer rounded-md border border-slate-200 bg-slate-50 px-2 text-xs font-medium text-[#1C2B33] focus:border-[#EA8C1E] focus:outline-none"
+              className="h-8 max-w-[155px] cursor-pointer rounded-md border border-white/15 bg-[#161616] px-2 text-xs font-medium text-white focus:border-[#29B6F6] focus:outline-none"
             >
               {COUNTRIES.map((c) => (
                 <option key={c.code} value={c.code}>
@@ -548,7 +550,7 @@ export default function App() {
               id="global-currency"
               value={currency}
               onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
-              className="h-8 cursor-pointer rounded-md border border-slate-200 bg-slate-50 px-2 text-xs font-semibold text-[#1C2B33] focus:border-[#EA8C1E] focus:outline-none"
+              className="h-8 cursor-pointer rounded-md border border-white/15 bg-[#161616] px-2 text-xs font-semibold text-white focus:border-[#29B6F6] focus:outline-none"
             >
               {SUPPORTED_CURRENCIES.map((cur) => (
                 <option key={cur.code} value={cur.code}>
@@ -609,45 +611,44 @@ export default function App() {
         ) : (
           <>
             {/* Section 1: Saidul Store Top Poster Banner */}
-            <section className="mx-auto max-w-6xl px-4 pt-5 sm:px-6 lg:px-8">
-              <div className="relative overflow-hidden rounded-2xl bg-[#1C2B33] shadow-sm">
+            <section className="mx-auto max-w-6xl px-3 pt-4 sm:px-6 sm:pt-5 lg:px-8">
+              <div className="relative overflow-hidden rounded-2xl bg-[#111111] ring-1 ring-white/12">
                 {!posterImgFailed ? (
                   <img
                     src={HERO_POSTER.src}
                     alt={HERO_POSTER.alt}
                     referrerPolicy="no-referrer"
                     onError={() => setPosterImgFailed(true)}
-                    className="h-[250px] w-full object-cover object-right sm:h-[320px] lg:h-[360px]"
+                    className="h-[220px] w-full object-cover object-right sm:h-[300px] lg:h-[340px]"
                   />
                 ) : (
-                  <div className="h-[250px] w-full bg-[#1C2B33] sm:h-[320px]" />
+                  <div className="h-[220px] w-full bg-[#111111] sm:h-[300px]" />
                 )}
 
-                {/* Measured gradient scrim for crisp contrast on text */}
-                <div className="absolute inset-0 bg-gradient-to-r from-[#141E24]/95 via-[#1C2B33]/75 to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-r from-black/95 via-black/80 to-black/25" />
 
-                <div className="absolute inset-0 flex flex-col justify-center p-6 sm:p-10 lg:p-14">
-                  <p className="text-xs font-semibold text-[#F5B041]">
+                <div className="absolute inset-0 flex flex-col justify-center p-5 sm:p-10 lg:p-14">
+                  <p className="text-xs font-semibold text-[#29B6F6]">
                     Official Storefront
                     <span className="mx-1.5" aria-hidden="true">·</span>
                     Prepaid Online via Razorpay
                   </p>
-                  <h1 className="mt-2 max-w-xl text-balance font-display text-[clamp(2rem,4.4vw,3.5rem)] font-bold leading-[1.05] tracking-tight text-white">
+                  <h1 className="mt-2 max-w-xl text-balance font-display text-[clamp(1.9rem,4.4vw,3.5rem)] font-bold leading-[1.05] tracking-tight text-white">
                     {settings.storeName}
                   </h1>
-                  <p className="mt-3 max-w-md text-sm leading-relaxed text-slate-200 sm:text-[15px]">
-                    Everyday audio, desk lighting, carry, and essentials — shipped worldwide with prepaid Razorpay checkout.
+                  <p className="mt-2.5 max-w-md text-xs leading-relaxed text-neutral-200 sm:text-[15px]">
+                    Everyday audio, watches, fashion, lighting &amp; essentials — shipped worldwide with prepaid Razorpay checkout.
                   </p>
-                  <div className="mt-5 flex flex-wrap items-center gap-3">
+                  <div className="mt-4 flex flex-wrap items-center gap-3 sm:mt-5">
                     <button
                       type="button"
                       onClick={() => handleNavigate('store', 'collection')}
-                      className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-full bg-[#EA8C1E] px-5 py-2.5 text-sm font-bold text-[#141E24] transition-colors hover:bg-[#F59E0B]"
+                      className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-full bg-[#1B9E00] px-5 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#158000] sm:text-sm"
                     >
                       <span>Shop Now</span>
                       <ArrowRight className="h-4 w-4" aria-hidden="true" />
                     </button>
-                    <span className="text-xs font-medium text-slate-200">
+                    <span className="text-xs font-medium text-[#29B6F6]">
                       Extra {activePromoPct}% off with {activePromoCode}
                     </span>
                   </div>
@@ -655,47 +656,38 @@ export default function App() {
               </div>
             </section>
 
-            {/* Section 2: Screenshot-Inspired Special Offer & Copy-Code Box */}
-            {activePromoPct > 0 && (
-              <section className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 lg:px-8">
-                <div className="rounded-2xl bg-white p-6 ring-1 ring-slate-200/90 sm:p-8">
-                  <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12">
-                    <div className="lg:col-span-7">
-                      <h2 className="font-display text-2xl font-bold tracking-tight text-[#1C2B33] sm:text-3xl">
-                        Special Offer:{' '}
-                        <span className="text-[#EA8C1E]">Flat {activePromoPct}% Off</span>
-                      </h2>
-                      <div className="mt-3 inline-block bg-[#EA8C1E] px-3 py-1 text-xs font-bold uppercase tracking-wide text-[#141E24]">
-                        Use Code {activePromoCode} on Every Product
-                      </div>
+            {/* Install App Banner (auto-hidden when already installed) */}
+            <section className="mx-auto max-w-6xl px-3 pt-4 sm:px-6 lg:px-8">
+              <PWAInstallButton variant="banner" storeName={settings.storeName} />
+            </section>
 
-                      <div className="mt-5">
-                        <span className="inline-block bg-[#1C2B33] px-2.5 py-0.5 text-xs font-semibold text-white">
-                          How to avail:
-                        </span>
-                        <ul className="mt-2.5 space-y-1.5 text-sm text-slate-700">
-                          <li>• Add any product from {settings.storeName} to your cart or tap Buy.</li>
-                          <li>
-                            • Apply code <strong className="font-mono text-[#1C2B33]">{activePromoCode}</strong> in your bag or at checkout.
-                          </li>
-                          <li>• Get an instant {activePromoPct}% discount when paying with Razorpay.</li>
-                        </ul>
-                      </div>
+            {/* Section 2: Special Offer & Copy-Code Box */}
+            {activePromoPct > 0 && (
+              <section className="mx-auto max-w-6xl px-3 pt-5 sm:px-6 sm:pt-7 lg:px-8">
+                <div className="rounded-2xl bg-[#121212] p-5 ring-1 ring-white/12 sm:p-7">
+                  <div className="grid grid-cols-1 items-center gap-5 lg:grid-cols-12">
+                    <div className="lg:col-span-7">
+                      <h2 className="font-display text-xl font-bold tracking-tight text-white sm:text-3xl">
+                        Special Offer:{' '}
+                        <span className="text-[#29B6F6]">Flat {activePromoPct}% Off</span>
+                      </h2>
+                      <p className="mt-2 text-xs text-neutral-300 sm:text-sm">
+                        Apply code <strong className="font-mono text-white">{activePromoCode}</strong> in your bag or at checkout for an instant {activePromoPct}% discount via Razorpay.
+                      </p>
                     </div>
 
-                    {/* Signature dashed promo copy box */}
                     <div className="lg:col-span-5">
-                      <div className="flex items-center justify-between gap-3 rounded-xl border-2 border-dashed border-[#EA8C1E] bg-[#FFF9F0] px-5 py-4">
+                      <div className="flex items-center justify-between gap-3 rounded-xl border-2 border-dashed border-[#29B6F6]/70 bg-[#0A161D] px-4 py-3.5 sm:px-5 sm:py-4">
                         <div className="min-w-0">
-                          <span className="text-xs font-medium text-slate-600">Use code</span>
-                          <p className="truncate font-mono text-xl font-bold tracking-wide text-[#1C2B33] sm:text-2xl">
+                          <span className="text-[11px] font-medium text-[#7DD3FC]">Use code</span>
+                          <p className="truncate font-mono text-lg font-bold tracking-wide text-white sm:text-2xl">
                             {activePromoCode}
                           </p>
                         </div>
                         <button
                           type="button"
                           onClick={handleCopyCode}
-                          className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-2 rounded-full bg-[#1C2B33] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24]"
+                          className="inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2 rounded-full bg-[#1B9E00] px-5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#158000] sm:text-sm"
                         >
                           {copiedCode ? (
                             <>
@@ -710,10 +702,10 @@ export default function App() {
                           )}
                         </button>
                       </div>
-                      <p className="mt-2 text-center text-xs text-slate-500">
+                      <p className="mt-2 text-center text-[11px] text-neutral-400">
                         {appliedPromo === activePromoCode
                           ? `Code ${activePromoCode} is active in your bag.`
-                          : `Prepaid Razorpay orders · Free ${country === 'IN' ? 'domestic' : 'worldwide'} shipping over ${formatMoney(country === 'IN' ? settings.freeShippingThresholdInr : settings.freeInternationalShippingThresholdInr, currency)}`}
+                          : `Free ${country === 'IN' ? 'domestic' : 'worldwide'} shipping over ${formatMoney(country === 'IN' ? settings.freeShippingThresholdInr : settings.freeInternationalShippingThresholdInr, currency)}`}
                       </p>
                     </div>
                   </div>
@@ -721,24 +713,23 @@ export default function App() {
               </section>
             )}
 
-            {/* Section 3: Pick Your Products Grid */}
-            <section id="collection" className="mx-auto max-w-6xl scroll-mt-20 px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
-              <div className="flex flex-col gap-4">
+            {/* Section 3: Stylish Dark 2-Column Mobile / 3-Column Desktop Product Grid */}
+            <section id="collection" className="mx-auto max-w-6xl scroll-mt-20 px-3 py-8 sm:px-6 sm:py-10 lg:px-8 lg:py-12">
+              <div className="flex flex-col gap-3.5">
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div>
-                    <h2 className="font-display text-2xl font-bold uppercase tracking-tight text-[#1C2B33] sm:text-3xl">
+                    <h2 className="font-display text-xl font-bold tracking-tight text-white sm:text-3xl">
                       Pick Your Products
                     </h2>
-                    <p className="mt-1 text-sm text-slate-600">
+                    <p className="mt-0.5 text-xs text-neutral-400 sm:text-sm">
                       {filteredProducts.length}{' '}
                       {filteredProducts.length === 1 ? 'product' : 'products'}
                     </p>
                   </div>
 
-                  {/* Clean search input */}
                   <div className="relative w-full sm:w-64">
                     <Search
-                      className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                      className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400"
                       aria-hidden="true"
                     />
                     <input
@@ -747,36 +738,35 @@ export default function App() {
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Search products..."
                       aria-label="Search products"
-                      className="min-h-[42px] w-full rounded-full border border-slate-300 bg-white pl-10 pr-4 text-sm text-[#1C2B33] placeholder:text-slate-400 focus:border-[#EA8C1E] focus:outline-none focus:ring-2 focus:ring-[#EA8C1E]/20"
+                      className="min-h-[42px] w-full rounded-full border border-white/15 bg-[#121212] pl-10 pr-4 text-sm text-white placeholder:text-neutral-500 focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
                     />
                   </div>
                 </div>
 
-                {/* Screenshot-style rounded Filter & Sort controls */}
-                <div className="grid grid-cols-2 gap-3 sm:flex sm:items-center">
+                <div className="grid grid-cols-2 gap-2.5 sm:flex sm:items-center sm:gap-3">
                   <button
                     type="button"
                     onClick={() => setFilterOpen((v) => !v)}
-                    className={`inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-full border px-5 text-sm font-semibold transition-colors ${
+                    className={`inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-2 rounded-full border px-4 text-xs font-semibold transition-colors sm:text-sm ${
                       filterOpen || activeCategory !== 'All'
-                        ? 'border-[#1C2B33] bg-[#1C2B33] text-white'
-                        : 'border-slate-300 bg-white text-[#1C2B33] hover:border-slate-400'
+                        ? 'border-[#29B6F6] bg-[#29B6F6] text-black'
+                        : 'border-white/15 bg-[#121212] text-white hover:border-white/30'
                     }`}
                   >
                     <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-                    <span>{activeCategory === 'All' ? 'Filter' : `Filter: ${activeCategory}`}</span>
+                    <span className="truncate">{activeCategory === 'All' ? 'Filter' : activeCategory}</span>
                   </button>
 
                   <div className="relative">
                     <ArrowUpDown
-                      className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-600"
+                      className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400"
                       aria-hidden="true"
                     />
                     <select
                       value={sortBy}
                       onChange={(e) => setSortBy(e.target.value as 'featured' | 'price-asc' | 'price-desc')}
                       aria-label="Sort products"
-                      className="min-h-[44px] w-full cursor-pointer appearance-none rounded-full border border-slate-300 bg-white pl-10 pr-8 text-sm font-semibold text-[#1C2B33] hover:border-slate-400 focus:border-[#EA8C1E] focus:outline-none"
+                      className="min-h-[42px] w-full cursor-pointer appearance-none rounded-full border border-white/15 bg-[#121212] pl-9 pr-7 text-xs font-semibold text-white hover:border-white/30 focus:border-[#29B6F6] focus:outline-none sm:text-sm"
                     >
                       <option value="featured">Featured</option>
                       <option value="price-asc">Price: Low to High</option>
@@ -785,7 +775,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Expandable category tabs */}
                 {filterOpen && (
                   <div className="flex flex-wrap items-center gap-2 pt-1" role="tablist" aria-label="Product categories">
                     {CATEGORIES.map((category) => {
@@ -797,10 +786,10 @@ export default function App() {
                           role="tab"
                           aria-selected={active}
                           onClick={() => setActiveCategory(category)}
-                          className={`min-h-[38px] cursor-pointer whitespace-nowrap rounded-full px-4 py-1.5 text-xs font-semibold transition-colors ${
+                          className={`min-h-[36px] cursor-pointer whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
                             active
-                              ? 'bg-[#EA8C1E] text-[#141E24]'
-                              : 'bg-slate-200/70 text-[#1C2B33] hover:bg-slate-200'
+                              ? 'bg-[#29B6F6] text-black'
+                              : 'bg-[#1A1A1A] text-neutral-200 ring-1 ring-white/10 hover:bg-[#262626]'
                           }`}
                         >
                           {category}
@@ -812,22 +801,22 @@ export default function App() {
               </div>
 
               {filteredProducts.length === 0 ? (
-                <div className="mt-8 rounded-xl bg-white px-6 py-14 text-center ring-1 ring-slate-200/80">
-                  <p className="font-display text-lg font-semibold text-[#1C2B33]">No matching products</p>
-                  <p className="mt-1 text-sm text-slate-600">Try clearing your search or selecting another category.</p>
+                <div className="mt-6 rounded-xl bg-[#121212] px-6 py-14 text-center ring-1 ring-white/12">
+                  <p className="font-display text-lg font-semibold text-white">No matching products</p>
+                  <p className="mt-1 text-sm text-neutral-400">Try clearing your search or selecting another category.</p>
                   <button
                     type="button"
                     onClick={() => {
                       setSearchQuery('');
                       setActiveCategory('All');
                     }}
-                    className="mt-4 inline-flex min-h-[40px] cursor-pointer items-center rounded-full bg-[#1C2B33] px-5 py-2 text-xs font-semibold text-white hover:bg-[#EA8C1E] hover:text-[#141E24]"
+                    className="mt-4 inline-flex min-h-[40px] cursor-pointer items-center rounded-full bg-[#29B6F6] px-5 py-2 text-xs font-bold text-black hover:bg-[#7DD3FC]"
                   >
                     Reset Filters
                   </button>
                 </div>
               ) : (
-                <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3 lg:gap-7">
+                <div className="mt-5 grid grid-cols-2 gap-2.5 sm:mt-6 sm:gap-5 lg:grid-cols-3 lg:gap-6">
                   {filteredProducts.map((product) => (
                     <ProductCard
                       key={product.id}
@@ -846,47 +835,47 @@ export default function App() {
             {/* Section 4: Payment & Shipping Guarantees */}
             <section
               id="guarantees"
-              className="mx-auto max-w-6xl scroll-mt-20 px-4 py-10 sm:px-6 lg:px-8 lg:py-14"
+              className="mx-auto max-w-6xl scroll-mt-20 px-3 py-8 sm:px-6 sm:py-12 lg:px-8"
             >
-              <div className="grid grid-cols-1 divide-y divide-slate-200 border-y border-slate-200 md:grid-cols-3 md:divide-x md:divide-y-0">
-                <div className="py-7 md:pr-8">
-                  <CreditCard className="h-5 w-5 text-[#EA8C1E]" aria-hidden="true" />
-                  <h3 className="mt-3 font-display text-lg font-semibold text-[#1C2B33]">
+              <div className="grid grid-cols-1 divide-y divide-white/10 border-y border-white/10 md:grid-cols-3 md:divide-x md:divide-y-0">
+                <div className="py-6 md:pr-8">
+                  <CreditCard className="h-5 w-5 text-[#29B6F6]" aria-hidden="true" />
+                  <h3 className="mt-3 font-display text-base font-semibold text-white sm:text-lg">
                     Razorpay Prepaid Only
                   </h3>
-                  <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+                  <p className="mt-1.5 text-xs leading-relaxed text-neutral-400 sm:text-sm">
                     Secure {settings.enabledPaymentMethods.join(', ')} payments via Razorpay. Cash on Delivery is not offered on any item.
                   </p>
                 </div>
-                <div className="py-7 md:px-8">
-                  <Truck className="h-5 w-5 text-[#EA8C1E]" aria-hidden="true" />
-                  <h3 className="mt-3 font-display text-lg font-semibold text-[#1C2B33]">
+                <div className="py-6 md:px-8">
+                  <Truck className="h-5 w-5 text-[#29B6F6]" aria-hidden="true" />
+                  <h3 className="mt-3 font-display text-base font-semibold text-white sm:text-lg">
                     Worldwide Express Dispatch
                   </h3>
-                  <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+                  <p className="mt-1.5 text-xs leading-relaxed text-neutral-400 sm:text-sm">
                     Shipping to India and international destinations worldwide. Free shipping above {formatMoney(country === 'IN' ? settings.freeShippingThresholdInr : settings.freeInternationalShippingThresholdInr, currency)}.
                   </p>
                 </div>
-                <div className="py-7 md:pl-8">
-                  <RotateCcw className="h-5 w-5 text-[#EA8C1E]" aria-hidden="true" />
-                  <h3 className="mt-3 font-display text-lg font-semibold text-[#1C2B33]">
-                    7-Day Easy Replacement
+                <div className="py-6 md:pl-8">
+                  <RotateCcw className="h-5 w-5 text-[#29B6F6]" aria-hidden="true" />
+                  <h3 className="mt-3 font-display text-base font-semibold text-white sm:text-lg">
+                    6-Day Easy Return
                   </h3>
-                  <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-                    Every physical product carries a 7-day replacement window for transit damage or manufacturing issues.
+                  <p className="mt-1.5 text-xs leading-relaxed text-neutral-400 sm:text-sm">
+                    Cancel before packing or request a return with bank refund details within 6 days of delivery.
                   </p>
                 </div>
               </div>
             </section>
 
             {/* Section 5: Customer Support (WhatsApp & Email) + FAQ */}
-            <section id="support" className="mx-auto max-w-6xl scroll-mt-20 px-4 pb-16 pt-4 sm:px-6 lg:px-8">
+            <section id="support" className="mx-auto max-w-6xl scroll-mt-20 px-3 pb-14 pt-4 sm:px-6 lg:px-8">
               <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
                 <div className="lg:col-span-4">
-                  <h2 className="font-display text-2xl font-bold tracking-tight text-[#1C2B33]">
+                  <h2 className="font-display text-2xl font-bold tracking-tight text-white">
                     Customer Support &amp; FAQ
                   </h2>
-                  <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                  <p className="mt-2 text-sm leading-relaxed text-neutral-400">
                     Need help with an order, promo code, or delivery? Contact us directly on WhatsApp or email.
                   </p>
                   <div className="mt-5 flex flex-col gap-2.5 sm:flex-row lg:flex-col">
@@ -895,7 +884,7 @@ export default function App() {
                         href={`https://wa.me/${whatsappDigits}?text=${encodeURIComponent(`Hi ${settings.storeName}, I need help with a product or order.`)}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full bg-[#16A34A] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#15803D]"
+                        className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full bg-[#1B9E00] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#158000]"
                       >
                         <MessageCircle className="h-4 w-4" aria-hidden="true" />
                         <span>WhatsApp Support</span>
@@ -904,24 +893,24 @@ export default function App() {
                     {settings.supportEmail && (
                       <a
                         href={`mailto:${settings.supportEmail}?subject=${encodeURIComponent(`${settings.storeName} Customer Support`)}`}
-                        className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full bg-[#1C2B33] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#EA8C1E] hover:text-[#141E24]"
+                        className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full bg-[#1A1A1A] px-5 py-2.5 text-sm font-semibold text-white ring-1 ring-white/15 transition-colors hover:bg-white hover:text-black"
                       >
                         <Mail className="h-4 w-4" aria-hidden="true" />
                         <span>Email Support</span>
                       </a>
                     )}
                   </div>
-                  <p className="mt-3 text-xs text-slate-500">
+                  <p className="mt-3 text-xs text-neutral-400">
                     {settings.supportEmail}
                     {settings.supportPhone ? ` · ${settings.supportPhone}` : ''}
                   </p>
                 </div>
 
-                <div className="divide-y divide-slate-200 border-t border-slate-200 lg:col-span-8">
+                <div className="divide-y divide-white/10 border-t border-white/10 lg:col-span-8">
                   {faqs.map((item) => (
                     <div key={item.q} className="py-5">
-                      <h3 className="text-sm font-semibold text-[#1C2B33]">{item.q}</h3>
-                      <p className="mt-1.5 text-sm leading-relaxed text-slate-600">{item.a}</p>
+                      <h3 className="text-sm font-semibold text-white">{item.q}</h3>
+                      <p className="mt-1.5 text-sm leading-relaxed text-neutral-400">{item.a}</p>
                     </div>
                   ))}
                 </div>
@@ -931,7 +920,7 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t border-slate-200 bg-[#1C2B33] text-slate-300 print:hidden">
+      <footer className="border-t border-white/10 bg-[#0A0A0A] text-neutral-400 print:hidden">
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-8 text-xs sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="font-display text-sm font-semibold text-white">{settings.storeName}</span>
@@ -993,21 +982,25 @@ export default function App() {
         }}
       />
 
+      <OfflineIndicator />
+
       {toastMsg && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-full bg-[#1C2B33] px-5 py-3 text-xs font-medium text-white shadow-xl"
+          className="fixed bottom-5 right-4 left-4 z-50 mx-auto flex max-w-md items-center justify-between gap-2.5 rounded-full bg-[#1A1A1A] px-5 py-3 text-xs font-medium text-white shadow-2xl ring-1 ring-white/20 sm:left-auto"
         >
-          <CheckCircle2 className="h-4 w-4 text-[#EA8C1E]" aria-hidden="true" />
-          <span>{toastMsg}</span>
+          <span className="flex items-center gap-2 truncate">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#22C55E]" aria-hidden="true" />
+            <span className="truncate">{toastMsg}</span>
+          </span>
           <button
             type="button"
             onClick={() => {
               setToastMsg(null);
               openBagDrawer();
             }}
-            className="ml-2 cursor-pointer font-semibold text-[#F5B041] underline underline-offset-2 hover:text-white"
+            className="shrink-0 cursor-pointer font-bold text-[#29B6F6] underline underline-offset-2 hover:text-white"
           >
             View Bag
           </button>
