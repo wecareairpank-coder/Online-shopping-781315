@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Minus, Package, Plus, ShieldCheck, X } from 'lucide-react';
+import { TouchEvent, useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Maximize2, Minus, Package, Plus, ShieldCheck, X } from 'lucide-react';
 import { formatMoney } from '../catalog/pricing';
 import { getDiscountPercent, getProductGallery, getUnitPrice } from '../catalog/products';
 import { CurrencyCode, Product } from '../types';
+import { PhotoLightbox } from './PhotoLightbox';
 
 interface ProductDetailModalProps {
   product: Product | null;
@@ -23,6 +24,8 @@ export function ProductDetailModal({
   const [quantity, setQuantity] = useState(1);
   const [activeImgIdx, setActiveImgIdx] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const touchStartX = useRef<number | null>(null);
 
   useEffect(() => {
     if (product) {
@@ -30,17 +33,18 @@ export function ProductDetailModal({
       setQuantity(1);
       setActiveImgIdx(0);
       setImgFailed(false);
+      setLightboxOpen(false);
     }
   }, [product]);
 
   useEffect(() => {
-    if (!product) return;
+    if (!product || lightboxOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [product, onClose]);
+  }, [product, lightboxOpen, onClose]);
 
   if (!product) return null;
 
@@ -66,6 +70,19 @@ export function ProductDetailModal({
     setActiveImgIdx((i) => (i + 1) % gallery.length);
   };
 
+  const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
+    touchStartX.current = e.touches[0]?.clientX ?? null;
+  };
+
+  const handleTouchEnd = (e: TouchEvent<HTMLDivElement>) => {
+    if (touchStartX.current === null || gallery.length <= 1) return;
+    const endX = e.changedTouches[0]?.clientX ?? touchStartX.current;
+    const delta = endX - touchStartX.current;
+    touchStartX.current = null;
+    if (delta > 45) prevPhoto();
+    else if (delta < -45) nextPhoto();
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-6"
@@ -89,9 +106,18 @@ export function ProductDetailModal({
 
         {/* Left: Multi-Photo Gallery */}
         <div className="flex flex-col bg-[#ECEEF1]">
-          <div className="relative flex-1">
+          <div
+            className="relative flex-1"
+            onTouchStart={handleTouchStart}
+            onTouchEnd={handleTouchEnd}
+          >
             {activeImage && !imgFailed ? (
-              <div className="flex aspect-[4/3] h-full w-full items-center justify-center bg-white md:aspect-auto md:min-h-[390px]">
+              <button
+                type="button"
+                onClick={() => setLightboxOpen(true)}
+                aria-label="Open full-screen photo viewer"
+                className="group relative flex aspect-[4/3] h-full w-full cursor-zoom-in items-center justify-center bg-white md:aspect-auto md:min-h-[390px]"
+              >
                 <img
                   src={activeImage}
                   alt={`${product.name} photo ${safeIdx + 1}`}
@@ -99,7 +125,13 @@ export function ProductDetailModal({
                   onError={() => setImgFailed(true)}
                   className="max-h-[460px] h-full w-full object-contain"
                 />
-              </div>
+                <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-full bg-[#1C2B33]/80 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm backdrop-blur-sm transition-colors group-hover:bg-[#EA8C1E] group-hover:text-[#141E24]">
+                  <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                  <span>
+                    {gallery.length > 1 ? `${safeIdx + 1}/${gallery.length} · Zoom` : 'Tap to zoom'}
+                  </span>
+                </span>
+              </button>
             ) : showGiftCardGraphic ? (
               <div className="flex aspect-[4/3] w-full items-center justify-center bg-gradient-to-br from-[#F1F5F9] via-[#E2E8F0] to-[#CBD5E1] p-8 md:aspect-auto md:h-full md:min-h-[420px]">
                 <div className="flex aspect-[1.6/1] w-full max-w-[300px] flex-col justify-between rounded-2xl bg-[#111827] p-6 text-white shadow-xl">
@@ -305,6 +337,15 @@ export function ProductDetailModal({
           </p>
         </div>
       </div>
+
+      {lightboxOpen && gallery.length > 0 && (
+        <PhotoLightbox
+          images={gallery}
+          initialIndex={safeIdx}
+          title={product.name}
+          onClose={() => setLightboxOpen(false)}
+        />
+      )}
     </div>
   );
 }
