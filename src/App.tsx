@@ -32,6 +32,7 @@ import {
 import { HERO_POSTER, hydrateProductImages, PRODUCTS } from './catalog/products';
 import { CartItem, CurrencyCode, OrderRecord, Product, ProductCategory, StoreSettings } from './types';
 import { buildProductShareUrl } from './utils/orderHelpers';
+import { getProductSizes } from './utils/sizeHelpers';
 
 const CART_STORAGE_KEY = 'saidul_store_cart_v1';
 const ORDERS_STORAGE_KEY = 'saidul_store_orders_v1';
@@ -511,6 +512,11 @@ export default function App() {
   };
 
   const handleQuickAdd = (product: Product) => {
+    if (getProductSizes(product).length > 0) {
+      handleOpenProduct(product);
+      setToast({ text: 'Please select your size first' });
+      return;
+    }
     addToBag(product, product.variants[0], 1);
   };
 
@@ -522,6 +528,11 @@ export default function App() {
   };
 
   const handleBuyNow = (product: Product, variant?: string, quantity = 1) => {
+    if (!variant && getProductSizes(product).length > 0) {
+      handleOpenProduct(product);
+      setToast({ text: 'Please select your size first' });
+      return;
+    }
     const chosenVariant = variant || product.variants[0];
     setCart((prev) => {
       const idx = prev.findIndex((i) => i.productId === product.id && i.variant === chosenVariant);

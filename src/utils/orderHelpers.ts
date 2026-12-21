@@ -178,3 +178,95 @@ export function buildCustomerWhatsAppUrl(order: OrderRecord, settings: StoreSett
   lines.push('', 'Thank you for shopping with us!');
   return `https://wa.me/${digits}?text=${encodeURIComponent(lines.join('\n'))}`;
 }
+
+export function buildOrderUpdateEmailContent(
+  order: OrderRecord,
+  settings: StoreSettings,
+  statusOverride?: OrderFulfillmentStatus
+): { subject: string; body: string } {
+  const status = statusOverride || order.fulfillmentStatus || 'Confirmed';
+  const isCod = order.paymentMethod === 'COD' || order.paymentStatus === 'COD Pending';
+  const itemLines = order.items
+    .map(
+      (item, idx) =>
+        `${idx + 1}. ${item.name} (${item.variant}) x${item.quantity} - ${formatInr(item.lineTotalInr)}`
+    )
+    .join('\n');
+
+  let headline = `Your order ${order.orderNumber} status has been updated to: ${status}.`;
+  if (status === 'Confirmed') {
+    headline = `Thank you for ordering from ${settings.storeName}! Your order ${order.orderNumber} is confirmed.`;
+  } else if (status === 'Packed') {
+    headline = `Good news! Your order ${order.orderNumber} has been packed and is getting ready for dispatch.`;
+  } else if (status === 'Shipped') {
+    headline = `Your order ${order.orderNumber} has been shipped and is on the way!`;
+  } else if (status === 'Delivered') {
+    headline = `Your order ${order.orderNumber} has been delivered. If you need any help, returns are accepted within 6 days of delivery.`;
+  } else if (status === 'Cancelled') {
+    headline = isCod
+      ? `Your Cash on Delivery order ${order.orderNumber} has been cancelled.`
+      : `Your prepaid order ${order.orderNumber} has been cancelled. Our team will process your refund to the submitted bank account.`;
+  }
+
+  const lines = [
+    `Hi ${order.customer.fullName},`,
+    '',
+    headline,
+    '',
+    `Order ID: ${order.orderNumber}`,
+    `Status: ${status}`,
+    `Payment: ${isCod ? 'Cash on Delivery (Pay on delivery)' : `Razorpay ${order.paymentMethod} (${order.paymentStatus})`}`,
+    `Total: ${formatInr(order.totalInr)}`,
+  ];
+
+  if (order.courierName) lines.push(`Courier: ${order.courierName}`);
+  if (order.trackingNumber) lines.push(`Tracking ID: ${order.trackingNumber}`);
+  if (order.statusNote) lines.push(`Note: ${order.statusNote}`);
+
+  lines.push('', 'Ordered Items:', itemLines);
+
+  if (order.returnRequest) {
+    lines.push(
+      '',
+      `Return Status: ${order.returnRequest.status}`,
+      ...(order.returnRequest.adminNote ? [`Return Note: ${order.returnRequest.adminNote}`] : [])
+    );
+  }
+
+  lines.push(
+    '',
+    'For any questions, simply reply to this email' +
+      (settings.supportPhone ? ` or call us at ${settings.supportPhone}` : '') +
+      '.',
+    '',
+    `Regards,`,
+    settings.storeName
+  );
+
+  return {
+    subject: `${settings.storeName} Order ${order.orderNumber} — ${status}`,
+    body: lines.join('\n'),
+  };
+}
+
+export function buildCustomerMailtoUrl(
+  order: OrderRecord,
+  subject: string,
+  body: string
+): string | null {
+  const email = (order.customer.email || '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+  return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+export function buildCustomerGmailComposeUrl(
+  order: OrderRecord,
+  subject: string,
+  body: string
+): string | null {
+  const email = (order.customer.email || '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+  return `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(email)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+

@@ -15,6 +15,7 @@ import {
 import { formatMoney } from '../catalog/pricing';
 import { getDiscountPercent, getProductGallery, getUnitPrice } from '../catalog/products';
 import { CurrencyCode, Product } from '../types';
+import { formatVariantWithSize, getProductSizes } from '../utils/sizeHelpers';
 import { PhotoLightbox } from './PhotoLightbox';
 import { ProductCard } from './ProductCard';
 
@@ -45,7 +46,9 @@ export function ProductDetailView({
   onBuyNow,
   onShare,
 }: ProductDetailViewProps) {
+  const availableSizes = useMemo(() => getProductSizes(product), [product]);
   const [selectedVariant, setSelectedVariant] = useState(product.variants[0] || 'Standard');
+  const [selectedSize, setSelectedSize] = useState(availableSizes[0] || '');
   const [quantity, setQuantity] = useState(1);
   const [activeImgIdx, setActiveImgIdx] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
@@ -54,13 +57,25 @@ export function ProductDetailView({
 
   useEffect(() => {
     setSelectedVariant(product.variants[0] || 'Standard');
+    setSelectedSize(availableSizes[0] || '');
     setQuantity(1);
     setActiveImgIdx(0);
     setImgFailed(false);
     setLightboxOpen(false);
-  }, [product.id, product.variants]);
+  }, [product.id, product.variants, availableSizes]);
 
   const activeVariant = selectedVariant || product.variants[0] || 'Standard';
+  const activeSize =
+    availableSizes.length > 0
+      ? availableSizes.includes(selectedSize)
+        ? selectedSize
+        : availableSizes[0]
+      : undefined;
+  const combinedVariant = formatVariantWithSize(activeVariant, activeSize);
+  const showVariantPicker =
+    availableSizes.length === 0 ||
+    product.variants.length > 1 ||
+    (product.variants[0] || 'Standard').toLowerCase() !== 'standard';
   const unitPrice = getUnitPrice(product, activeVariant);
   const gallery = getProductGallery(product);
   const safeIdx = activeImgIdx < gallery.length ? activeImgIdx : 0;
@@ -123,6 +138,8 @@ export function ProductDetailView({
                   src={activeImage}
                   alt={`${product.name} photo ${safeIdx + 1}`}
                   referrerPolicy="no-referrer"
+                  decoding="async"
+                  fetchPriority="high"
                   onError={() => setImgFailed(true)}
                   className="h-full w-full object-contain"
                 />
@@ -262,31 +279,72 @@ export function ProductDetailView({
 
           <p className="mt-4 text-sm leading-relaxed text-slate-600 dark:text-neutral-300">{product.description}</p>
 
-          {/* Variants */}
-          <div className="mt-6">
-            <span className="text-xs font-semibold text-slate-700 dark:text-neutral-300">
-              {product.category === 'Gift' && product.isDigital ? 'Select value' : 'Select option'}
-            </span>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {product.variants.map((variant) => {
-                const active = variant === activeVariant;
-                return (
-                  <button
-                    key={variant}
-                    type="button"
-                    onClick={() => setSelectedVariant(variant)}
-                    className={`min-h-[38px] cursor-pointer whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                      active
-                        ? 'bg-[#0284C7] text-white dark:bg-[#29B6F6] dark:text-black'
-                        : 'bg-slate-100 text-slate-800 ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-[#1F1F1F] dark:text-neutral-200 dark:ring-white/10 dark:hover:bg-[#2A2A2A]'
-                    }`}
-                  >
-                    {variant}
-                  </button>
-                );
-              })}
+          {/* Size Selector (Shoes / Chappal & Fashion & Dress only — never Electronics) */}
+          {availableSizes.length > 0 && (
+            <div className="mt-6">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700 dark:text-neutral-300">
+                  {product.category === 'Shoes' ? 'Select shoe size' : 'Select size'}
+                </span>
+                {activeSize && (
+                  <span className="text-xs font-bold text-[#0284C7] dark:text-[#29B6F6]">
+                    Selected: {activeSize}
+                  </span>
+                )}
+              </div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {availableSizes.map((size) => {
+                  const active = size === activeSize;
+                  return (
+                    <button
+                      key={size}
+                      type="button"
+                      onClick={() => setSelectedSize(size)}
+                      className={`min-h-[40px] min-w-[48px] cursor-pointer whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                        active
+                          ? 'bg-[#0284C7] text-white ring-2 ring-[#0284C7] dark:bg-[#29B6F6] dark:text-black dark:ring-[#29B6F6]'
+                          : 'bg-slate-100 text-slate-800 ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-[#1F1F1F] dark:text-neutral-200 dark:ring-white/10 dark:hover:bg-[#2A2A2A]'
+                      }`}
+                    >
+                      {size}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
+
+          {/* Variants / Colors */}
+          {showVariantPicker && (
+            <div className="mt-5">
+              <span className="text-xs font-semibold text-slate-700 dark:text-neutral-300">
+                {product.category === 'Gift' && product.isDigital
+                  ? 'Select value'
+                  : availableSizes.length > 0
+                    ? 'Select color / option'
+                    : 'Select option'}
+              </span>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {product.variants.map((variant) => {
+                  const active = variant === activeVariant;
+                  return (
+                    <button
+                      key={variant}
+                      type="button"
+                      onClick={() => setSelectedVariant(variant)}
+                      className={`min-h-[38px] cursor-pointer whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                        active
+                          ? 'bg-[#0284C7] text-white dark:bg-[#29B6F6] dark:text-black'
+                          : 'bg-slate-100 text-slate-800 ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-[#1F1F1F] dark:text-neutral-200 dark:ring-white/10 dark:hover:bg-[#2A2A2A]'
+                      }`}
+                    >
+                      {variant}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Quantity */}
           <div className="mt-5 flex items-center gap-3">
@@ -318,7 +376,7 @@ export function ProductDetailView({
           <div className="mt-6 grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              onClick={() => onAddToBag(product, activeVariant, quantity)}
+              onClick={() => onAddToBag(product, combinedVariant, quantity)}
               className="inline-flex min-h-[46px] cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#E51926] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#C91420]"
             >
               <ShoppingCart className="h-4 w-4" aria-hidden="true" />
@@ -326,7 +384,7 @@ export function ProductDetailView({
             </button>
             <button
               type="button"
-              onClick={() => onBuyNow(product, activeVariant, quantity)}
+              onClick={() => onBuyNow(product, combinedVariant, quantity)}
               className="inline-flex min-h-[46px] cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#1B9E00] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#158000]"
             >
               <Zap className="h-4 w-4 fill-current" aria-hidden="true" />
@@ -391,8 +449,16 @@ export function ProductDetailView({
                 storeName={storeName}
                 currency={currency}
                 onSelect={onSelectProduct}
-                onAddToCart={(p) => onAddToBag(p, p.variants[0] || 'Standard', 1)}
-                onBuyNow={(p) => onBuyNow(p, p.variants[0] || 'Standard', 1)}
+                onAddToCart={(p) =>
+                  getProductSizes(p).length > 0
+                    ? onSelectProduct(p)
+                    : onAddToBag(p, p.variants[0] || 'Standard', 1)
+                }
+                onBuyNow={(p) =>
+                  getProductSizes(p).length > 0
+                    ? onSelectProduct(p)
+                    : onBuyNow(p, p.variants[0] || 'Standard', 1)
+                }
                 onShare={onShare}
               />
             ))}

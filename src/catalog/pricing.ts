@@ -1,4 +1,5 @@
 import type { CurrencyCode, Product, RazorpayMethod, StoreSettings } from '../types';
+import { formatVariantWithSize, getProductSizes, parseVariantAndSize } from '../utils/sizeHelpers';
 
 export const CURRENCY_CODE = 'INR' as const;
 
@@ -316,11 +317,20 @@ export function computeOrderTotals(
     if (!Number.isFinite(qty) || qty < 1 || qty > 50) {
       throw new Error(`Invalid quantity for ${product.name}`);
     }
-    const variant =
-      typeof item.variant === 'string' && product.variants.includes(item.variant)
-        ? item.variant
-        : product.variants[0] || 'Standard';
-    const unitPriceInr = product.variantPrices?.[variant] ?? product.priceInr;
+    const parsed = parseVariantAndSize(typeof item.variant === 'string' ? item.variant : '');
+    const baseVariant = product.variants.includes(parsed.baseVariant)
+      ? parsed.baseVariant
+      : product.variants[0] || 'Standard';
+    const availableSizes = getProductSizes(product);
+    const chosenSize =
+      parsed.size && availableSizes.some((s) => s.toUpperCase() === parsed.size!.toUpperCase())
+        ? availableSizes.find((s) => s.toUpperCase() === parsed.size!.toUpperCase())
+        : undefined;
+    const variant = formatVariantWithSize(baseVariant, chosenSize);
+    const unitPriceInr =
+      product.variantPrices?.[variant] ??
+      product.variantPrices?.[baseVariant] ??
+      product.priceInr;
     const lineTotalInr = Math.round(unitPriceInr * qty);
     subtotalInr += lineTotalInr;
     lineItems.push({

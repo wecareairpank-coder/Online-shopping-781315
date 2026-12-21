@@ -27,6 +27,7 @@ export interface Product {
   priceInr: number;
   mrpInr?: number;
   variants: string[];
+  sizes?: string[];
   variantPrices?: Record<string, number>;
   specs: Array<{ label: string; value: string }>;
   imageUrl?: string;
@@ -104,6 +105,8 @@ export interface OrderRecord {
   cancelReason?: string;
   cancelBankDetails?: BankRefundDetails;
   returnRequest?: ReturnRequest;
+  lastEmailedAt?: string;
+  lastEmailSubject?: string;
   updatedAt?: string;
   mode: 'live' | 'preview';
   createdAt: string;

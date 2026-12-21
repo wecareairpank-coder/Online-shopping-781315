@@ -24,6 +24,7 @@ import type {
   StoreSettings,
 } from './src/types.ts';
 import { validateCountryBankDetails } from './src/utils/bankValidation.ts';
+import { sanitizeSizes } from './src/utils/sizeHelpers.ts';
 
 dotenv.config();
 
@@ -294,6 +295,8 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
 
   const id = existingId || `kora-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`;
 
+  const sizes = sanitizeSizes(p.sizes, category);
+
   return {
     id,
     name,
@@ -303,6 +306,7 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
     priceInr,
     mrpInr,
     variants,
+    sizes: sizes.length > 0 ? sizes : undefined,
     specs,
     imageUrl,
     images,
@@ -338,7 +342,7 @@ function detectImageExtension(buf: Buffer, declaredType: string): 'jpg' | 'png' 
 }
 
 const app = express();
-app.use(express.json({ limit: '8mb' }));
+app.use(express.json({ limit: '16mb' }));
 
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -843,8 +847,8 @@ app.post('/api/admin/upload', requireAdmin, (req: Request, res: Response) => {
     }
     const cleanBase64 = base64.replace(/^data:image\/[a-z+]+;base64,/, '');
     const buffer = Buffer.from(cleanBase64, 'base64');
-    if (buffer.length === 0 || buffer.length > 4.5 * 1024 * 1024) {
-      res.status(400).json({ error: 'Image must be smaller than 4.5 MB.' });
+    if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
+      res.status(400).json({ error: 'Image must be smaller than 10 MB.' });
       return;
     }
     const ext = detectImageExtension(buffer, contentType);
@@ -1029,6 +1033,23 @@ app.put('/api/admin/orders/:orderNumber/status', requireAdmin, (req: Request, re
   order.updatedAt = new Date().toISOString();
   saveStore();
   res.json({ order, orders: store.orders });
+});
+
+// Log order update email sent via Gmail / Email App (no SMTP secrets needed)
+app.post('/api/admin/orders/:orderNumber/email-log', requireAdmin, (req: Request, res: Response) => {
+  const orderNumber = String(req.params.orderNumber || '').trim();
+  const order = store.orders.find((o) => o.orderNumber === orderNumber);
+  if (!order) {
+    res.status(404).json({ error: 'Order not found.' });
+    return;
+  }
+  const subject = typeof req.body?.subject === 'string' ? req.body.subject.trim().slice(0, 160) : '';
+  const sentAt = new Date().toISOString();
+  order.lastEmailedAt = sentAt;
+  order.lastEmailSubject = subject || `Order ${order.orderNumber} update`;
+  order.updatedAt = sentAt;
+  saveStore();
+  res.json({ ok: true, sentAt, order, orders: store.orders });
 });
 
 async function startServer() {

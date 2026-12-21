@@ -1,10 +1,12 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   Check,
+  Copy,
   Download,
   ImagePlus,
   Lock,
   LogOut,
+  Mail,
   MessageCircle,
   Package,
   Pencil,
@@ -31,7 +33,20 @@ import {
   StoreSettings,
 } from '../types';
 import { getBankFieldConfig } from '../utils/bankValidation';
-import { buildCustomerWhatsAppUrl, formatFullAddress } from '../utils/orderHelpers';
+import {
+  buildCustomerGmailComposeUrl,
+  buildCustomerMailtoUrl,
+  buildCustomerWhatsAppUrl,
+  buildOrderUpdateEmailContent,
+  formatFullAddress,
+} from '../utils/orderHelpers';
+import {
+  getCategorySizeGroup,
+  getDefaultSizesForCategory,
+  getProductSizes,
+  getSizePresetsForCategory,
+  sanitizeSizes,
+} from '../utils/sizeHelpers';
 
 interface AdminPanelProps {
   onCatalogUpdated: (products: Product[], settings: StoreSettings) => void;
@@ -57,6 +72,7 @@ interface ProductFormState {
   priceInr: string;
   mrpInr: string;
   variantsText: string;
+  sizes: string[];
   availability: 'In Stock' | 'Limited Run';
   images: string[];
   isDigital: boolean;
@@ -70,6 +86,7 @@ const EMPTY_FORM: ProductFormState = {
   priceInr: '',
   mrpInr: '',
   variantsText: 'Standard',
+  sizes: [],
   availability: 'In Stock',
   images: [],
   isDigital: false,
@@ -139,14 +156,21 @@ function writeLocalJson(key: string, value: unknown): boolean {
   }
 }
 
-async function compressImageToDataUrl(file: File): Promise<string> {
-  const rawUrl = await new Promise<string>((resolve, reject) => {
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
     reader.onerror = () => reject(new Error('Could not read file.'));
     reader.readAsDataURL(file);
   });
+}
 
+async function encodeHdDataUrl(
+  rawUrl: string,
+  preferredMime: string,
+  maxSide: number,
+  quality: number
+): Promise<string> {
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
     el.onload = () => resolve(el);
@@ -154,7 +178,6 @@ async function compressImageToDataUrl(file: File): Promise<string> {
     el.src = rawUrl;
   });
 
-  const maxSide = 760;
   let { width, height } = img;
   if (width > maxSide || height > maxSide) {
     const scale = maxSide / Math.max(width, height);
@@ -166,8 +189,28 @@ async function compressImageToDataUrl(file: File): Promise<string> {
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return rawUrl;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, width, height);
-  return canvas.toDataURL('image/jpeg', 0.72);
+
+  const targetMime = preferredMime === 'image/png' ? 'image/webp' : preferredMime === 'image/webp' ? 'image/webp' : 'image/jpeg';
+  const encoded = canvas.toDataURL(targetMime, quality);
+  if (targetMime === 'image/webp' && !encoded.startsWith('data:image/webp')) {
+    return canvas.toDataURL('image/jpeg', quality);
+  }
+  return encoded;
+}
+
+/**
+ * Browser-mode HD uploader: preserves original untouched bytes for small photos
+ * and encodes larger photos at Full HD (1920px, high-quality smoothing, 0.90 quality).
+ */
+async function compressImageToDataUrl(file: File): Promise<string> {
+  const rawUrl = await fileToDataUrl(file);
+  if (file.size <= 420 * 1024) {
+    return rawUrl;
+  }
+  return encodeHdDataUrl(rawUrl, file.type, 1920, 0.90);
 }
 
 export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProps) {
@@ -193,10 +236,15 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
 
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
+  const [customSizeDraft, setCustomSizeDraft] = useState('');
   const [imageUrlDraft, setImageUrlDraft] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [emailOrder, setEmailOrder] = useState<OrderRecord | null>(null);
+  const [emailSubject, setEmailSubject] = useState('');
+  const [emailBody, setEmailBody] = useState('');
+  const [emailFeedback, setEmailFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
   const [orderDrafts, setOrderDrafts] = useState<
     Record<
       string,
@@ -399,6 +447,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
 
   const openNewProductForm = () => {
     setForm(EMPTY_FORM);
+    setCustomSizeDraft('');
     setImageUrlDraft('');
     setFormOpen(true);
   };
@@ -421,12 +470,57 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       priceInr: String(product.priceInr),
       mrpInr: product.mrpInr ? String(product.mrpInr) : '',
       variantsText: product.variants.join(', '),
+      sizes: getProductSizes(product),
       availability: product.availability,
       images: existingImages.slice(0, 5),
       isDigital: Boolean(product.isDigital),
     });
+    setCustomSizeDraft('');
     setImageUrlDraft('');
     setFormOpen(true);
+  };
+
+  const handleCategoryChange = (nextCat: Exclude<ProductCategory, 'All'>) => {
+    setForm((prev) => {
+      const nextGroup = getCategorySizeGroup(nextCat);
+      const prevGroup = getCategorySizeGroup(prev.category);
+      let nextSizes = prev.sizes;
+      if (!nextGroup) {
+        // Strictly clear sizes for Electronics and non-sized categories
+        nextSizes = [];
+      } else if (nextGroup !== prevGroup) {
+        nextSizes = prev.id ? [] : getDefaultSizesForCategory(nextCat);
+      }
+      return {
+        ...prev,
+        category: nextCat,
+        sizes: nextSizes,
+        isDigital: nextCat === 'Gift' ? prev.isDigital : false,
+      };
+    });
+    setCustomSizeDraft('');
+  };
+
+  const toggleFormSize = (size: string) => {
+    setForm((prev) => {
+      const exists = prev.sizes.some((s) => s.toUpperCase() === size.toUpperCase());
+      return {
+        ...prev,
+        sizes: exists
+          ? prev.sizes.filter((s) => s.toUpperCase() !== size.toUpperCase())
+          : [...prev.sizes, size].slice(0, 20),
+      };
+    });
+  };
+
+  const handleAddCustomSize = () => {
+    const clean = customSizeDraft.trim().slice(0, 20);
+    if (!clean || !getCategorySizeGroup(form.category)) return;
+    setForm((prev) => {
+      if (prev.sizes.some((s) => s.toUpperCase() === clean.toUpperCase())) return prev;
+      return { ...prev, sizes: [...prev.sizes, clean].slice(0, 20) };
+    });
+    setCustomSizeDraft('');
   };
 
   const handleImageFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -450,11 +544,11 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
           setNotice({ type: 'error', text: `${file.name}: Use JPG, PNG, or WebP format.` });
           continue;
         }
-        const maxSizeBytes = authStatus.serverAvailable ? 4.5 * 1024 * 1024 : 10 * 1024 * 1024;
+        const maxSizeBytes = 10 * 1024 * 1024;
         if (file.size > maxSizeBytes) {
           setNotice({
             type: 'error',
-            text: `${file.name}: Image must be under ${authStatus.serverAvailable ? '4.5 MB' : '10 MB'}.`,
+            text: `${file.name}: Image must be under 10 MB.`,
           });
           continue;
         }
@@ -465,12 +559,8 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
           continue;
         }
 
-        const base64 = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result || ''));
-          reader.onerror = () => reject(new Error('Could not read file.'));
-          reader.readAsDataURL(file);
-        });
+        // Server mode: upload original untouched HD image bytes
+        const base64 = await fileToDataUrl(file);
 
         const res = await fetch('./api/admin/upload', {
           method: 'POST',
@@ -586,6 +676,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
     setSavingProduct(true);
     try {
       const isEdit = Boolean(form.id);
+      const cleanSizes = sanitizeSizes(form.sizes, form.category);
       const payload = {
         name: form.name.trim(),
         category: form.category,
@@ -595,6 +686,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         priceInr: Math.round(priceNum),
         mrpInr: mrpNum !== undefined && mrpNum > priceNum ? Math.round(mrpNum) : undefined,
         variants: variants.length > 0 ? variants : ['Standard'],
+        sizes: cleanSizes.length > 0 ? cleanSizes : undefined,
         availability: form.availability,
         imageUrl: finalImages[0] || undefined,
         images: finalImages,
@@ -603,17 +695,45 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       };
 
       if (!authStatus.serverAvailable) {
-        const nextList: Product[] = isEdit
-          ? products.map((p) => (p.id === form.id ? { ...p, ...payload, id: p.id } : p))
-          : [
-              {
-                ...payload,
-                id: `brand-${Date.now().toString(36)}`,
-                specs: [],
-              },
-              ...products,
-            ];
-        if (!writeLocalJson(LOCAL_CATALOG_KEY, nextList)) {
+        const buildList = (imgs: string[]): Product[] => {
+          const itemPayload = { ...payload, imageUrl: imgs[0] || undefined, images: imgs };
+          return isEdit
+            ? products.map((p) => (p.id === form.id ? { ...p, ...itemPayload, id: p.id } : p))
+            : [
+                {
+                  ...itemPayload,
+                  id: `brand-${Date.now().toString(36)}`,
+                  specs: [],
+                },
+                ...products,
+              ];
+        };
+
+        let nextList = buildList(finalImages);
+        let saved = writeLocalJson(LOCAL_CATALOG_KEY, nextList);
+
+        // Adaptive HD fallback if browser localStorage quota is tight
+        if (!saved && finalImages.some((u) => u.startsWith('data:image/'))) {
+          const steps: Array<[number, number]> = [
+            [1440, 0.85],
+            [1200, 0.80],
+            [960, 0.78],
+          ];
+          for (const [maxSide, quality] of steps) {
+            const optimized = await Promise.all(
+              finalImages.map((src) =>
+                src.startsWith('data:image/')
+                  ? encodeHdDataUrl(src, 'image/webp', maxSide, quality).catch(() => src)
+                  : Promise.resolve(src)
+              )
+            );
+            nextList = buildList(optimized);
+            saved = writeLocalJson(LOCAL_CATALOG_KEY, nextList);
+            if (saved) break;
+          }
+        }
+
+        if (!saved) {
           setNotice({
             type: 'error',
             text: 'Browser storage full — try using https:// image URLs or fewer large photos.',
@@ -1081,6 +1201,20 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                               <span> · {product.images.length} photos</span>
                             )}
                           </p>
+                          {(() => {
+                            const sizeGroup = getCategorySizeGroup(product.category);
+                            const sizes = getProductSizes(product);
+                            if (!sizeGroup) return null;
+                            return sizes.length > 0 ? (
+                              <p className="mt-0.5 text-[11px] font-semibold text-[#0284C7] dark:text-[#29B6F6]">
+                                Sizes: {sizes.join(', ')}
+                              </p>
+                            ) : (
+                              <p className="mt-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                                No sizes set · Edit to add {sizeGroup === 'shoes' ? 'shoe' : 'dress'} sizes
+                              </p>
+                            );
+                          })()}
                         </div>
                       </div>
                     </td>
@@ -1417,6 +1551,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                     : 'Preview mode'}
                 </dd>
               </div>
+              <div className="flex items-center justify-between">
+                <dt className="text-neutral-600 dark:text-neutral-400">Customer email updates</dt>
+                <dd className="font-semibold text-[#111827] dark:text-white">
+                  Gmail &amp; Email App ready (no setup)
+                </dd>
+              </div>
             </dl>
 
             <p className="mt-5 rounded-lg bg-neutral-50 px-4 py-3 text-xs leading-relaxed text-neutral-600 ring-1 ring-black/10 dark:bg-[#181818] dark:text-neutral-400 dark:ring-white/10">
@@ -1693,7 +1833,40 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                       </div>
                     </div>
 
+                    {order.lastEmailedAt && (
+                      <p className="mt-2 text-right text-[11px] font-medium text-sky-700 dark:text-sky-300">
+                        Last emailed: {new Date(order.lastEmailedAt).toLocaleString('en-IN')}
+                        {order.lastEmailSubject ? ` · ${order.lastEmailSubject}` : ''}
+                      </p>
+                    )}
+
                     <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                      {order.customer.email && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!settings) return;
+                            const tpl = buildOrderUpdateEmailContent(
+                              {
+                                ...order,
+                                fulfillmentStatus: draft.status,
+                                courierName: draft.courierName.trim() || order.courierName,
+                                trackingNumber: draft.trackingNumber.trim() || order.trackingNumber,
+                                statusNote: draft.statusNote.trim() || order.statusNote,
+                              },
+                              settings
+                            );
+                            setEmailOrder(order);
+                            setEmailSubject(tpl.subject);
+                            setEmailBody(tpl.body);
+                            setEmailFeedback(null);
+                          }}
+                          className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#0284C7] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0369A1]"
+                        >
+                          <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Email Customer</span>
+                        </button>
+                      )}
                       {customerWaUrl && (
                         <a
                           href={customerWaUrl}
@@ -1774,7 +1947,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   id="p-category"
                   value={form.category}
                   onChange={(e) =>
-                    setForm({ ...form, category: e.target.value as Exclude<ProductCategory, 'All'> })
+                    handleCategoryChange(e.target.value as Exclude<ProductCategory, 'All'>)
                   }
                   className="mt-1.5 w-full rounded-lg border border-black/15 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#121212] dark:text-white"
                 >
@@ -1845,16 +2018,125 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                 />
               </div>
 
+              {/* Category-Aware Size Picker (Shoes / Chappal & Fashion & Dress only — NEVER Electronics) */}
+              {getCategorySizeGroup(form.category) && (
+                <div className="sm:col-span-2 rounded-xl bg-sky-50/70 p-4 ring-1 ring-sky-200 dark:bg-[#0B1B24] dark:ring-[#29B6F6]/30">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-[#111827] dark:text-white">
+                      {form.category === 'Shoes'
+                        ? 'Available Shoe / Chappal Sizes'
+                        : 'Available Dress / Clothing Sizes'}
+                    </label>
+                    <div className="flex items-center gap-2 text-[11px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm((prev) => ({
+                            ...prev,
+                            sizes: getSizePresetsForCategory(prev.category),
+                          }))
+                        }
+                        className="cursor-pointer text-[#0284C7] hover:underline dark:text-[#29B6F6]"
+                      >
+                        Select all
+                      </button>
+                      <span className="text-neutral-400">·</span>
+                      <button
+                        type="button"
+                        onClick={() => setForm((prev) => ({ ...prev, sizes: [] }))}
+                        className="cursor-pointer text-neutral-600 hover:underline dark:text-neutral-400"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                  <p className="mt-1 text-[11px] text-neutral-600 dark:text-neutral-400">
+                    Tap the sizes available for customers to choose before ordering.
+                  </p>
+
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {getSizePresetsForCategory(form.category).map((size) => {
+                      const active = form.sizes.some((s) => s.toUpperCase() === size.toUpperCase());
+                      return (
+                        <button
+                          key={size}
+                          type="button"
+                          onClick={() => toggleFormSize(size)}
+                          className={`min-h-[36px] min-w-[46px] cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                            active
+                              ? 'bg-[#0284C7] text-white ring-2 ring-[#0284C7] dark:bg-[#29B6F6] dark:text-black dark:ring-[#29B6F6]'
+                              : 'bg-white text-neutral-700 ring-1 ring-black/15 hover:bg-neutral-100 dark:bg-[#121212] dark:text-neutral-300 dark:ring-white/15 dark:hover:bg-[#1E1E1E]'
+                          }`}
+                        >
+                          {size}
+                        </button>
+                      );
+                    })}
+                    {form.sizes
+                      .filter(
+                        (s) =>
+                          !getSizePresetsForCategory(form.category).some(
+                            (preset) => preset.toUpperCase() === s.toUpperCase()
+                          )
+                      )
+                      .map((custom) => (
+                        <button
+                          key={custom}
+                          type="button"
+                          onClick={() => toggleFormSize(custom)}
+                          className="min-h-[36px] cursor-pointer rounded-lg bg-[#0284C7] px-3 py-1.5 text-xs font-bold text-white ring-2 ring-[#0284C7] dark:bg-[#29B6F6] dark:text-black dark:ring-[#29B6F6]"
+                          title="Tap to remove custom size"
+                        >
+                          {custom} ×
+                        </button>
+                      ))}
+                  </div>
+
+                  <div className="mt-3 flex gap-2">
+                    <input
+                      type="text"
+                      value={customSizeDraft}
+                      onChange={(e) => setCustomSizeDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddCustomSize();
+                        }
+                      }}
+                      placeholder={
+                        form.category === 'Shoes'
+                          ? 'Add custom size (e.g. IND 7, EUR 42)'
+                          : 'Add custom size (e.g. 32, 34, 4XL)'
+                      }
+                      className="flex-1 rounded-lg border border-black/15 bg-white px-3 py-1.5 text-xs text-[#111827] focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#121212] dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddCustomSize}
+                      className="cursor-pointer whitespace-nowrap rounded-lg bg-[#1B9E00] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#158000]"
+                    >
+                      Add Size
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label htmlFor="p-variants" className="block text-xs font-semibold text-neutral-700 dark:text-neutral-200">
-                  Variants (comma separated)
+                  {getCategorySizeGroup(form.category)
+                    ? 'Colors / Options (comma separated)'
+                    : 'Variants (comma separated)'}
                 </label>
                 <input
                   id="p-variants"
                   type="text"
                   value={form.variantsText}
                   onChange={(e) => setForm({ ...form, variantsText: e.target.value })}
-                  placeholder="Black, Brown, Slate"
+                  placeholder={
+                    getCategorySizeGroup(form.category)
+                      ? 'Black, White, Navy (or keep Standard)'
+                      : 'Black, Brown, Slate'
+                  }
                   className="mt-1.5 w-full rounded-lg border border-black/15 bg-white px-3.5 py-2 text-sm text-[#111827] focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#121212] dark:text-white"
                 />
               </div>
@@ -1879,7 +2161,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
               <div className="sm:col-span-2">
                 <div className="flex items-center justify-between">
                   <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-200">
-                    Product Photos (up to 5)
+                    HD Product Photos (up to 5)
                   </label>
                   <span className="text-xs text-neutral-600 tabular-nums dark:text-neutral-400">
                     {form.images.length} / 5 added
@@ -1896,7 +2178,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   >
                     <ImagePlus className="h-4 w-4" aria-hidden="true" />
                     <span>
-                      {uploadingImage ? 'Uploading...' : 'Upload Photos (JPG/PNG/WebP)'}
+                      {uploadingImage ? 'Uploading HD...' : 'Upload HD Photos (JPG/PNG/WebP · up to 10 MB)'}
                     </span>
                     <input
                       type="file"
@@ -1927,7 +2209,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   </button>
                 </div>
                 <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
-                  Leave empty if you already uploaded photos from your phone gallery.
+                  Uploaded photos keep high HD quality for sharp product viewing and zoom. Leave URL empty if uploaded from gallery.
                 </p>
 
                 {form.images.length > 0 && (
@@ -2000,6 +2282,210 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Email Customer Order Update Modal */}
+      {emailOrder && settings && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px] dark:bg-black/80"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Email update for order ${emailOrder.orderNumber}`}
+          onClick={() => setEmailOrder(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl ring-1 ring-black/10 sm:p-7 dark:bg-[#121212] dark:ring-white/12"
+          >
+            <div className="flex items-center justify-between border-b border-black/10 pb-3.5 dark:border-white/12">
+              <div>
+                <h2 className="font-display text-lg font-bold text-[#111827] dark:text-white">
+                  Email Order Update
+                </h2>
+                <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
+                  To: <strong>{emailOrder.customer.fullName}</strong> ({emailOrder.customer.email})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEmailOrder(null)}
+                className="cursor-pointer rounded-lg p-1.5 text-neutral-500 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-[#262626]"
+                aria-label="Close email modal"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4">
+              <p className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-400">
+                Quick status templates
+              </p>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {FULFILLMENT_OPTIONS.map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => {
+                      const draft = getOrderDraft(emailOrder);
+                      const tpl = buildOrderUpdateEmailContent(
+                        {
+                          ...emailOrder,
+                          fulfillmentStatus: st,
+                          courierName: draft.courierName.trim() || emailOrder.courierName,
+                          trackingNumber: draft.trackingNumber.trim() || emailOrder.trackingNumber,
+                          statusNote: draft.statusNote.trim() || emailOrder.statusNote,
+                        },
+                        settings,
+                        st
+                      );
+                      setEmailSubject(tpl.subject);
+                      setEmailBody(tpl.body);
+                      setEmailFeedback(null);
+                    }}
+                    className="cursor-pointer rounded-full bg-neutral-100 px-3 py-1 text-[11px] font-semibold text-neutral-700 hover:bg-[#0284C7] hover:text-white dark:bg-[#1E1E1E] dark:text-neutral-300 dark:hover:bg-[#29B6F6] dark:hover:text-black"
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <div>
+                <label htmlFor="mail-subject" className="block text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                  Subject
+                </label>
+                <input
+                  id="mail-subject"
+                  type="text"
+                  value={emailSubject}
+                  onChange={(e) => setEmailSubject(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-black/15 bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#121212] dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="mail-body" className="block text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                  Message
+                </label>
+                <textarea
+                  id="mail-body"
+                  rows={8}
+                  value={emailBody}
+                  onChange={(e) => setEmailBody(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-black/15 bg-white px-3 py-2 font-mono text-xs leading-relaxed text-[#111827] focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#121212] dark:text-white"
+                />
+              </div>
+            </div>
+
+            {emailFeedback && (
+              <p
+                role="status"
+                className={`mt-3 rounded-lg px-3.5 py-2.5 text-xs font-medium ${
+                  emailFeedback.type === 'ok'
+                    ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 dark:bg-[#072111] dark:text-emerald-200 dark:ring-emerald-500/35'
+                    : 'bg-red-50 text-red-700 ring-1 ring-red-200 dark:bg-[#260B0D] dark:text-red-300 dark:ring-red-500/35'
+                }`}
+              >
+                {emailFeedback.text}
+              </p>
+            )}
+
+            <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] leading-relaxed text-emerald-900 ring-1 ring-emerald-200 dark:bg-[#072111] dark:text-emerald-200 dark:ring-emerald-500/35">
+              No password or setup needed. Tap <strong>Send via Gmail</strong> to open Gmail pre-filled with this order update, then just tap Send.
+            </p>
+
+            {(() => {
+              const logEmailSent = (targetOrder: OrderRecord, subjectText: string, sourceLabel: string) => {
+                const sentAt = new Date().toISOString();
+                const cleanSubject = subjectText.trim() || `Order ${targetOrder.orderNumber} update`;
+                const nextOrders = orders.map((o) =>
+                  o.orderNumber === targetOrder.orderNumber
+                    ? { ...o, lastEmailedAt: sentAt, lastEmailSubject: cleanSubject, updatedAt: sentAt }
+                    : o
+                );
+                setOrders(nextOrders);
+                onOrdersUpdated?.(nextOrders);
+                if (!authStatus.serverAvailable) {
+                  writeLocalJson(LOCAL_ORDERS_KEY, nextOrders);
+                } else if (token) {
+                  void fetch(
+                    `./api/admin/orders/${encodeURIComponent(targetOrder.orderNumber)}/email-log`,
+                    {
+                      method: 'POST',
+                      headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${token}`,
+                      },
+                      body: JSON.stringify({ subject: cleanSubject }),
+                    }
+                  )
+                    .then((res) => (res.ok ? res.json() : null))
+                    .then((data: { ok?: boolean; orders?: OrderRecord[] } | null) => {
+                      if (data?.ok && data.orders) {
+                        setOrders(data.orders);
+                        onOrdersUpdated?.(data.orders);
+                      }
+                    })
+                    .catch(() => {
+                      // Non-blocking log; user already has Gmail/Email App open
+                    });
+                }
+                setEmailFeedback({
+                  type: 'ok',
+                  text: `Opened in ${sourceLabel} — just tap Send.`,
+                });
+              };
+
+              const mailtoUrl = buildCustomerMailtoUrl(emailOrder, emailSubject, emailBody);
+              const gmailUrl = buildCustomerGmailComposeUrl(emailOrder, emailSubject, emailBody);
+
+              return (
+                <div className="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-black/10 pt-4 dark:border-white/12">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(`${emailSubject}\n\n${emailBody}`);
+                        setEmailFeedback({ type: 'ok', text: 'Email message copied.' });
+                      } catch {
+                        setEmailFeedback({ type: 'error', text: 'Could not copy message.' });
+                      }
+                    }}
+                    className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-neutral-100 px-3 py-2 text-xs font-semibold text-[#111827] hover:bg-neutral-200 dark:bg-[#1E1E1E] dark:text-neutral-200 dark:hover:bg-[#262626]"
+                  >
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Copy</span>
+                  </button>
+
+                  {mailtoUrl && (
+                    <a
+                      href={mailtoUrl}
+                      onClick={() => logEmailSent(emailOrder, emailSubject, 'Email App')}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#0284C7] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0369A1]"
+                    >
+                      <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Open Email App</span>
+                    </a>
+                  )}
+
+                  {gmailUrl && (
+                    <a
+                      href={gmailUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => logEmailSent(emailOrder, emailSubject, 'Gmail')}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1B9E00] px-4 py-2 text-xs font-semibold text-white hover:bg-[#158000]"
+                    >
+                      <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Send via Gmail</span>
+                    </a>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
         </div>
       )}
     </section>

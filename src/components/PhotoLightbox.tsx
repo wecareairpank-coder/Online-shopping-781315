@@ -118,6 +118,8 @@ export function PhotoLightbox({
           src={activeSrc}
           alt={`${title} full photo ${safeIdx + 1}`}
           referrerPolicy="no-referrer"
+          decoding="async"
+          fetchPriority="high"
           onClick={(e) => e.stopPropagation()}
           className="max-h-full max-w-full select-none object-contain"
         />

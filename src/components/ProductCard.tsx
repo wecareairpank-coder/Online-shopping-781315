@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Package, Share2, ShoppingCart, Zap } from 'l
 import { formatMoney } from '../catalog/pricing';
 import { getDiscountPercent, getProductGallery } from '../catalog/products';
 import { CurrencyCode, Product } from '../types';
+import { getProductSizes } from '../utils/sizeHelpers';
 
 interface ProductCardProps {
   product: Product;
@@ -33,6 +34,7 @@ export function ProductCard({
     product.variantPrices && Object.keys(product.variantPrices).length > 1
   );
   const discountPct = showGiftCardGraphic ? 0 : getDiscountPercent(product.mrpInr, product.priceInr);
+  const availableSizes = getProductSizes(product);
 
   useEffect(() => {
     setImgFailed(false);
@@ -57,6 +59,7 @@ export function ProductCard({
               src={primaryImage}
               alt={`${product.imageAlt}${gallery.length > 1 ? ` (${safeIdx + 1}/${gallery.length})` : ''}`}
               referrerPolicy="no-referrer"
+              decoding="async"
               onError={() => setImgFailed(true)}
               className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
             />
@@ -157,6 +160,15 @@ export function ProductCard({
           {product.category}
           <span className="mx-1" aria-hidden="true">·</span>
           {product.availability}
+          {availableSizes.length > 0 && (
+            <>
+              <span className="mx-1" aria-hidden="true">·</span>
+              <span className="font-semibold text-[#0284C7] dark:text-[#29B6F6]">
+                Sizes: {availableSizes.slice(0, 4).join(', ')}
+                {availableSizes.length > 4 ? '…' : ''}
+              </span>
+            </>
+          )}
         </p>
 
         {/* Price + crossed-out MRP + green Save % badge */}
