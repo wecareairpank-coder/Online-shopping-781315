@@ -940,7 +940,10 @@ export default function App() {
             orders={orders}
             settings={settings}
             highlightedOrderNumber={highlightedOrder}
-            onBackToStore={() => handleNavigate('store', 'collection')}
+            onBackToStore={() => {
+              setHighlightedOrder(null);
+              handleNavigate('store', 'collection');
+            }}
             onRefreshOrders={refreshOrders}
             onOrderUpdated={handleOrderUpdated}
           />
