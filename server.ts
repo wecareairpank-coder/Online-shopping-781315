@@ -14,6 +14,7 @@ import {
   SEED_PRODUCTS,
 } from './src/catalog/pricing.ts';
 import type {
+  BankRefundDetails,
   OrderFulfillmentStatus,
   OrderRecord,
   Product,
@@ -22,6 +23,7 @@ import type {
   ReturnRequestStatus,
   StoreSettings,
 } from './src/types.ts';
+import { validateCountryBankDetails } from './src/utils/bankValidation.ts';
 
 dotenv.config();
 
@@ -52,7 +54,10 @@ function loadStore(): PersistedStore {
         settings: {
           ...DEFAULT_STORE_SETTINGS,
           ...(parsed.settings ?? {}),
-          codEnabled: false,
+          codEnabled:
+            typeof parsed.settings?.codEnabled === 'boolean'
+              ? parsed.settings.codEnabled
+              : DEFAULT_STORE_SETTINGS.codEnabled,
         },
         orders: Array.isArray(parsed.orders) ? parsed.orders : [],
       };
@@ -294,7 +299,7 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
     name,
     category,
     subtitle: subtitle || `${category} collection`,
-    description: description || `${name} available for prepaid online order via Razorpay.`,
+    description: description || `${name} available for online payment via Razorpay or Cash on Delivery.`,
     priceInr,
     mrpInr,
     variants,
@@ -371,7 +376,7 @@ app.get('/api/razorpay/config', (_req: Request, res: Response) => {
     configured: Boolean(creds),
     keyId: creds ? creds.keyId : null,
     currency: CURRENCY_CODE,
-    codEnabled: false,
+    codEnabled: Boolean(store.settings.codEnabled),
     enabledPaymentMethods: store.settings.enabledPaymentMethods,
   });
 });
@@ -384,8 +389,8 @@ app.post('/api/razorpay/create-order', async (req: Request, res: Response) => {
     const promoCode = typeof req.body?.promoCode === 'string' ? req.body.promoCode.trim().slice(0, 32) : '';
     const displayCurrency =
       typeof req.body?.displayCurrency === 'string' ? req.body.displayCurrency.trim().toUpperCase().slice(0, 6) : 'INR';
-    const totals = computeOrderTotals(items, store.products, store.settings, promoCode, customer.country);
-    const receipt = `SAIDUL-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const totals = computeOrderTotals(items, store.products, store.settings, promoCode, customer.country, false);
+    const receipt = `BRAND-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
     const creds = getRazorpayCredentials();
     if (!creds) {
@@ -495,19 +500,81 @@ app.post('/api/orders/record', (req: Request, res: Response) => {
       return;
     }
     const rawCust = (order.customer ?? {}) as unknown as Record<string, unknown>;
+    const isCod = order.paymentMethod === 'COD' || order.paymentStatus === 'COD Pending';
+    if (isCod && !store.settings.codEnabled) {
+      res.status(400).json({ error: 'Cash on Delivery is currently disabled.' });
+      return;
+    }
+    const custCountry =
+      typeof rawCust.country === 'string' ? rawCust.country.trim().toUpperCase().slice(0, 10) : 'IN';
+    let cleanSubtotal = Number(order.subtotalInr) || 0;
+    let cleanShipping = Number(order.shippingInr) || 0;
+    let cleanDiscount = Number(order.discountInr) || 0;
+    let cleanTotal = Number(order.totalInr) || 0;
+    let cleanPromo = order.promoCode;
+    let cleanZone = order.shippingZone;
+
+    // Server-side rule: Cash on Delivery NEVER allows promo codes
+    if (isCod) {
+      cleanPromo = undefined;
+      cleanDiscount = 0;
+      const canRecompute =
+        order.items.length > 0 &&
+        order.items.every((i) => store.products.some((p) => p.id === i.productId));
+      if (canRecompute) {
+        const recomputed = computeOrderTotals(
+          order.items.map((i) => ({
+            productId: i.productId,
+            variant: i.variant,
+            quantity: i.quantity,
+          })),
+          store.products,
+          store.settings,
+          '',
+          custCountry,
+          true
+        );
+        if (recomputed.allDigital) {
+          res.status(400).json({ error: 'Cash on Delivery is not available for digital gift cards.' });
+          return;
+        }
+        cleanSubtotal = recomputed.subtotalInr;
+        cleanShipping = recomputed.shippingInr;
+        cleanTotal = recomputed.totalInr;
+        cleanZone = recomputed.shippingZone;
+      } else {
+        cleanTotal = Math.max(0, cleanSubtotal + cleanShipping);
+      }
+    }
+
     const clean: OrderRecord = {
       ...order,
       orderNumber: order.orderNumber.trim().slice(0, 60),
+      paymentMethod: isCod ? 'COD' : order.paymentMethod,
+      paymentStatus: isCod ? 'COD Pending' : order.paymentStatus,
+      razorpayOrderId: isCod ? 'COD' : String(order.razorpayOrderId || ''),
+      razorpayPaymentId: isCod ? 'COD_PENDING' : String(order.razorpayPaymentId || ''),
+      subtotalInr: cleanSubtotal,
+      promoCode: cleanPromo,
+      discountInr: cleanDiscount,
+      shippingInr: cleanShipping,
+      shippingZone: cleanZone,
+      totalInr: cleanTotal,
       fulfillmentStatus: 'Confirmed',
+      cancelBankDetails: undefined,
+      returnRequest: undefined,
       updatedAt: new Date().toISOString(),
       createdAt: order.createdAt || new Date().toISOString(),
       customer: {
         fullName: typeof rawCust.fullName === 'string' ? rawCust.fullName.trim().slice(0, 100) : '',
         email: typeof rawCust.email === 'string' ? rawCust.email.trim().slice(0, 120) : '',
         phone: typeof rawCust.phone === 'string' ? rawCust.phone.replace(/[^\d+]/g, '').slice(0, 20) : '',
-        country: typeof rawCust.country === 'string' ? rawCust.country.trim().toUpperCase().slice(0, 10) : 'IN',
+        country: custCountry,
         address: typeof rawCust.address === 'string' ? rawCust.address.trim().slice(0, 400) : '',
-        landmark: typeof rawCust.landmark === 'string' && rawCust.landmark.trim() ? rawCust.landmark.trim().slice(0, 200) : undefined,
+        landmark:
+          typeof rawCust.landmark === 'string' && rawCust.landmark.trim()
+            ? rawCust.landmark.trim().slice(0, 200)
+            : undefined,
         city: typeof rawCust.city === 'string' ? rawCust.city.trim().slice(0, 80) : '',
         state: typeof rawCust.state === 'string' ? rawCust.state.trim().slice(0, 80) : '',
         pincode: typeof rawCust.pincode === 'string' ? rawCust.pincode.trim().slice(0, 16) : '',
@@ -574,7 +641,8 @@ app.get('/api/orders/track/:orderNumber', (req: Request, res: Response) => {
   });
 });
 
-// Customer cancels order ONLY before admin packs it (status must be Confirmed)
+// Customer cancels order ONLY before admin packs it (status must be Confirmed).
+// Paid online orders REQUIRE valid country-specific bank details for refund.
 app.post('/api/orders/:orderNumber/cancel', (req: Request, res: Response) => {
   const orderNumber = String(req.params.orderNumber || '').trim();
   const order = store.orders.find((o) => o.orderNumber.toUpperCase() === orderNumber.toUpperCase());
@@ -587,16 +655,55 @@ app.post('/api/orders/:orderNumber/cancel', (req: Request, res: Response) => {
     res.status(400).json({ error: 'Order has already been packed and cannot be cancelled.' });
     return;
   }
+
+  const paid = order.paymentMethod !== 'COD' && order.paymentStatus !== 'COD Pending';
+  let cancelBankDetails: BankRefundDetails | undefined;
+
+  if (paid) {
+    const check = validateCountryBankDetails({
+      country: String(order.customer.country || 'IN'),
+      bankAccountHolder: String(req.body?.bankAccountHolder || ''),
+      bankName: String(req.body?.bankName || ''),
+      accountNumber: String(req.body?.accountNumber || ''),
+      confirmAccountNumber:
+        typeof req.body?.confirmAccountNumber === 'string'
+          ? req.body.confirmAccountNumber
+          : undefined,
+      ifscCode: String(req.body?.ifscCode || ''),
+      upiId: typeof req.body?.upiId === 'string' ? req.body.upiId : undefined,
+    });
+    if (!check.valid || !check.sanitized) {
+      res.status(400).json({ error: check.error || 'Enter valid refund bank account details.' });
+      return;
+    }
+    cancelBankDetails = check.sanitized;
+  }
+
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 200) : '';
+  const nowIso = new Date().toISOString();
   order.fulfillmentStatus = 'Cancelled';
-  order.cancelledAt = new Date().toISOString();
+  order.cancelledAt = nowIso;
   order.cancelReason = reason || 'Cancelled by customer before packing';
-  order.updatedAt = order.cancelledAt;
+  if (cancelBankDetails) {
+    order.cancelBankDetails = cancelBankDetails;
+  }
+  order.updatedAt = nowIso;
   saveStore();
-  res.json({ ok: true, order });
+  res.json({
+    ok: true,
+    cancelledAt: nowIso,
+    cancelReason: order.cancelReason,
+    cancelBankSummary: cancelBankDetails
+      ? {
+          bankName: cancelBankDetails.bankName,
+          last4: cancelBankDetails.accountNumber.slice(-4),
+          country: cancelBankDetails.country,
+        }
+      : null,
+  });
 });
 
-// Customer submits return request with bank details within 6 days of delivery
+// Customer submits return request with country-specific bank details within 6 days of delivery
 const RETURN_WINDOW_MS = 6 * 24 * 60 * 60 * 1000;
 app.post('/api/orders/:orderNumber/return', (req: Request, res: Response) => {
   const orderNumber = String(req.params.orderNumber || '').trim();
@@ -619,26 +726,25 @@ app.post('/api/orders/:orderNumber/return', (req: Request, res: Response) => {
     return;
   }
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 200) : '';
-  const bankAccountHolder = typeof req.body?.bankAccountHolder === 'string' ? req.body.bankAccountHolder.trim().slice(0, 100) : '';
-  const bankName = typeof req.body?.bankName === 'string' ? req.body.bankName.trim().slice(0, 100) : '';
-  const accountNumber = typeof req.body?.accountNumber === 'string' ? req.body.accountNumber.replace(/\s+/g, '').slice(0, 30) : '';
-  const ifscCode = typeof req.body?.ifscCode === 'string' ? req.body.ifscCode.trim().toUpperCase().slice(0, 20) : '';
-  const upiId = typeof req.body?.upiId === 'string' ? req.body.upiId.trim().slice(0, 80) : '';
-
   if (reason.length < 3) {
     res.status(400).json({ error: 'Please select or enter a return reason.' });
     return;
   }
-  if (bankAccountHolder.length < 2 || bankName.length < 2) {
-    res.status(400).json({ error: 'Please enter bank name and account holder name.' });
-    return;
-  }
-  if (!/^[A-Za-z0-9]{6,30}$/.test(accountNumber)) {
-    res.status(400).json({ error: 'Please enter a valid bank account number.' });
-    return;
-  }
-  if (ifscCode.length < 4) {
-    res.status(400).json({ error: 'Please enter a valid IFSC / SWIFT / Routing code.' });
+
+  const check = validateCountryBankDetails({
+    country: String(order.customer.country || 'IN'),
+    bankAccountHolder: String(req.body?.bankAccountHolder || ''),
+    bankName: String(req.body?.bankName || ''),
+    accountNumber: String(req.body?.accountNumber || ''),
+    confirmAccountNumber:
+      typeof req.body?.confirmAccountNumber === 'string'
+        ? req.body.confirmAccountNumber
+        : undefined,
+    ifscCode: String(req.body?.ifscCode || ''),
+    upiId: typeof req.body?.upiId === 'string' ? req.body.upiId : undefined,
+  });
+  if (!check.valid || !check.sanitized) {
+    res.status(400).json({ error: check.error || 'Enter valid refund bank account details.' });
     return;
   }
 
@@ -646,11 +752,7 @@ app.post('/api/orders/:orderNumber/return', (req: Request, res: Response) => {
   order.returnRequest = {
     requestedAt: nowIso,
     reason,
-    bankAccountHolder,
-    bankName,
-    accountNumber,
-    ifscCode,
-    upiId: upiId || undefined,
+    ...check.sanitized,
     status: 'Requested',
   };
   order.updatedAt = nowIso;
@@ -808,7 +910,7 @@ app.delete('/api/admin/products/:id', requireAdmin, (req: Request, res: Response
   res.json({ ok: true, products: store.products });
 });
 
-// Protected Payment & Store Settings (no API key fields, COD permanently disabled)
+// Protected Payment & Store Settings (no API key fields)
 app.put('/api/admin/settings', requireAdmin, (req: Request, res: Response) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   const storeName =
@@ -866,7 +968,7 @@ app.put('/api/admin/settings', requireAdmin, (req: Request, res: Response) => {
     enabledPaymentMethods,
     promoCode,
     promoDiscountPercent,
-    codEnabled: false,
+    codEnabled: typeof body.codEnabled === 'boolean' ? body.codEnabled : store.settings.codEnabled,
   };
   saveStore();
   res.json({ settings: store.settings });
@@ -951,7 +1053,7 @@ async function startServer() {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    console.log(`Saidul Store server listening on http://0.0.0.0:${port}`);
+    console.log(`Brand Store server listening on http://0.0.0.0:${port}`);
   });
 }
 

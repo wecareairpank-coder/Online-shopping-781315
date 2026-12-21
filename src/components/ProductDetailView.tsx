@@ -6,6 +6,7 @@ import {
   Minus,
   Package,
   Plus,
+  Share2,
   ShieldCheck,
   ShoppingCart,
   Truck,
@@ -23,10 +24,12 @@ interface ProductDetailViewProps {
   storeName: string;
   currency: CurrencyCode;
   freeShippingLabel: string;
+  codEnabled?: boolean;
   onBack: () => void;
   onSelectProduct: (product: Product) => void;
   onAddToBag: (product: Product, variant: string, quantity: number) => void;
   onBuyNow: (product: Product, variant: string, quantity: number) => void;
+  onShare?: (product: Product) => void;
 }
 
 export function ProductDetailView({
@@ -35,10 +38,12 @@ export function ProductDetailView({
   storeName,
   currency,
   freeShippingLabel,
+  codEnabled = true,
   onBack,
   onSelectProduct,
   onAddToBag,
   onBuyNow,
+  onShare,
 }: ProductDetailViewProps) {
   const [selectedVariant, setSelectedVariant] = useState(product.variants[0] || 'Standard');
   const [quantity, setQuantity] = useState(1);
@@ -99,9 +104,9 @@ export function ProductDetailView({
 
   return (
     <section className="mx-auto max-w-6xl px-3 py-5 sm:px-6 sm:py-10 lg:px-8">
-      <div className="overflow-hidden rounded-2xl bg-[#121212] ring-1 ring-white/12 md:grid md:grid-cols-12">
+      <div className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200 md:grid md:grid-cols-12 dark:bg-[#121212] dark:shadow-none dark:ring-white/12">
         {/* Left: Interactive Multi-Photo Gallery with Zoom */}
-        <div className="flex flex-col bg-[#0D0D0D] md:col-span-6 lg:col-span-7">
+        <div className="flex flex-col bg-slate-100 md:col-span-6 lg:col-span-7 dark:bg-[#0D0D0D]">
           <div
             className="relative flex-1"
             onTouchStart={handleTouchStart}
@@ -112,7 +117,7 @@ export function ProductDetailView({
                 type="button"
                 onClick={() => setLightboxOpen(true)}
                 aria-label="Open full-screen photo viewer"
-                className="group relative flex aspect-square max-h-[480px] w-full cursor-zoom-in items-center justify-center bg-[#0D0D0D] sm:aspect-[4/3]"
+                className="group relative flex aspect-square max-h-[480px] w-full cursor-zoom-in items-center justify-center bg-slate-100 sm:aspect-[4/3] dark:bg-[#0D0D0D]"
               >
                 <img
                   src={activeImage}
@@ -144,7 +149,7 @@ export function ProductDetailView({
                 </div>
               </div>
             ) : (
-              <div className="flex aspect-[4/3] w-full flex-col items-center justify-center gap-2 text-neutral-400 md:min-h-[420px]">
+              <div className="flex aspect-[4/3] w-full flex-col items-center justify-center gap-2 text-slate-400 md:min-h-[420px] dark:text-neutral-400">
                 <Package className="h-10 w-10" aria-hidden="true" />
                 <span className="text-sm font-medium">{product.name}</span>
               </div>
@@ -173,7 +178,7 @@ export function ProductDetailView({
           </div>
 
           {gallery.length > 1 && (
-            <div className="flex items-center gap-2.5 overflow-x-auto border-t border-white/10 bg-[#121212] px-4 py-3">
+            <div className="flex items-center gap-2.5 overflow-x-auto border-t border-slate-200 bg-white px-4 py-3 dark:border-white/10 dark:bg-[#121212]">
               {gallery.map((src, idx) => {
                 const active = idx === safeIdx;
                 return (
@@ -187,8 +192,8 @@ export function ProductDetailView({
                     aria-label={`Show photo ${idx + 1}`}
                     className={`h-16 w-16 shrink-0 cursor-pointer overflow-hidden rounded-lg transition-all ${
                       active
-                        ? 'ring-2 ring-[#29B6F6] opacity-100'
-                        : 'opacity-60 hover:opacity-100'
+                        ? 'opacity-100 ring-2 ring-[#0284C7] dark:ring-[#29B6F6]'
+                        : 'opacity-65 hover:opacity-100'
                     }`}
                   >
                     <img
@@ -206,31 +211,44 @@ export function ProductDetailView({
 
         {/* Right: Product Info & Purchase Actions */}
         <div className="flex flex-col p-5 sm:p-8 md:col-span-6 lg:col-span-5">
-          <p className="text-xs font-medium text-neutral-400">
-            {product.category}
-            <span className="mx-1.5" aria-hidden="true">·</span>
-            {product.availability}
-            {gallery.length > 1 && (
-              <>
-                <span className="mx-1.5" aria-hidden="true">·</span>
-                {gallery.length} photos
-              </>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-slate-500 dark:text-neutral-400">
+              {product.category}
+              <span className="mx-1.5" aria-hidden="true">·</span>
+              {product.availability}
+              {gallery.length > 1 && (
+                <>
+                  <span className="mx-1.5" aria-hidden="true">·</span>
+                  {gallery.length} photos
+                </>
+              )}
+            </p>
+            {onShare && (
+              <button
+                type="button"
+                onClick={() => onShare(product)}
+                className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-200 hover:text-[#0284C7] dark:border-white/15 dark:bg-[#1E1E1E] dark:text-neutral-200 dark:hover:bg-[#2A2A2A] dark:hover:text-[#29B6F6]"
+                aria-label={`Share link for ${product.name}`}
+              >
+                <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Share</span>
+              </button>
             )}
-          </p>
+          </div>
 
-          <h1 className="mt-2 font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
+          <h1 className="mt-2 font-display text-2xl font-bold tracking-tight text-[#111827] sm:text-3xl dark:text-white">
             {product.name}
           </h1>
 
-          <p className="mt-1.5 text-sm font-medium text-[#29B6F6]">{product.subtitle}</p>
+          <p className="mt-1.5 text-sm font-medium text-[#0284C7] dark:text-[#29B6F6]">{product.subtitle}</p>
 
           <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
-            <p className="font-mono text-2xl font-bold text-white tabular-nums">
+            <p className="font-mono text-2xl font-bold text-[#111827] tabular-nums dark:text-white">
               {formatMoney(unitPrice, currency)}
             </p>
             {!showGiftCardGraphic && product.mrpInr && product.mrpInr > unitPrice && (
               <>
-                <span className="font-mono text-sm text-neutral-500 line-through tabular-nums">
+                <span className="font-mono text-sm text-slate-400 line-through tabular-nums dark:text-neutral-500">
                   MRP {formatMoney(product.mrpInr, currency)}
                 </span>
                 {discountPct > 0 && (
@@ -242,11 +260,11 @@ export function ProductDetailView({
             )}
           </div>
 
-          <p className="mt-4 text-sm leading-relaxed text-neutral-300">{product.description}</p>
+          <p className="mt-4 text-sm leading-relaxed text-slate-600 dark:text-neutral-300">{product.description}</p>
 
           {/* Variants */}
           <div className="mt-6">
-            <span className="text-xs font-semibold text-neutral-300">
+            <span className="text-xs font-semibold text-slate-700 dark:text-neutral-300">
               {product.category === 'Gift' && product.isDigital ? 'Select value' : 'Select option'}
             </span>
             <div className="mt-2 flex flex-wrap gap-2">
@@ -259,8 +277,8 @@ export function ProductDetailView({
                     onClick={() => setSelectedVariant(variant)}
                     className={`min-h-[38px] cursor-pointer whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
                       active
-                        ? 'bg-[#29B6F6] text-black'
-                        : 'bg-[#1F1F1F] text-neutral-200 ring-1 ring-white/10 hover:bg-[#2A2A2A]'
+                        ? 'bg-[#0284C7] text-white dark:bg-[#29B6F6] dark:text-black'
+                        : 'bg-slate-100 text-slate-800 ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-[#1F1F1F] dark:text-neutral-200 dark:ring-white/10 dark:hover:bg-[#2A2A2A]'
                     }`}
                   >
                     {variant}
@@ -272,23 +290,23 @@ export function ProductDetailView({
 
           {/* Quantity */}
           <div className="mt-5 flex items-center gap-3">
-            <span className="text-xs font-semibold text-neutral-300">Quantity</span>
-            <div className="inline-flex h-10 items-center rounded-lg bg-[#1F1F1F] p-1 ring-1 ring-white/10">
+            <span className="text-xs font-semibold text-slate-700 dark:text-neutral-300">Quantity</span>
+            <div className="inline-flex h-10 items-center rounded-lg bg-slate-100 p-1 ring-1 ring-slate-200 dark:bg-[#1F1F1F] dark:ring-white/10">
               <button
                 type="button"
                 onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-neutral-200 hover:bg-white/10"
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-slate-700 hover:bg-white dark:text-neutral-200 dark:hover:bg-white/10"
                 aria-label="Decrease quantity"
               >
                 <Minus className="h-4 w-4" />
               </button>
-              <span className="w-8 text-center font-mono text-sm font-semibold text-white tabular-nums">
+              <span className="w-8 text-center font-mono text-sm font-semibold text-[#111827] tabular-nums dark:text-white">
                 {quantity}
               </span>
               <button
                 type="button"
                 onClick={() => setQuantity((q) => Math.min(20, q + 1))}
-                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-neutral-200 hover:bg-white/10"
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-slate-700 hover:bg-white dark:text-neutral-200 dark:hover:bg-white/10"
                 aria-label="Increase quantity"
               >
                 <Plus className="h-4 w-4" />
@@ -296,7 +314,7 @@ export function ProductDetailView({
             </div>
           </div>
 
-          {/* Actions matching screenshot Red + Green */}
+          {/* Actions matching signature Red + Green */}
           <div className="mt-6 grid grid-cols-2 gap-2.5">
             <button
               type="button"
@@ -317,24 +335,28 @@ export function ProductDetailView({
           </div>
 
           {product.specs.length > 0 && (
-            <dl className="mt-6 space-y-2 border-t border-white/10 pt-4 text-xs">
+            <dl className="mt-6 space-y-2 border-t border-slate-200 pt-4 text-xs dark:border-white/10">
               {product.specs.map((spec) => (
                 <div key={spec.label} className="flex items-start justify-between gap-4">
-                  <dt className="text-neutral-400">{spec.label}</dt>
-                  <dd className="text-right font-medium text-white">{spec.value}</dd>
+                  <dt className="text-slate-500 dark:text-neutral-400">{spec.label}</dt>
+                  <dd className="text-right font-medium text-[#111827] dark:text-white">{spec.value}</dd>
                 </div>
               ))}
             </dl>
           )}
 
-          <div className="mt-6 space-y-2 border-t border-white/10 pt-4 text-xs text-neutral-400">
+          <div className="mt-6 space-y-2 border-t border-slate-200 pt-4 text-xs text-slate-600 dark:border-white/10 dark:text-neutral-400">
             <p className="flex items-center gap-2">
-              <Truck className="h-4 w-4 shrink-0 text-[#29B6F6]" aria-hidden="true" />
+              <Truck className="h-4 w-4 shrink-0 text-[#0284C7] dark:text-[#29B6F6]" aria-hidden="true" />
               <span>{freeShippingLabel}</span>
             </p>
             <p className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 shrink-0 text-[#22C55E]" aria-hidden="true" />
-              <span>Prepaid online checkout via Razorpay only. Cash on Delivery unavailable.</span>
+              <ShieldCheck className="h-4 w-4 shrink-0 text-[#16A34A] dark:text-[#22C55E]" aria-hidden="true" />
+              <span>
+                {codEnabled && !product.isDigital
+                  ? 'Razorpay online payment (promo eligible) or Cash on Delivery (no promo code on COD).'
+                  : 'Secure prepaid online checkout via Razorpay.'}
+              </span>
             </p>
           </div>
         </div>
@@ -342,20 +364,20 @@ export function ProductDetailView({
 
       {/* More Products 2-column mobile grid directly below */}
       {moreProducts.length > 0 && (
-        <div className="mt-10 border-t border-white/10 pt-8 sm:mt-12 sm:pt-10">
+        <div className="mt-10 border-t border-slate-200 pt-8 sm:mt-12 sm:pt-10 dark:border-white/10">
           <div className="flex items-end justify-between gap-4">
             <div>
-              <h2 className="font-display text-xl font-bold tracking-tight text-white sm:text-2xl">
+              <h2 className="font-display text-xl font-bold tracking-tight text-[#111827] sm:text-2xl dark:text-white">
                 More Products
               </h2>
-              <p className="mt-0.5 text-xs text-neutral-400 sm:text-sm">
+              <p className="mt-0.5 text-xs text-slate-500 sm:text-sm dark:text-neutral-400">
                 Explore {moreProducts.length} more {moreProducts.length === 1 ? 'item' : 'items'} in {storeName}
               </p>
             </div>
             <button
               type="button"
               onClick={onBack}
-              className="cursor-pointer whitespace-nowrap text-xs font-semibold text-[#29B6F6] underline underline-offset-2 hover:text-white"
+              className="cursor-pointer whitespace-nowrap text-xs font-semibold text-[#0284C7] underline underline-offset-2 hover:text-[#111827] dark:text-[#29B6F6] dark:hover:text-white"
             >
               View all
             </button>
@@ -371,6 +393,7 @@ export function ProductDetailView({
                 onSelect={onSelectProduct}
                 onAddToCart={(p) => onAddToBag(p, p.variants[0] || 'Standard', 1)}
                 onBuyNow={(p) => onBuyNow(p, p.variants[0] || 'Standard', 1)}
+                onShare={onShare}
               />
             ))}
           </div>

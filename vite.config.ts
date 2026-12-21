@@ -16,11 +16,11 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: './',
-          name: 'Saidul Store',
-          short_name: 'Saidul Store',
-          description: 'Saidul Store — everyday essentials with instant prepaid Razorpay checkout and worldwide shipping.',
-          theme_color: '#000000',
-          background_color: '#000000',
+          name: 'Brand Store',
+          short_name: 'Brand Store',
+          description: 'Brand Store — everyday essentials with Razorpay prepaid checkout, Cash on Delivery, and worldwide shipping.',
+          theme_color: '#fafafa',
+          background_color: '#fafafa',
           display: 'standalone',
           orientation: 'portrait-primary',
           start_url: './',
@@ -47,42 +47,18 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//, /\/api\//],
+          globPatterns: [],
+          navigateFallback: null,
+          cleanupOutdatedCaches: true,
           runtimeCaching: [
             {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'gstatic-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
+              urlPattern: /.*/i,
+              handler: 'NetworkOnly',
             },
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

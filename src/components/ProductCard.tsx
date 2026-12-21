@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Package, ShoppingCart, Zap } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Package, Share2, ShoppingCart, Zap } from 'lucide-react';
 import { formatMoney } from '../catalog/pricing';
 import { getDiscountPercent, getProductGallery } from '../catalog/products';
 import { CurrencyCode, Product } from '../types';
@@ -11,6 +11,7 @@ interface ProductCardProps {
   onSelect: (product: Product) => void;
   onAddToCart: (product: Product) => void;
   onBuyNow: (product: Product) => void;
+  onShare?: (product: Product) => void;
 }
 
 export function ProductCard({
@@ -20,6 +21,7 @@ export function ProductCard({
   onSelect,
   onAddToCart,
   onBuyNow,
+  onShare,
 }: ProductCardProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -41,13 +43,13 @@ export function ProductCard({
   }, [product.id]);
 
   return (
-    <article className="group flex h-full flex-col overflow-hidden rounded-xl bg-[#121212] ring-1 ring-white/12 transition-[transform,border-color,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:ring-white/25">
-      {/* Full-bleed dark photo stage with quick multi-photo switcher */}
-      <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#1A1A1A]">
+    <article className="group flex h-full flex-col overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-slate-200 transition-[transform,border-color,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:ring-slate-300 dark:bg-[#121212] dark:shadow-none dark:ring-white/12 dark:hover:ring-white/25">
+      {/* Full-bleed photo stage with share button + quick multi-photo switcher */}
+      <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100 dark:bg-[#1A1A1A]">
         <button
           type="button"
           onClick={() => onSelect(product)}
-          className="block h-full w-full cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#29B6F6]"
+          className="block h-full w-full cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0284C7] dark:focus-visible:outline-[#29B6F6]"
           aria-label={`View details and photos for ${product.name}`}
         >
           {primaryImage && !imgFailed ? (
@@ -80,7 +82,7 @@ export function ProductCard({
               </div>
             </div>
           ) : (
-            <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#1A1A1A] text-neutral-400">
+            <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-slate-100 text-slate-400 dark:bg-[#1A1A1A] dark:text-neutral-400">
               <Package className="h-7 w-7 sm:h-8 sm:w-8" aria-hidden="true" />
               <span className="line-clamp-2 px-3 text-center text-[11px] font-medium">
                 {product.name}
@@ -88,6 +90,21 @@ export function ProductCard({
             </div>
           )}
         </button>
+
+        {onShare && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onShare(product);
+            }}
+            aria-label={`Share link for ${product.name}`}
+            title="Share product link"
+            className="absolute right-1.5 top-1.5 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-white/90 text-slate-800 shadow-sm ring-1 ring-slate-200 backdrop-blur-sm transition-colors hover:bg-white hover:text-[#0284C7] sm:right-2 sm:top-2 sm:h-8 sm:w-8 dark:bg-black/75 dark:text-white dark:ring-white/20 dark:hover:bg-black dark:hover:text-[#29B6F6]"
+          >
+            <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        )}
 
         {!showGiftCardGraphic && gallery.length > 1 && (
           <>
@@ -122,21 +139,21 @@ export function ProductCard({
         )}
       </div>
 
-      {/* Stylish dark card content inspired by bold D2C mobile grids */}
+      {/* Card content */}
       <div className="flex flex-1 flex-col p-2.5 sm:p-4">
         <button
           type="button"
           onClick={() => onSelect(product)}
-          className="line-clamp-2 cursor-pointer text-left font-display text-[13px] font-bold leading-snug text-white transition-colors hover:text-[#29B6F6] sm:text-[17px]"
+          className="line-clamp-2 cursor-pointer text-left font-display text-[13px] font-bold leading-snug text-[#111827] transition-colors hover:text-[#0284C7] sm:text-[17px] dark:text-white dark:hover:text-[#29B6F6]"
         >
           {product.name}
         </button>
 
-        <p className="mt-1 line-clamp-2 text-[11px] font-medium leading-snug text-[#29B6F6] sm:text-[13px]">
+        <p className="mt-1 line-clamp-2 text-[11px] font-medium leading-snug text-[#0284C7] sm:text-[13px] dark:text-[#29B6F6]">
           {product.subtitle}
         </p>
 
-        <p className="mt-1.5 truncate text-[10px] text-neutral-400 sm:text-[11px]">
+        <p className="mt-1.5 truncate text-[10px] text-slate-500 sm:text-[11px] dark:text-neutral-400">
           {product.category}
           <span className="mx-1" aria-hidden="true">·</span>
           {product.availability}
@@ -145,14 +162,14 @@ export function ProductCard({
         {/* Price + crossed-out MRP + green Save % badge */}
         <div className="mt-auto pt-2.5 sm:pt-3.5">
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-            <span className="font-mono text-[13px] font-bold text-white tabular-nums sm:text-base">
+            <span className="font-mono text-[13px] font-bold text-[#111827] tabular-nums sm:text-base dark:text-white">
               {hasTieredPrices
                 ? `From ${formatMoney(product.priceInr, currency)}`
                 : formatMoney(product.priceInr, currency)}
             </span>
             {!showGiftCardGraphic && product.mrpInr && product.mrpInr > product.priceInr && (
               <>
-                <span className="font-mono text-[10px] text-neutral-500 line-through tabular-nums sm:text-xs">
+                <span className="font-mono text-[10px] text-slate-400 line-through tabular-nums sm:text-xs dark:text-neutral-500">
                   {formatMoney(product.mrpInr, currency)}
                 </span>
                 {discountPct > 0 && (

@@ -15,6 +15,7 @@ export type ProductCategory =
   | 'Gift'
   | 'Other';
 export type RazorpayMethod = 'UPI' | 'Card' | 'Net Banking' | 'Wallet';
+export type PaymentMethod = RazorpayMethod | 'COD';
 export type CurrencyCode = 'INR' | 'USD' | 'EUR' | 'GBP' | 'AED' | 'BDT' | 'CAD' | 'AUD' | 'SGD' | 'SAR';
 
 export interface Product {
@@ -47,7 +48,7 @@ export interface StoreSettings {
   enabledPaymentMethods: RazorpayMethod[];
   promoCode: string;
   promoDiscountPercent: number;
-  codEnabled: false;
+  codEnabled: boolean;
 }
 
 export interface CartItem {
@@ -72,14 +73,18 @@ export type OrderFulfillmentStatus = 'Confirmed' | 'Packed' | 'Shipped' | 'Deliv
 
 export type ReturnRequestStatus = 'Requested' | 'Approved' | 'Rejected' | 'Refunded';
 
-export interface ReturnRequest {
-  requestedAt: string;
-  reason: string;
+export interface BankRefundDetails {
+  country: string;
   bankAccountHolder: string;
   bankName: string;
   accountNumber: string;
   ifscCode: string;
   upiId?: string;
+}
+
+export interface ReturnRequest extends BankRefundDetails {
+  requestedAt: string;
+  reason: string;
   status: ReturnRequestStatus;
   adminNote?: string;
 }
@@ -88,8 +93,8 @@ export interface OrderRecord {
   orderNumber: string;
   razorpayOrderId: string;
   razorpayPaymentId: string;
-  paymentMethod: RazorpayMethod;
-  paymentStatus: 'Verified' | 'Preview Paid';
+  paymentMethod: PaymentMethod;
+  paymentStatus: 'Verified' | 'Preview Paid' | 'COD Pending';
   fulfillmentStatus?: OrderFulfillmentStatus;
   courierName?: string;
   trackingNumber?: string;
@@ -97,6 +102,7 @@ export interface OrderRecord {
   deliveredAt?: string;
   cancelledAt?: string;
   cancelReason?: string;
+  cancelBankDetails?: BankRefundDetails;
   returnRequest?: ReturnRequest;
   updatedAt?: string;
   mode: 'live' | 'preview';

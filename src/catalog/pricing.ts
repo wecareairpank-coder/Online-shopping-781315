@@ -105,7 +105,7 @@ export function formatMoney(amountInr: number, currency: CurrencyCode = 'INR'): 
 }
 
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
-  storeName: 'Saidul Store',
+  storeName: 'Brand Store',
   supportEmail: 'saidull8011003074@gmail.com',
   supportPhone: '+91 80110 03074',
   supportWhatsapp: '918011003074',
@@ -116,7 +116,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   enabledPaymentMethods: [...ALL_PAYMENT_METHODS],
   promoCode: 'SAIDUL10',
   promoDiscountPercent: 10,
-  codEnabled: false,
+  codEnabled: true,
 };
 
 export interface OrderItemInput {
@@ -301,7 +301,8 @@ export function computeOrderTotals(
   catalog: Product[],
   settings: StoreSettings,
   promoCodeInput?: string,
-  countryCode = 'IN'
+  countryCode = 'IN',
+  isCod = false
 ): ComputedOrderTotals {
   const lineItems: ComputedOrderTotals['lineItems'] = [];
   let subtotalInr = 0;
@@ -346,7 +347,8 @@ export function computeOrderTotals(
 
   let appliedPromoCode = '';
   let discountInr = 0;
-  if (normalizedInput && configuredCode && pct > 0 && normalizedInput === configuredCode) {
+  // Promo codes are strictly disabled for Cash on Delivery (COD) orders
+  if (!isCod && normalizedInput && configuredCode && pct > 0 && normalizedInput === configuredCode) {
     appliedPromoCode = configuredCode;
     discountInr = Math.round((subtotalInr * pct) / 100);
   }

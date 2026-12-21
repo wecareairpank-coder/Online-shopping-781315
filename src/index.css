@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Outfit", system-ui, -apple-system, sans-serif;
@@ -10,12 +11,23 @@
   html {
     scroll-behavior: smooth;
     font-family: var(--font-sans);
+    background-color: #fafafa;
+    color: #111827;
+    color-scheme: light;
+  }
+
+  html.dark {
     background-color: #000000;
     color: #ffffff;
     color-scheme: dark;
   }
 
   body {
+    background-color: #fafafa;
+    color: #111827;
+  }
+
+  html.dark body {
     background-color: #000000;
     color: #ffffff;
   }
@@ -36,7 +48,7 @@
   }
 
   @media print {
-    html, body {
+    html, body, html.dark, html.dark body {
       background-color: #ffffff !important;
       color: #111827 !important;
       color-scheme: light !important;

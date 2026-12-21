@@ -22,7 +22,6 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { OrdersView } from './components/OrdersView';
 import { ProductCard } from './components/ProductCard';
 import { ProductDetailView } from './components/ProductDetailView';
-import { PWAInstallButton } from './components/PWAInstallButton';
 import {
   COUNTRIES,
   DEFAULT_STORE_SETTINGS,
@@ -32,12 +31,14 @@ import {
 } from './catalog/pricing';
 import { HERO_POSTER, hydrateProductImages, PRODUCTS } from './catalog/products';
 import { CartItem, CurrencyCode, OrderRecord, Product, ProductCategory, StoreSettings } from './types';
+import { buildProductShareUrl } from './utils/orderHelpers';
 
 const CART_STORAGE_KEY = 'saidul_store_cart_v1';
 const ORDERS_STORAGE_KEY = 'saidul_store_orders_v1';
 const PROMO_STORAGE_KEY = 'saidul_store_promo_v1';
 const COUNTRY_STORAGE_KEY = 'saidul_store_country_v1';
 const CURRENCY_STORAGE_KEY = 'saidul_store_currency_v1';
+const THEME_STORAGE_KEY = 'brand_store_theme_v1';
 
 const CATEGORIES: ProductCategory[] = [
   'All',
@@ -91,15 +92,43 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc'>('featured');
   const [copiedCode, setCopiedCode] = useState(false);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; showBag?: boolean } | null>(null);
   const [highlightedOrder, setHighlightedOrder] = useState<string | null>(null);
   const [posterImgFailed, setPosterImgFailed] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      return saved === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
 
   const bagOpenRef = useRef(bagOpen);
   const catalogRef = useRef(catalog);
   const viewRef = useRef(view);
   const selectedProductRef = useRef(selectedProduct);
   const closingBagFromPopRef = useRef(false);
+  const handledDeepLinkRef = useRef(false);
+
+  // Sync theme class on <html> and <meta name="theme-color">
+  useEffect(() => {
+    const isDark = theme === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore storage errors
+    }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', isDark ? '#000000' : '#fafafa');
+    }
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
 
   useEffect(() => {
     bagOpenRef.current = bagOpen;
@@ -190,13 +219,19 @@ export default function App() {
         setSettings({
           ...DEFAULT_STORE_SETTINGS,
           ...localSettings,
-          storeName: localSettings.storeName || DEFAULT_STORE_SETTINGS.storeName,
+          storeName:
+            localSettings.storeName && localSettings.storeName !== 'Saidul Store'
+              ? localSettings.storeName
+              : DEFAULT_STORE_SETTINGS.storeName,
           promoCode: localSettings.promoCode || DEFAULT_STORE_SETTINGS.promoCode,
           promoDiscountPercent:
             typeof localSettings.promoDiscountPercent === 'number'
               ? localSettings.promoDiscountPercent
               : DEFAULT_STORE_SETTINGS.promoDiscountPercent,
-          codEnabled: false,
+          codEnabled:
+            typeof localSettings.codEnabled === 'boolean'
+              ? localSettings.codEnabled
+              : DEFAULT_STORE_SETTINGS.codEnabled,
         });
       }
     };
@@ -227,7 +262,10 @@ export default function App() {
               typeof data.settings.promoDiscountPercent === 'number'
                 ? data.settings.promoDiscountPercent
                 : DEFAULT_STORE_SETTINGS.promoDiscountPercent,
-            codEnabled: false,
+            codEnabled:
+              typeof data.settings.codEnabled === 'boolean'
+                ? data.settings.codEnabled
+                : DEFAULT_STORE_SETTINGS.codEnabled,
           });
         }
       })
@@ -238,6 +276,25 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  // Open product automatically when arriving via shared ?product=<id> link
+  useEffect(() => {
+    if (handledDeepLinkRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const sharedId = params.get('product')?.trim();
+    if (!sharedId) {
+      handledDeepLinkRef.current = true;
+      return;
+    }
+    const found = catalog.find((p) => p.id === sharedId);
+    if (found) {
+      handledDeepLinkRef.current = true;
+      setSelectedProduct(found);
+      setView('product');
+      window.history.replaceState({ view: 'product', productId: found.id }, '');
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [catalog]);
 
   useEffect(() => {
     try {
@@ -280,10 +337,10 @@ export default function App() {
   }, [currency]);
 
   useEffect(() => {
-    if (!toastMsg) return;
-    const timer = window.setTimeout(() => setToastMsg(null), 2800);
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 2800);
     return () => window.clearTimeout(timer);
-  }, [toastMsg]);
+  }, [toast]);
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -311,19 +368,21 @@ export default function App() {
     () => [
       {
         q: `How do I get ${activePromoPct}% off my order?`,
-        a: `Copy code ${activePromoCode} from the top offer box, add any item to your cart, and apply ${activePromoCode} in your bag or at checkout before paying with Razorpay.`,
+        a: `Copy code ${activePromoCode} from the top offer box, add any item to your cart, and apply ${activePromoCode} in your bag or at checkout. Note: promo codes apply to prepaid Razorpay orders only (not Cash on Delivery).`,
       },
       {
-        q: 'Why is Cash on Delivery not available?',
-        a: 'All orders require prepaid online confirmation through Razorpay so inventory is reserved instantly and dispatches move out without delays.',
+        q: 'Is Cash on Delivery (COD) available?',
+        a: settings.codEnabled
+          ? 'Yes, Cash on Delivery is available on all physical items. Digital gift cards require online payment, and promo codes cannot be combined with Cash on Delivery.'
+          : 'Currently only online prepaid Razorpay payments are enabled.',
       },
       {
         q: 'Which payment methods does Razorpay accept?',
-        a: `Currently enabled prepaid methods: ${settings.enabledPaymentMethods.join(', ')}.`,
+        a: `Currently enabled online methods: ${settings.enabledPaymentMethods.join(', ')}.`,
       },
       {
-        q: 'Can I replace a damaged product?',
-        a: `Yes. Unopened items and manufacturing defects qualify for a 7-day replacement. Reach us at ${settings.supportEmail}${settings.supportPhone ? ` or ${settings.supportPhone}` : ''}.`,
+        q: 'How do cancellations and 6-day returns work?',
+        a: `You can cancel before your order is packed (paid orders require valid country-specific bank details for refund). After delivery, you have 6 days to submit a return request with valid bank refund details. Need help? Contact ${settings.supportEmail}${settings.supportPhone ? ` or ${settings.supportPhone}` : ''}.`,
       },
     ],
     [activePromoCode, activePromoPct, settings]
@@ -337,8 +396,31 @@ export default function App() {
     }
     setCopiedCode(true);
     setAppliedPromo(activePromoCode);
-    setToastMsg(`Code ${activePromoCode} copied & applied (${activePromoPct}% off)`);
+    setToast({ text: `Code ${activePromoCode} copied & applied (${activePromoPct}% off)`, showBag: true });
     window.setTimeout(() => setCopiedCode(false), 2200);
+  };
+
+  const handleShareProduct = async (product: Product) => {
+    const shareUrl = buildProductShareUrl(product.id);
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `${product.name} — ${settings.storeName}`,
+          text: `${product.name} · ${formatMoney(product.priceInr, currency)}`,
+          url: shareUrl,
+        });
+        return;
+      } catch (err) {
+        // Ignore user cancel; fallback to clipboard only on non-abort errors
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setToast({ text: `Product link copied! Share "${product.name}"` });
+    } catch {
+      setToast({ text: shareUrl });
+    }
   };
 
   const refreshOrders = async () => {
@@ -425,7 +507,7 @@ export default function App() {
       }
       return [...prev, { productId: product.id, variant, quantity }];
     });
-    setToastMsg(`Added ${product.name} to bag`);
+    setToast({ text: `Added ${product.name} to bag`, showBag: true });
   };
 
   const handleQuickAdd = (product: Product) => {
@@ -510,21 +592,23 @@ export default function App() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-black text-white">
+    <div className="flex min-h-screen flex-col bg-[#FAFAFA] text-[#111827] transition-colors dark:bg-black dark:text-white">
       <Header
         storeName={settings.storeName}
         activeView={view}
         cartCount={cartCount}
         orderCount={orders.length}
+        theme={theme}
+        onToggleTheme={toggleTheme}
         onNavigate={handleNavigate}
         onOpenBag={openBagDrawer}
       />
 
       {/* Sleek Worldwide Country & Currency Bar */}
-      <div className="border-b border-white/10 bg-[#0A0A0A] print:hidden">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs text-neutral-300 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-1.5 font-medium text-white">
-            <Globe className="h-3.5 w-3.5 text-[#29B6F6]" aria-hidden="true" />
+      <div className="border-b border-slate-200 bg-white print:hidden dark:border-white/10 dark:bg-[#0A0A0A]">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs text-slate-600 sm:px-6 lg:px-8 dark:text-neutral-300">
+          <div className="flex items-center gap-1.5 font-medium text-[#111827] dark:text-white">
+            <Globe className="h-3.5 w-3.5 text-[#0284C7] dark:text-[#29B6F6]" aria-hidden="true" />
             <span>Worldwide shipping to {activeCountryMeta.name === 'Other Country (Worldwide)' ? 'all countries' : `${activeCountryMeta.name} & worldwide`}</span>
           </div>
           <div className="flex items-center gap-2">
@@ -535,7 +619,7 @@ export default function App() {
               id="global-country"
               value={country}
               onChange={(e) => handleCountryChange(e.target.value)}
-              className="h-8 max-w-[155px] cursor-pointer rounded-md border border-white/15 bg-[#161616] px-2 text-xs font-medium text-white focus:border-[#29B6F6] focus:outline-none"
+              className="h-8 max-w-[155px] cursor-pointer rounded-md border border-slate-300 bg-slate-50 px-2 text-xs font-medium text-[#111827] focus:border-[#0284C7] focus:outline-none dark:border-white/15 dark:bg-[#161616] dark:text-white dark:focus:border-[#29B6F6]"
             >
               {COUNTRIES.map((c) => (
                 <option key={c.code} value={c.code}>
@@ -550,7 +634,7 @@ export default function App() {
               id="global-currency"
               value={currency}
               onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
-              className="h-8 cursor-pointer rounded-md border border-white/15 bg-[#161616] px-2 text-xs font-semibold text-white focus:border-[#29B6F6] focus:outline-none"
+              className="h-8 cursor-pointer rounded-md border border-slate-300 bg-slate-50 px-2 text-xs font-semibold text-[#111827] focus:border-[#0284C7] focus:outline-none dark:border-white/15 dark:bg-[#161616] dark:text-white dark:focus:border-[#29B6F6]"
             >
               {SUPPORTED_CURRENCIES.map((cur) => (
                 <option key={cur.code} value={cur.code}>
@@ -593,11 +677,13 @@ export default function App() {
             catalog={catalog}
             storeName={settings.storeName}
             currency={currency}
+            codEnabled={settings.codEnabled}
             freeShippingLabel={`Worldwide shipping · Free ${country === 'IN' ? 'domestic' : 'worldwide'} shipping over ${formatMoney(country === 'IN' ? settings.freeShippingThresholdInr : settings.freeInternationalShippingThresholdInr, currency)}`}
             onBack={() => handleNavigate('store', 'collection')}
             onSelectProduct={handleOpenProduct}
             onAddToBag={addToBag}
             onBuyNow={(p, variant, qty) => handleBuyNow(p, variant, qty)}
+            onShare={handleShareProduct}
           />
         ) : view === 'orders' ? (
           <OrdersView
@@ -610,13 +696,13 @@ export default function App() {
           />
         ) : (
           <>
-            {/* Section 1: Saidul Store Top Poster Banner */}
+            {/* Section 1: Brand Store Top Poster Banner */}
             <section className="mx-auto max-w-6xl px-3 pt-4 sm:px-6 sm:pt-5 lg:px-8">
-              <div className="relative overflow-hidden rounded-2xl bg-[#111111] ring-1 ring-white/12">
+              <div className="relative overflow-hidden rounded-2xl bg-[#111111] shadow-sm ring-1 ring-slate-200 dark:shadow-none dark:ring-white/12">
                 {!posterImgFailed ? (
                   <img
                     src={HERO_POSTER.src}
-                    alt={HERO_POSTER.alt}
+                    alt="Brand Store featured products poster"
                     referrerPolicy="no-referrer"
                     onError={() => setPosterImgFailed(true)}
                     className="h-[220px] w-full object-cover object-right sm:h-[300px] lg:h-[340px]"
@@ -631,13 +717,13 @@ export default function App() {
                   <p className="text-xs font-semibold text-[#29B6F6]">
                     Official Storefront
                     <span className="mx-1.5" aria-hidden="true">·</span>
-                    Prepaid Online via Razorpay
+                    Razorpay Online{settings.codEnabled ? ' & Cash on Delivery' : ''}
                   </p>
                   <h1 className="mt-2 max-w-xl text-balance font-display text-[clamp(1.9rem,4.4vw,3.5rem)] font-bold leading-[1.05] tracking-tight text-white">
-                    {settings.storeName}
+                    Brand Store
                   </h1>
                   <p className="mt-2.5 max-w-md text-xs leading-relaxed text-neutral-200 sm:text-[15px]">
-                    Everyday audio, watches, fashion, lighting &amp; essentials — shipped worldwide with prepaid Razorpay checkout.
+                    Everyday audio, watches, fashion, lighting &amp; essentials — shipped worldwide with Razorpay{settings.codEnabled ? ' and Cash on Delivery' : ''}.
                   </p>
                   <div className="mt-4 flex flex-wrap items-center gap-3 sm:mt-5">
                     <button
@@ -649,38 +735,33 @@ export default function App() {
                       <ArrowRight className="h-4 w-4" aria-hidden="true" />
                     </button>
                     <span className="text-xs font-medium text-[#29B6F6]">
-                      Extra {activePromoPct}% off with {activePromoCode}
+                      Extra {activePromoPct}% off prepaid with {activePromoCode}
                     </span>
                   </div>
                 </div>
               </div>
             </section>
 
-            {/* Install App Banner (auto-hidden when already installed) */}
-            <section className="mx-auto max-w-6xl px-3 pt-4 sm:px-6 lg:px-8">
-              <PWAInstallButton variant="banner" storeName={settings.storeName} />
-            </section>
-
             {/* Section 2: Special Offer & Copy-Code Box */}
             {activePromoPct > 0 && (
               <section className="mx-auto max-w-6xl px-3 pt-5 sm:px-6 sm:pt-7 lg:px-8">
-                <div className="rounded-2xl bg-[#121212] p-5 ring-1 ring-white/12 sm:p-7">
+                <div className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 sm:p-7 dark:bg-[#121212] dark:shadow-none dark:ring-white/12">
                   <div className="grid grid-cols-1 items-center gap-5 lg:grid-cols-12">
                     <div className="lg:col-span-7">
-                      <h2 className="font-display text-xl font-bold tracking-tight text-white sm:text-3xl">
+                      <h2 className="font-display text-xl font-bold tracking-tight text-[#111827] sm:text-3xl dark:text-white">
                         Special Offer:{' '}
-                        <span className="text-[#29B6F6]">Flat {activePromoPct}% Off</span>
+                        <span className="text-[#0284C7] dark:text-[#29B6F6]">Flat {activePromoPct}% Off</span>
                       </h2>
-                      <p className="mt-2 text-xs text-neutral-300 sm:text-sm">
-                        Apply code <strong className="font-mono text-white">{activePromoCode}</strong> in your bag or at checkout for an instant {activePromoPct}% discount via Razorpay.
+                      <p className="mt-2 text-xs text-slate-600 sm:text-sm dark:text-neutral-300">
+                        Apply code <strong className="font-mono text-[#111827] dark:text-white">{activePromoCode}</strong> in your bag or at checkout for an instant {activePromoPct}% discount on prepaid Razorpay orders (not valid on Cash on Delivery).
                       </p>
                     </div>
 
                     <div className="lg:col-span-5">
-                      <div className="flex items-center justify-between gap-3 rounded-xl border-2 border-dashed border-[#29B6F6]/70 bg-[#0A161D] px-4 py-3.5 sm:px-5 sm:py-4">
+                      <div className="flex items-center justify-between gap-3 rounded-xl border-2 border-dashed border-[#0284C7]/70 bg-sky-50 px-4 py-3.5 sm:px-5 sm:py-4 dark:border-[#29B6F6]/70 dark:bg-[#0A161D]">
                         <div className="min-w-0">
-                          <span className="text-[11px] font-medium text-[#7DD3FC]">Use code</span>
-                          <p className="truncate font-mono text-lg font-bold tracking-wide text-white sm:text-2xl">
+                          <span className="text-[11px] font-medium text-[#0284C7] dark:text-[#7DD3FC]">Use code (prepaid only)</span>
+                          <p className="truncate font-mono text-lg font-bold tracking-wide text-[#111827] sm:text-2xl dark:text-white">
                             {activePromoCode}
                           </p>
                         </div>
@@ -702,9 +783,9 @@ export default function App() {
                           )}
                         </button>
                       </div>
-                      <p className="mt-2 text-center text-[11px] text-neutral-400">
+                      <p className="mt-2 text-center text-[11px] text-slate-500 dark:text-neutral-400">
                         {appliedPromo === activePromoCode
-                          ? `Code ${activePromoCode} is active in your bag.`
+                          ? `Code ${activePromoCode} is active for prepaid Razorpay checkout.`
                           : `Free ${country === 'IN' ? 'domestic' : 'worldwide'} shipping over ${formatMoney(country === 'IN' ? settings.freeShippingThresholdInr : settings.freeInternationalShippingThresholdInr, currency)}`}
                       </p>
                     </div>
@@ -713,15 +794,15 @@ export default function App() {
               </section>
             )}
 
-            {/* Section 3: Stylish Dark 2-Column Mobile / 3-Column Desktop Product Grid */}
+            {/* Section 3: 2-Column Mobile / 3-Column Desktop Product Grid */}
             <section id="collection" className="mx-auto max-w-6xl scroll-mt-20 px-3 py-8 sm:px-6 sm:py-10 lg:px-8 lg:py-12">
               <div className="flex flex-col gap-3.5">
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div>
-                    <h2 className="font-display text-xl font-bold tracking-tight text-white sm:text-3xl">
+                    <h2 className="font-display text-xl font-bold tracking-tight text-[#111827] sm:text-3xl dark:text-white">
                       Pick Your Products
                     </h2>
-                    <p className="mt-0.5 text-xs text-neutral-400 sm:text-sm">
+                    <p className="mt-0.5 text-xs text-slate-500 sm:text-sm dark:text-neutral-400">
                       {filteredProducts.length}{' '}
                       {filteredProducts.length === 1 ? 'product' : 'products'}
                     </p>
@@ -729,7 +810,7 @@ export default function App() {
 
                   <div className="relative w-full sm:w-64">
                     <Search
-                      className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400"
+                      className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-neutral-400"
                       aria-hidden="true"
                     />
                     <input
@@ -738,7 +819,7 @@ export default function App() {
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Search products..."
                       aria-label="Search products"
-                      className="min-h-[42px] w-full rounded-full border border-white/15 bg-[#121212] pl-10 pr-4 text-sm text-white placeholder:text-neutral-500 focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25"
+                      className="min-h-[42px] w-full rounded-full border border-slate-300 bg-white pl-10 pr-4 text-sm text-[#111827] placeholder:text-slate-400 focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#0284C7]/25 dark:border-white/15 dark:bg-[#121212] dark:text-white dark:placeholder:text-neutral-500 dark:focus:border-[#29B6F6] dark:focus:ring-[#29B6F6]/25"
                     />
                   </div>
                 </div>
@@ -749,8 +830,8 @@ export default function App() {
                     onClick={() => setFilterOpen((v) => !v)}
                     className={`inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-2 rounded-full border px-4 text-xs font-semibold transition-colors sm:text-sm ${
                       filterOpen || activeCategory !== 'All'
-                        ? 'border-[#29B6F6] bg-[#29B6F6] text-black'
-                        : 'border-white/15 bg-[#121212] text-white hover:border-white/30'
+                        ? 'border-[#0284C7] bg-[#0284C7] text-white dark:border-[#29B6F6] dark:bg-[#29B6F6] dark:text-black'
+                        : 'border-slate-300 bg-white text-[#111827] hover:border-slate-400 dark:border-white/15 dark:bg-[#121212] dark:text-white dark:hover:border-white/30'
                     }`}
                   >
                     <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
@@ -759,14 +840,14 @@ export default function App() {
 
                   <div className="relative">
                     <ArrowUpDown
-                      className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400"
+                      className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-neutral-400"
                       aria-hidden="true"
                     />
                     <select
                       value={sortBy}
                       onChange={(e) => setSortBy(e.target.value as 'featured' | 'price-asc' | 'price-desc')}
                       aria-label="Sort products"
-                      className="min-h-[42px] w-full cursor-pointer appearance-none rounded-full border border-white/15 bg-[#121212] pl-9 pr-7 text-xs font-semibold text-white hover:border-white/30 focus:border-[#29B6F6] focus:outline-none sm:text-sm"
+                      className="min-h-[42px] w-full cursor-pointer appearance-none rounded-full border border-slate-300 bg-white pl-9 pr-7 text-xs font-semibold text-[#111827] hover:border-slate-400 focus:border-[#0284C7] focus:outline-none sm:text-sm dark:border-white/15 dark:bg-[#121212] dark:text-white dark:hover:border-white/30 dark:focus:border-[#29B6F6]"
                     >
                       <option value="featured">Featured</option>
                       <option value="price-asc">Price: Low to High</option>
@@ -788,8 +869,8 @@ export default function App() {
                           onClick={() => setActiveCategory(category)}
                           className={`min-h-[36px] cursor-pointer whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
                             active
-                              ? 'bg-[#29B6F6] text-black'
-                              : 'bg-[#1A1A1A] text-neutral-200 ring-1 ring-white/10 hover:bg-[#262626]'
+                              ? 'bg-[#0284C7] text-white dark:bg-[#29B6F6] dark:text-black'
+                              : 'bg-slate-200/70 text-slate-800 hover:bg-slate-200 dark:bg-[#1A1A1A] dark:text-neutral-200 dark:ring-1 dark:ring-white/10 dark:hover:bg-[#262626]'
                           }`}
                         >
                           {category}
@@ -801,16 +882,16 @@ export default function App() {
               </div>
 
               {filteredProducts.length === 0 ? (
-                <div className="mt-6 rounded-xl bg-[#121212] px-6 py-14 text-center ring-1 ring-white/12">
-                  <p className="font-display text-lg font-semibold text-white">No matching products</p>
-                  <p className="mt-1 text-sm text-neutral-400">Try clearing your search or selecting another category.</p>
+                <div className="mt-6 rounded-xl bg-white px-6 py-14 text-center shadow-sm ring-1 ring-slate-200 dark:bg-[#121212] dark:shadow-none dark:ring-white/12">
+                  <p className="font-display text-lg font-semibold text-[#111827] dark:text-white">No matching products</p>
+                  <p className="mt-1 text-sm text-slate-500 dark:text-neutral-400">Try clearing your search or selecting another category.</p>
                   <button
                     type="button"
                     onClick={() => {
                       setSearchQuery('');
                       setActiveCategory('All');
                     }}
-                    className="mt-4 inline-flex min-h-[40px] cursor-pointer items-center rounded-full bg-[#29B6F6] px-5 py-2 text-xs font-bold text-black hover:bg-[#7DD3FC]"
+                    className="mt-4 inline-flex min-h-[40px] cursor-pointer items-center rounded-full bg-[#0284C7] px-5 py-2 text-xs font-bold text-white hover:bg-[#0369A1] dark:bg-[#29B6F6] dark:text-black dark:hover:bg-[#7DD3FC]"
                   >
                     Reset Filters
                   </button>
@@ -826,6 +907,7 @@ export default function App() {
                       onSelect={handleOpenProduct}
                       onAddToCart={handleQuickAdd}
                       onBuyNow={(p) => handleBuyNow(p)}
+                      onShare={handleShareProduct}
                     />
                   ))}
                 </div>
@@ -837,32 +919,34 @@ export default function App() {
               id="guarantees"
               className="mx-auto max-w-6xl scroll-mt-20 px-3 py-8 sm:px-6 sm:py-12 lg:px-8"
             >
-              <div className="grid grid-cols-1 divide-y divide-white/10 border-y border-white/10 md:grid-cols-3 md:divide-x md:divide-y-0">
+              <div className="grid grid-cols-1 divide-y divide-slate-200 border-y border-slate-200 md:grid-cols-3 md:divide-x md:divide-y-0 dark:divide-white/10 dark:border-white/10">
                 <div className="py-6 md:pr-8">
-                  <CreditCard className="h-5 w-5 text-[#29B6F6]" aria-hidden="true" />
-                  <h3 className="mt-3 font-display text-base font-semibold text-white sm:text-lg">
-                    Razorpay Prepaid Only
+                  <CreditCard className="h-5 w-5 text-[#0284C7] dark:text-[#29B6F6]" aria-hidden="true" />
+                  <h3 className="mt-3 font-display text-base font-semibold text-[#111827] sm:text-lg dark:text-white">
+                    Razorpay{settings.codEnabled ? ' & Cash on Delivery' : ' Prepaid'}
                   </h3>
-                  <p className="mt-1.5 text-xs leading-relaxed text-neutral-400 sm:text-sm">
-                    Secure {settings.enabledPaymentMethods.join(', ')} payments via Razorpay. Cash on Delivery is not offered on any item.
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-600 sm:text-sm dark:text-neutral-400">
+                    {settings.codEnabled
+                      ? `Pay online via ${settings.enabledPaymentMethods.join(', ')} (promo eligible) or choose Cash on Delivery on physical items (no promo code on COD).`
+                      : `Secure ${settings.enabledPaymentMethods.join(', ')} payments via Razorpay.`}
                   </p>
                 </div>
                 <div className="py-6 md:px-8">
-                  <Truck className="h-5 w-5 text-[#29B6F6]" aria-hidden="true" />
-                  <h3 className="mt-3 font-display text-base font-semibold text-white sm:text-lg">
+                  <Truck className="h-5 w-5 text-[#0284C7] dark:text-[#29B6F6]" aria-hidden="true" />
+                  <h3 className="mt-3 font-display text-base font-semibold text-[#111827] sm:text-lg dark:text-white">
                     Worldwide Express Dispatch
                   </h3>
-                  <p className="mt-1.5 text-xs leading-relaxed text-neutral-400 sm:text-sm">
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-600 sm:text-sm dark:text-neutral-400">
                     Shipping to India and international destinations worldwide. Free shipping above {formatMoney(country === 'IN' ? settings.freeShippingThresholdInr : settings.freeInternationalShippingThresholdInr, currency)}.
                   </p>
                 </div>
                 <div className="py-6 md:pl-8">
-                  <RotateCcw className="h-5 w-5 text-[#29B6F6]" aria-hidden="true" />
-                  <h3 className="mt-3 font-display text-base font-semibold text-white sm:text-lg">
-                    6-Day Easy Return
+                  <RotateCcw className="h-5 w-5 text-[#0284C7] dark:text-[#29B6F6]" aria-hidden="true" />
+                  <h3 className="mt-3 font-display text-base font-semibold text-[#111827] sm:text-lg dark:text-white">
+                    6-Day Easy Return &amp; Bank Refund
                   </h3>
-                  <p className="mt-1.5 text-xs leading-relaxed text-neutral-400 sm:text-sm">
-                    Cancel before packing or request a return with bank refund details within 6 days of delivery.
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-600 sm:text-sm dark:text-neutral-400">
+                    Cancel before packing or request a return within 6 days of delivery with verified country-specific bank refund details.
                   </p>
                 </div>
               </div>
@@ -872,10 +956,10 @@ export default function App() {
             <section id="support" className="mx-auto max-w-6xl scroll-mt-20 px-3 pb-14 pt-4 sm:px-6 lg:px-8">
               <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
                 <div className="lg:col-span-4">
-                  <h2 className="font-display text-2xl font-bold tracking-tight text-white">
+                  <h2 className="font-display text-2xl font-bold tracking-tight text-[#111827] dark:text-white">
                     Customer Support &amp; FAQ
                   </h2>
-                  <p className="mt-2 text-sm leading-relaxed text-neutral-400">
+                  <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-neutral-400">
                     Need help with an order, promo code, or delivery? Contact us directly on WhatsApp or email.
                   </p>
                   <div className="mt-5 flex flex-col gap-2.5 sm:flex-row lg:flex-col">
@@ -893,24 +977,24 @@ export default function App() {
                     {settings.supportEmail && (
                       <a
                         href={`mailto:${settings.supportEmail}?subject=${encodeURIComponent(`${settings.storeName} Customer Support`)}`}
-                        className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full bg-[#1A1A1A] px-5 py-2.5 text-sm font-semibold text-white ring-1 ring-white/15 transition-colors hover:bg-white hover:text-black"
+                        className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full bg-slate-100 px-5 py-2.5 text-sm font-semibold text-[#111827] ring-1 ring-slate-300 transition-colors hover:bg-[#111827] hover:text-white dark:bg-[#1A1A1A] dark:text-white dark:ring-white/15 dark:hover:bg-white dark:hover:text-black"
                       >
                         <Mail className="h-4 w-4" aria-hidden="true" />
                         <span>Email Support</span>
                       </a>
                     )}
                   </div>
-                  <p className="mt-3 text-xs text-neutral-400">
+                  <p className="mt-3 text-xs text-slate-500 dark:text-neutral-400">
                     {settings.supportEmail}
                     {settings.supportPhone ? ` · ${settings.supportPhone}` : ''}
                   </p>
                 </div>
 
-                <div className="divide-y divide-white/10 border-t border-white/10 lg:col-span-8">
+                <div className="divide-y divide-slate-200 border-t border-slate-200 lg:col-span-8 dark:divide-white/10 dark:border-white/10">
                   {faqs.map((item) => (
                     <div key={item.q} className="py-5">
-                      <h3 className="text-sm font-semibold text-white">{item.q}</h3>
-                      <p className="mt-1.5 text-sm leading-relaxed text-neutral-400">{item.a}</p>
+                      <h3 className="text-sm font-semibold text-[#111827] dark:text-white">{item.q}</h3>
+                      <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-neutral-400">{item.a}</p>
                     </div>
                   ))}
                 </div>
@@ -920,39 +1004,43 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t border-white/10 bg-[#0A0A0A] text-neutral-400 print:hidden">
+      <footer className="border-t border-slate-200 bg-white text-slate-600 print:hidden dark:border-white/10 dark:bg-[#0A0A0A] dark:text-neutral-400">
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-8 text-xs sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="font-display text-sm font-semibold text-white">{settings.storeName}</span>
+            <span className="font-display text-sm font-semibold text-[#111827] dark:text-white">{settings.storeName}</span>
             <span aria-hidden="true">·</span>
-            <span>Prepaid online checkout via Razorpay (No COD)</span>
+            <span>
+              {settings.codEnabled
+                ? 'Razorpay online & Cash on Delivery (no promo on COD)'
+                : 'Secure online checkout via Razorpay'}
+            </span>
           </div>
           <div className="flex items-center gap-5">
             <button
               type="button"
               onClick={() => handleNavigate('store', 'collection')}
-              className="cursor-pointer hover:text-white"
+              className="cursor-pointer hover:text-[#111827] dark:hover:text-white"
             >
               Shop
             </button>
             <button
               type="button"
               onClick={() => handleNavigate('orders')}
-              className="cursor-pointer hover:text-white"
+              className="cursor-pointer hover:text-[#111827] dark:hover:text-white"
             >
               Orders
             </button>
             <button
               type="button"
               onClick={() => handleNavigate('admin')}
-              className="cursor-pointer hover:text-white"
+              className="cursor-pointer hover:text-[#111827] dark:hover:text-white"
             >
               Admin
             </button>
             <button
               type="button"
               onClick={() => handleNavigate('store', 'support')}
-              className="cursor-pointer hover:text-white"
+              className="cursor-pointer hover:text-[#111827] dark:hover:text-white"
             >
               Support
             </button>
@@ -984,26 +1072,28 @@ export default function App() {
 
       <OfflineIndicator />
 
-      {toastMsg && (
+      {toast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 right-4 left-4 z-50 mx-auto flex max-w-md items-center justify-between gap-2.5 rounded-full bg-[#1A1A1A] px-5 py-3 text-xs font-medium text-white shadow-2xl ring-1 ring-white/20 sm:left-auto"
+          className="fixed bottom-5 right-4 left-4 z-50 mx-auto flex max-w-md items-center justify-between gap-2.5 rounded-full bg-[#111827] px-5 py-3 text-xs font-medium text-white shadow-2xl ring-1 ring-white/20 sm:left-auto dark:bg-[#1A1A1A]"
         >
           <span className="flex items-center gap-2 truncate">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-[#22C55E]" aria-hidden="true" />
-            <span className="truncate">{toastMsg}</span>
+            <span className="truncate">{toast.text}</span>
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              setToastMsg(null);
-              openBagDrawer();
-            }}
-            className="shrink-0 cursor-pointer font-bold text-[#29B6F6] underline underline-offset-2 hover:text-white"
-          >
-            View Bag
-          </button>
+          {toast.showBag && (
+            <button
+              type="button"
+              onClick={() => {
+                setToast(null);
+                openBagDrawer();
+              }}
+              className="shrink-0 cursor-pointer font-bold text-[#29B6F6] underline underline-offset-2 hover:text-white"
+            >
+              View Bag
+            </button>
+          )}
         </div>
       )}
     </div>

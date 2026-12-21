@@ -14,7 +14,7 @@ export const FULFILLMENT_META: Record<
 > = {
   Confirmed: {
     label: 'Confirmed',
-    customerSummary: 'Payment received. You can still cancel before the order is packed.',
+    customerSummary: 'Order placed. You can still cancel before the order is packed.',
   },
   Packed: {
     label: 'Packed',
@@ -40,6 +40,19 @@ const RETURN_WINDOW_MS = RETURN_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 export function canCancelOrder(order: Pick<OrderRecord, 'fulfillmentStatus'>): boolean {
   const status = order.fulfillmentStatus || 'Confirmed';
   return status === 'Confirmed';
+}
+
+export function isPaidOrder(order: Pick<OrderRecord, 'paymentMethod' | 'paymentStatus'>): boolean {
+  return order.paymentMethod !== 'COD' && order.paymentStatus !== 'COD Pending';
+}
+
+export function buildProductShareUrl(productId: string): string {
+  if (typeof window === 'undefined') return `?product=${encodeURIComponent(productId)}`;
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('product', productId);
+  return url.toString();
 }
 
 export interface ReturnEligibility {
@@ -109,12 +122,13 @@ export function buildWhatsAppOrderMessage(order: OrderRecord, settings: StoreSet
     )
     .join('\n');
 
+  const isCod = order.paymentMethod === 'COD' || order.paymentStatus === 'COD Pending';
   const lines = [
     `🛍️ *New Order — ${settings.storeName}*`,
     `Order ID: ${order.orderNumber}`,
     `Status: ${order.fulfillmentStatus || 'Confirmed'} (${order.paymentStatus})`,
-    `Payment: Razorpay ${order.paymentMethod}`,
-    `Payment ID: ${order.razorpayPaymentId}`,
+    `Payment: ${isCod ? 'Cash on Delivery (Collect on delivery)' : `Razorpay ${order.paymentMethod}`}`,
+    ...(isCod ? [] : [`Payment ID: ${order.razorpayPaymentId}`]),
     '',
     '*Ordered Items:*',
     itemLines,
@@ -128,7 +142,7 @@ export function buildWhatsAppOrderMessage(order: OrderRecord, settings: StoreSet
 
   lines.push(
     `Shipping (${order.shippingZone === 'international' ? 'Worldwide' : order.shippingZone === 'digital' ? 'Digital' : 'India'}): ${order.shippingInr === 0 ? 'Free' : formatInr(order.shippingInr)}`,
-    `*Total Paid: ${formatInr(order.totalInr)}*`,
+    `*${isCod ? 'Total Due on Delivery' : 'Total Paid'}: ${formatInr(order.totalInr)}*`,
     '',
     '*Customer Details:*',
     `Name: ${order.customer.fullName}`,
