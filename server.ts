@@ -229,6 +229,14 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
   const priceInr = Math.round(Number(p.priceInr));
   const rawMrp = p.mrpInr !== undefined && p.mrpInr !== null && p.mrpInr !== '' ? Math.round(Number(p.mrpInr)) : undefined;
   const availability = p.availability === 'Limited Run' ? 'Limited Run' : 'In Stock';
+  const rawStock =
+    p.stockQuantity !== undefined && p.stockQuantity !== null && p.stockQuantity !== ''
+      ? Math.floor(Number(p.stockQuantity))
+      : undefined;
+  const stockQuantity =
+    rawStock !== undefined && Number.isFinite(rawStock) && rawStock >= 0 && rawStock <= 1000000
+      ? rawStock
+      : undefined;
   const isDigital = category === 'Gift' && Boolean(p.isDigital);
 
   if (name.length < 2) throw new Error('Product name must be at least 2 characters.');
@@ -312,6 +320,7 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
     images,
     imageAlt: name,
     availability,
+    stockQuantity,
     isDigital,
   };
 }

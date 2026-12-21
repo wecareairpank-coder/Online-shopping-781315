@@ -1,8 +1,10 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   Check,
+  Cloud,
   Copy,
   Download,
+  FileText,
   ImagePlus,
   Lock,
   LogOut,
@@ -11,6 +13,8 @@ import {
   Package,
   Pencil,
   Plus,
+  RefreshCw,
+  Search,
   ShieldCheck,
   Trash2,
   X,
@@ -23,6 +27,23 @@ import {
   SEED_PRODUCTS,
 } from '../catalog/pricing';
 import { hydrateProductImages } from '../catalog/products';
+import {
+  auth,
+  isVerifiedAdminEmail,
+  onAuthStateChanged,
+  signInWithGoogle,
+  signOutFirebase,
+  type User as FirebaseUser,
+} from '../lib/firebase';
+import {
+  deleteCloudProduct,
+  fetchCloudOrders,
+  saveCloudOrder,
+  saveCloudProduct,
+  saveCloudSettings,
+  syncAllCatalogToCloud,
+} from '../lib/firestoreStore';
+import { InvoiceModal } from './InvoiceModal';
 import {
   OrderFulfillmentStatus,
   OrderRecord,
@@ -74,6 +95,7 @@ interface ProductFormState {
   variantsText: string;
   sizes: string[];
   availability: 'In Stock' | 'Limited Run';
+  stockQuantity: string;
   images: string[];
   isDigital: boolean;
 }
@@ -88,6 +110,7 @@ const EMPTY_FORM: ProductFormState = {
   variantsText: 'Standard',
   sizes: [],
   availability: 'In Stock',
+  stockQuantity: '',
   images: [],
   isDigital: false,
 };
@@ -259,6 +282,19 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
     >
   >({});
   const [savingOrderId, setSavingOrderId] = useState<string | null>(null);
+  const [cloudUser, setCloudUser] = useState<FirebaseUser | null>(auth.currentUser);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [orderSearch, setOrderSearch] = useState('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<
+    'All' | OrderFulfillmentStatus | 'Returns'
+  >('All');
+  const [orderDateFilter, setOrderDateFilter] = useState<'all' | 'today' | '7d' | '30d'>('all');
+  const [invoiceOrder, setInvoiceOrder] = useState<OrderRecord | null>(null);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => setCloudUser(u));
+    return unsub;
+  }, []);
 
   const checkStatus = useCallback(async () => {
     const localKeyConfigured = Boolean(import.meta.env.VITE_RAZORPAY_KEY_ID?.trim());
@@ -472,6 +508,8 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       variantsText: product.variants.join(', '),
       sizes: getProductSizes(product),
       availability: product.availability,
+      stockQuantity:
+        typeof product.stockQuantity === 'number' ? String(product.stockQuantity) : '',
       images: existingImages.slice(0, 5),
       isDigital: Boolean(product.isDigital),
     });
@@ -677,6 +715,13 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
     try {
       const isEdit = Boolean(form.id);
       const cleanSizes = sanitizeSizes(form.sizes, form.category);
+      const rawStock = form.stockQuantity.trim();
+      const parsedStock =
+        rawStock === ''
+          ? undefined
+          : Number.isFinite(Number(rawStock))
+            ? Math.max(0, Math.floor(Number(rawStock)))
+            : undefined;
       const payload = {
         name: form.name.trim(),
         category: form.category,
@@ -688,6 +733,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         variants: variants.length > 0 ? variants : ['Standard'],
         sizes: cleanSizes.length > 0 ? cleanSizes : undefined,
         availability: form.availability,
+        stockQuantity: parsedStock,
         imageUrl: finalImages[0] || undefined,
         images: finalImages,
         imageAlt: form.name.trim(),
@@ -741,13 +787,25 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
           return;
         }
         const hydrated = hydrateProductImages(nextList);
+        const savedTarget = isEdit
+          ? hydrated.find((p) => p.id === form.id)
+          : hydrated[0];
+        if (savedTarget && isVerifiedAdminEmail(auth.currentUser)) {
+          void saveCloudProduct(savedTarget);
+        }
         setProducts(hydrated);
         onCatalogUpdated(hydrated, settings);
         setImageUrlDraft('');
         setFormOpen(false);
         setNotice({
           type: 'ok',
-          text: isEdit ? 'Product updated in this browser.' : 'Product added in this browser.',
+          text: isVerifiedAdminEmail(auth.currentUser)
+            ? isEdit
+              ? 'Product updated & synced to Firebase Cloud!'
+              : 'Product uploaded & synced to Firebase Cloud!'
+            : isEdit
+              ? 'Product updated in this browser.'
+              : 'Product added in this browser.',
         });
         return;
       }
@@ -769,6 +827,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         return;
       }
       const hydrated = hydrateProductImages(data.products);
+      const savedTarget = isEdit
+        ? hydrated.find((p) => p.id === form.id)
+        : hydrated[0];
+      if (savedTarget && isVerifiedAdminEmail(auth.currentUser)) {
+        void saveCloudProduct(savedTarget);
+      }
       setProducts(hydrated);
       onCatalogUpdated(hydrated, settings);
       setFormOpen(false);
@@ -786,9 +850,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       const nextList = products.filter((p) => p.id !== product.id);
       writeLocalJson(LOCAL_CATALOG_KEY, nextList);
       const hydrated = hydrateProductImages(nextList);
+      if (isVerifiedAdminEmail(auth.currentUser)) {
+        void deleteCloudProduct(product.id);
+      }
       setProducts(hydrated);
       onCatalogUpdated(hydrated, settings);
-      setNotice({ type: 'ok', text: `Deleted ${product.name} from this browser.` });
+      setNotice({ type: 'ok', text: `Deleted ${product.name}.` });
       return;
     }
     try {
@@ -802,6 +869,9 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         return;
       }
       const hydrated = hydrateProductImages(data.products);
+      if (isVerifiedAdminEmail(auth.currentUser)) {
+        void deleteCloudProduct(product.id);
+      }
       setProducts(hydrated);
       onCatalogUpdated(hydrated, settings);
       setNotice({ type: 'ok', text: `Deleted ${product.name}.` });
@@ -834,9 +904,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
           codEnabled: Boolean(settings.codEnabled),
         };
         writeLocalJson(LOCAL_SETTINGS_KEY, cleanSettings);
+        if (isVerifiedAdminEmail(auth.currentUser)) {
+          void saveCloudSettings(cleanSettings);
+        }
         setSettings(cleanSettings);
         onCatalogUpdated(products, cleanSettings);
-        setNotice({ type: 'ok', text: 'Settings saved in this browser.' });
+        setNotice({ type: 'ok', text: 'Settings saved.' });
         return;
       }
       const res = await fetch('./api/admin/settings', {
@@ -851,6 +924,9 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       if (!res.ok || !data.settings) {
         setNotice({ type: 'error', text: data.error || 'Could not save settings.' });
         return;
+      }
+      if (isVerifiedAdminEmail(auth.currentUser)) {
+        void saveCloudSettings(data.settings);
       }
       setSettings(data.settings);
       onCatalogUpdated(products, data.settings);
@@ -921,6 +997,10 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
           : o
       );
       writeLocalJson(LOCAL_ORDERS_KEY, nextOrders);
+      const updatedTarget = nextOrders.find((o) => o.orderNumber === order.orderNumber);
+      if (updatedTarget && isVerifiedAdminEmail(auth.currentUser)) {
+        void saveCloudOrder(updatedTarget);
+      }
       setOrders(nextOrders);
       onOrdersUpdated?.(nextOrders);
       setSavingOrderId(null);
@@ -952,6 +1032,10 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       if (!res.ok || !data.orders) {
         setNotice({ type: 'error', text: data.error || 'Could not update order status.' });
         return;
+      }
+      const updatedTarget = data.orders.find((o) => o.orderNumber === order.orderNumber);
+      if (updatedTarget && isVerifiedAdminEmail(auth.currentUser)) {
+        void saveCloudOrder(updatedTarget);
       }
       setOrders(data.orders);
       onOrdersUpdated?.(data.orders);
@@ -1111,6 +1195,142 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         </div>
       )}
 
+      {/* Firebase Cloud Database Sync Bar */}
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-white/12 dark:bg-[#121212]">
+        <div className="flex items-center gap-2.5 text-xs">
+          <Cloud
+            className={`h-4 w-4 shrink-0 ${
+              isVerifiedAdminEmail(cloudUser)
+                ? 'text-[#1B9E00]'
+                : 'text-slate-400 dark:text-neutral-500'
+            }`}
+            aria-hidden="true"
+          />
+          <div>
+            <p className="font-semibold text-[#111827] dark:text-white">
+              {isVerifiedAdminEmail(cloudUser)
+                ? `Firebase Cloud Connected (${cloudUser?.email})`
+                : cloudUser
+                  ? `Signed in as ${cloudUser.email} (not an admin email)`
+                  : 'Online Database (Firebase) — Sign in with Google to sync all devices'}
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-neutral-400">
+              {isVerifiedAdminEmail(cloudUser)
+                ? 'All product, stock, settings, and order changes sync live across every phone & laptop.'
+                : 'Sync your uploaded products and orders online so every customer sees live updates.'}
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {!cloudUser ? (
+            <button
+              type="button"
+              disabled={cloudBusy}
+              onClick={async () => {
+                setCloudBusy(true);
+                try {
+                  const u = await signInWithGoogle();
+                  if (u && isVerifiedAdminEmail(u)) {
+                    setNotice({ type: 'ok', text: `Connected to Firebase as ${u.email}!` });
+                    const cloudOrders = await fetchCloudOrders();
+                    if (cloudOrders && cloudOrders.length > 0) {
+                      setOrders((prev) => {
+                        const map = new Map<string, OrderRecord>();
+                        for (const o of cloudOrders) map.set(o.orderNumber, o);
+                        for (const o of prev) {
+                          if (!map.has(o.orderNumber)) map.set(o.orderNumber, o);
+                        }
+                        const merged = Array.from(map.values()).sort((a, b) =>
+                          (b.createdAt || '').localeCompare(a.createdAt || '')
+                        );
+                        onOrdersUpdated?.(merged);
+                        return merged;
+                      });
+                    }
+                  } else if (u) {
+                    setNotice({
+                      type: 'error',
+                      text: `${u.email} is not listed as an admin account.`,
+                    });
+                  }
+                } catch {
+                  setNotice({ type: 'error', text: 'Google Sign-In was cancelled or blocked.' });
+                } finally {
+                  setCloudBusy(false);
+                }
+              }}
+              className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-full bg-[#0284C7] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#0369A1] disabled:opacity-60"
+            >
+              <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{cloudBusy ? 'Connecting...' : 'Connect Google Cloud'}</span>
+            </button>
+          ) : (
+            <>
+              {isVerifiedAdminEmail(cloudUser) && settings && (
+                <>
+                  <button
+                    type="button"
+                    disabled={cloudBusy}
+                    onClick={async () => {
+                      setCloudBusy(true);
+                      const res = await syncAllCatalogToCloud(products, settings);
+                      setCloudBusy(false);
+                      setNotice(
+                        res.ok
+                          ? { type: 'ok', text: `Synced ${res.syncedCount} products & settings to Firebase Cloud!` }
+                          : { type: 'error', text: 'Cloud sync failed. Check connection and try again.' }
+                      );
+                    }}
+                    className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full bg-[#1B9E00] px-3.5 py-1 text-xs font-bold text-white hover:bg-[#158000] disabled:opacity-60"
+                  >
+                    <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{cloudBusy ? 'Syncing...' : 'Sync Catalog'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cloudBusy}
+                    onClick={async () => {
+                      setCloudBusy(true);
+                      const cloudOrders = await fetchCloudOrders();
+                      setCloudBusy(false);
+                      if (!cloudOrders) {
+                        setNotice({ type: 'error', text: 'Could not pull orders from Firebase.' });
+                        return;
+                      }
+                      const map = new Map<string, OrderRecord>();
+                      for (const o of cloudOrders) map.set(o.orderNumber, o);
+                      for (const o of orders) {
+                        if (!map.has(o.orderNumber)) map.set(o.orderNumber, o);
+                      }
+                      const merged = Array.from(map.values()).sort((a, b) =>
+                        (b.createdAt || '').localeCompare(a.createdAt || '')
+                      );
+                      setOrders(merged);
+                      onOrdersUpdated?.(merged);
+                      setNotice({ type: 'ok', text: `Synced ${cloudOrders.length} cloud orders.` });
+                    }}
+                    className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-[#111827] ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white dark:ring-white/10"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${cloudBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    <span>Pull Orders</span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={async () => {
+                  await signOutFirebase();
+                  setNotice({ type: 'ok', text: 'Disconnected from Google Cloud.' });
+                }}
+                className="inline-flex min-h-[34px] cursor-pointer items-center rounded-full px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-neutral-400 dark:hover:bg-[#262626]"
+              >
+                Sign out
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
       {/* Navigation Tabs */}
       <div className="mt-6 flex w-full items-center gap-1 overflow-x-auto rounded-xl bg-neutral-100 p-1 sm:w-fit dark:bg-[#1A1A1A]" role="tablist">
         {(
@@ -1229,7 +1449,27 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-3.5 text-xs text-neutral-600 dark:text-neutral-400">{product.availability}</td>
+                    <td className="px-4 py-3.5 text-xs">
+                      {typeof product.stockQuantity === 'number' ? (
+                        product.stockQuantity <= 0 ? (
+                          <span className="rounded-full bg-red-100 px-2 py-0.5 font-bold text-red-700 dark:bg-[#3A1115] dark:text-red-300">
+                            Out of Stock (0)
+                          </span>
+                        ) : product.stockQuantity <= 5 ? (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 font-bold text-amber-800 dark:bg-[#3A2807] dark:text-amber-200">
+                            Low: {product.stockQuantity} left
+                          </span>
+                        ) : (
+                          <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                            {product.stockQuantity} in stock
+                          </span>
+                        )
+                      ) : (
+                        <span className="text-neutral-600 dark:text-neutral-400">
+                          {product.availability}
+                        </span>
+                      )}
+                    </td>
                     <td className="px-5 py-3.5 text-right">
                       <div className="inline-flex items-center gap-1.5">
                         <button
@@ -1580,16 +1820,200 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       )}
 
       {/* TAB 3: ORDERS */}
-      {activeTab === 'orders' && (
+      {activeTab === 'orders' && (() => {
+        const nowMs = Date.now();
+        const startOfToday = new Date();
+        startOfToday.setHours(0, 0, 0, 0);
+        const q = orderSearch.trim().toLowerCase();
+        const filteredOrders = orders.filter((order) => {
+          const status = order.fulfillmentStatus || 'Confirmed';
+          if (orderStatusFilter === 'Returns' && !order.returnRequest) return false;
+          if (
+            orderStatusFilter !== 'All' &&
+            orderStatusFilter !== 'Returns' &&
+            status !== orderStatusFilter
+          ) {
+            return false;
+          }
+          if (orderDateFilter !== 'all') {
+            const createdMs = new Date(order.createdAt).getTime();
+            if (orderDateFilter === 'today' && createdMs < startOfToday.getTime()) return false;
+            if (orderDateFilter === '7d' && nowMs - createdMs > 7 * 86400000) return false;
+            if (orderDateFilter === '30d' && nowMs - createdMs > 30 * 86400000) return false;
+          }
+          if (q) {
+            const hay = [
+              order.orderNumber,
+              order.customer.fullName,
+              order.customer.phone,
+              order.customer.email,
+              ...order.items.map((i) => i.name),
+            ]
+              .join(' ')
+              .toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+
+        const totalRevenue = orders
+          .filter((o) => (o.fulfillmentStatus || 'Confirmed') !== 'Cancelled')
+          .reduce((sum, o) => sum + (Number(o.totalInr) || 0), 0);
+        const pendingCount = orders.filter((o) => {
+          const s = o.fulfillmentStatus || 'Confirmed';
+          return s === 'Confirmed' || s === 'Packed';
+        }).length;
+        const deliveredCount = orders.filter(
+          (o) => (o.fulfillmentStatus || 'Confirmed') === 'Delivered'
+        ).length;
+        const returnCount = orders.filter((o) => Boolean(o.returnRequest)).length;
+
+        const handleExportOrdersCsv = () => {
+          const rows = [
+            ['Order ID', 'Date', 'Status', 'Payment', 'Customer', 'Phone', 'Email', 'Total INR'],
+            ...filteredOrders.map((o) => [
+              o.orderNumber,
+              new Date(o.createdAt).toISOString(),
+              o.fulfillmentStatus || 'Confirmed',
+              o.paymentMethod,
+              o.customer.fullName,
+              o.customer.phone,
+              o.customer.email,
+              String(o.totalInr),
+            ]),
+          ];
+          const csv = rows
+            .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+            .join('\n');
+          const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `brand-store-orders-${new Date().toISOString().slice(0, 10)}.csv`;
+          a.click();
+          URL.revokeObjectURL(url);
+        };
+
+        return (
         <div className="mt-6">
-          <h2 className="font-display text-xl font-semibold text-[#111827] dark:text-white">Customer Orders</h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-display text-xl font-semibold text-[#111827] dark:text-white">
+              Customer Orders &amp; Sales
+            </h2>
+            {orders.length > 0 && (
+              <button
+                type="button"
+                onClick={handleExportOrdersCsv}
+                className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg bg-slate-100 px-3.5 py-1.5 text-xs font-semibold text-[#111827] ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white dark:ring-white/10"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Export CSV</span>
+              </button>
+            )}
+          </div>
+
+          {/* Sales Summary KPI Cards */}
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12">
+              <p className="text-[11px] font-semibold text-slate-500 dark:text-neutral-400">
+                Total Revenue
+              </p>
+              <p className="mt-1 font-mono text-lg font-bold text-[#1B9E00] tabular-nums sm:text-xl">
+                {formatInr(totalRevenue)}
+              </p>
+            </div>
+            <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12">
+              <p className="text-[11px] font-semibold text-slate-500 dark:text-neutral-400">
+                Total Orders
+              </p>
+              <p className="mt-1 font-mono text-lg font-bold text-[#111827] tabular-nums sm:text-xl dark:text-white">
+                {orders.length}
+              </p>
+            </div>
+            <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12">
+              <p className="text-[11px] font-semibold text-slate-500 dark:text-neutral-400">
+                Pending Dispatch
+              </p>
+              <p className="mt-1 font-mono text-lg font-bold text-[#0284C7] tabular-nums sm:text-xl dark:text-[#29B6F6]">
+                {pendingCount}
+              </p>
+            </div>
+            <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12">
+              <p className="text-[11px] font-semibold text-slate-500 dark:text-neutral-400">
+                Delivered / Returns
+              </p>
+              <p className="mt-1 font-mono text-lg font-bold text-[#111827] tabular-nums sm:text-xl dark:text-white">
+                {deliveredCount} / <span className="text-amber-600 dark:text-amber-400">{returnCount}</span>
+              </p>
+            </div>
+          </div>
+
+          {/* Search & Filter Toolbar */}
+          {orders.length > 0 && (
+            <div className="mt-4 flex flex-col gap-3 rounded-xl bg-white p-3.5 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12">
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <div className="relative flex-1">
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    value={orderSearch}
+                    onChange={(e) => setOrderSearch(e.target.value)}
+                    placeholder="Search Order ID, customer name, phone, email, or product..."
+                    className="min-h-[38px] w-full rounded-lg border border-black/15 bg-white pl-9 pr-3 text-xs text-[#111827] placeholder:text-slate-400 focus:border-[#29B6F6] focus:outline-none dark:border-white/15 dark:bg-[#181818] dark:text-white"
+                  />
+                </div>
+                <select
+                  value={orderDateFilter}
+                  onChange={(e) =>
+                    setOrderDateFilter(e.target.value as 'all' | 'today' | '7d' | '30d')
+                  }
+                  aria-label="Filter orders by date"
+                  className="min-h-[38px] cursor-pointer rounded-lg border border-black/15 bg-white px-3 text-xs font-semibold text-[#111827] focus:border-[#29B6F6] focus:outline-none dark:border-white/15 dark:bg-[#181818] dark:text-white"
+                >
+                  <option value="all">All dates</option>
+                  <option value="today">Today</option>
+                  <option value="7d">Last 7 days</option>
+                  <option value="30d">Last 30 days</option>
+                </select>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(['All', 'Confirmed', 'Packed', 'Shipped', 'Delivered', 'Cancelled', 'Returns'] as const).map(
+                  (f) => {
+                    const active = orderStatusFilter === f;
+                    return (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setOrderStatusFilter(f)}
+                        className={`cursor-pointer rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
+                          active
+                            ? 'bg-[#0284C7] text-white dark:bg-[#29B6F6] dark:text-black'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-neutral-300 dark:hover:bg-[#262626]'
+                        }`}
+                      >
+                        {f}
+                      </button>
+                    );
+                  }
+                )}
+              </div>
+            </div>
+          )}
+
           {orders.length === 0 ? (
             <div className="mt-4 rounded-xl bg-white px-6 py-14 text-center text-sm text-neutral-600 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:text-neutral-400 dark:shadow-none dark:ring-white/12">
               Orders placed via Razorpay or Cash on Delivery will appear here automatically with full customer address, items, and refund bank details if cancelled or returned.
             </div>
+          ) : filteredOrders.length === 0 ? (
+            <div className="mt-4 rounded-xl bg-white px-6 py-10 text-center text-sm text-neutral-600 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:text-neutral-400 dark:ring-white/12">
+              No orders match your current search or filter.
+            </div>
           ) : (
             <div className="mt-4 space-y-4">
-              {orders.map((order) => {
+              {filteredOrders.map((order) => {
                 const draft = getOrderDraft(order);
                 const customerWaUrl = settings ? buildCustomerWhatsAppUrl(order, settings) : null;
                 const isCodOrder = order.paymentMethod === 'COD';
@@ -1841,6 +2265,14 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                     )}
 
                     <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setInvoiceOrder(order)}
+                        className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-slate-100 px-3.5 py-2 text-xs font-semibold text-[#111827] ring-1 ring-slate-200 transition-colors hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white dark:ring-white/10 dark:hover:bg-[#262626]"
+                      >
+                        <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Bill</span>
+                      </button>
                       {order.customer.email && (
                         <button
                           type="button"
@@ -1893,7 +2325,8 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* Product Upload / Edit Modal */}
       {formOpen && (
@@ -2156,6 +2589,22 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   <option value="In Stock">In Stock</option>
                   <option value="Limited Run">Limited Run</option>
                 </select>
+              </div>
+
+              <div>
+                <label htmlFor="p-qty" className="block text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                  Stock Quantity <span className="font-normal text-neutral-500">(optional, 0 = Out of Stock)</span>
+                </label>
+                <input
+                  id="p-qty"
+                  type="number"
+                  min={0}
+                  max={1000000}
+                  value={form.stockQuantity}
+                  onChange={(e) => setForm({ ...form, stockQuantity: e.target.value })}
+                  placeholder="Leave blank for unlimited"
+                  className="mt-1.5 w-full rounded-lg border border-black/15 bg-white px-3.5 py-2 text-sm text-[#111827] focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#121212] dark:text-white"
+                />
               </div>
 
               <div className="sm:col-span-2">
@@ -2487,6 +2936,14 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
             })()}
           </div>
         </div>
+      )}
+
+      {settings && (
+        <InvoiceModal
+          order={invoiceOrder}
+          settings={settings}
+          onClose={() => setInvoiceOrder(null)}
+        />
       )}
     </section>
   );

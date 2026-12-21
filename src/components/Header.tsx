@@ -1,4 +1,4 @@
-import { Menu, Moon, ShoppingBag, Sun, X } from 'lucide-react';
+import { Heart, Menu, Moon, ShoppingBag, Sun, X } from 'lucide-react';
 import { useState } from 'react';
 
 export type AppView = 'store' | 'product' | 'checkout' | 'orders' | 'admin';
@@ -7,22 +7,26 @@ interface HeaderProps {
   storeName: string;
   activeView: AppView;
   cartCount: number;
+  wishlistCount: number;
   orderCount: number;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onNavigate: (view: AppView, sectionId?: string) => void;
   onOpenBag: () => void;
+  onOpenWishlist: () => void;
 }
 
 export function Header({
   storeName,
   activeView,
   cartCount,
+  wishlistCount,
   orderCount,
   theme,
   onToggleTheme,
   onNavigate,
   onOpenBag,
+  onOpenWishlist,
 }: HeaderProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -34,8 +38,8 @@ export function Header({
   const isDark = theme === 'dark';
 
   return (
-    <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 text-[#111827] backdrop-blur-sm transition-colors dark:border-white/10 dark:bg-black/95 dark:text-white">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-3 sm:gap-6 sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 text-[#111827] backdrop-blur-sm transition-colors print:hidden dark:border-white/10 dark:bg-black/95 dark:text-white">
+      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 px-3 sm:gap-6 sm:px-6 lg:px-8">
         {/* Zone 1: Menu (mobile) + Store Name + Light/Dark Mode Toggle right next to store name */}
         <div className="flex min-w-0 items-center gap-2">
           <button
@@ -117,8 +121,21 @@ export function Header({
           </button>
         </nav>
 
-        {/* Zone 3: Shopping Bag */}
-        <div className="flex shrink-0 items-center gap-2">
+        {/* Zone 3: Wishlist + Shopping Bag */}
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={onOpenWishlist}
+            aria-label={`Open wishlist (${wishlistCount} items)`}
+            title="Wishlist"
+            className="relative inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1.5 text-xs font-bold text-[#111827] transition-colors hover:border-[#E51926]/40 hover:text-[#E51926] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E51926] dark:border-white/20 dark:bg-white/10 dark:text-white dark:hover:text-[#FF5A65]"
+          >
+            <Heart
+              className={`h-4 w-4 ${wishlistCount > 0 ? 'fill-[#E51926] text-[#E51926]' : ''}`}
+              aria-hidden="true"
+            />
+            {wishlistCount > 0 && <span className="tabular-nums">{wishlistCount}</span>}
+          </button>
           <button
             type="button"
             onClick={onOpenBag}

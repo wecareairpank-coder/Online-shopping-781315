@@ -3,6 +3,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  FileText,
   Mail,
   MessageCircle,
   Package,
@@ -15,7 +16,9 @@ import {
   XCircle,
 } from 'lucide-react';
 import { formatInr, getCountryByCode } from '../catalog/pricing';
+import { saveCloudOrder } from '../lib/firestoreStore';
 import { BankRefundDetails, OrderFulfillmentStatus, OrderRecord, ReturnRequest, StoreSettings } from '../types';
+import { InvoiceModal } from './InvoiceModal';
 import { getBankFieldConfig, validateCountryBankDetails } from '../utils/bankValidation';
 import {
   buildOwnerWhatsAppUrl,
@@ -275,6 +278,7 @@ export function OrdersView({
   const [copiedTracking, setCopiedTracking] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [actionMsg, setActionMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [invoiceOrder, setInvoiceOrder] = useState<OrderRecord | null>(null);
 
   // Cancel order inline state
   const [cancellingId, setCancellingId] = useState<string | null>(null);
@@ -491,6 +495,7 @@ export function OrdersView({
       updatedAt: nowIso,
     };
     onOrderUpdated(updated);
+    void saveCloudOrder(updated);
     setCancellingId(null);
     setCancelReason('');
     setCancelError(null);
@@ -574,6 +579,7 @@ export function OrdersView({
       updatedAt: nowIso,
     };
     onOrderUpdated(updated);
+    void saveCloudOrder(updated);
     setReturnOpenId(null);
     setReturnError(null);
     resetBankFields();
@@ -1158,6 +1164,14 @@ export function OrdersView({
                       <span>Cancel Order</span>
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setInvoiceOrder(order)}
+                    className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-slate-100 px-3.5 py-2 text-xs font-semibold text-[#111827] ring-1 ring-slate-200 transition-colors hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white dark:ring-white/10 dark:hover:bg-[#262626]"
+                  >
+                    <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>View / Print Bill</span>
+                  </button>
                   {returnEligibility.eligible && returnOpenId !== order.orderNumber && (
                     <button
                       type="button"
@@ -1186,6 +1200,12 @@ export function OrdersView({
           })}
         </div>
       )}
+
+      <InvoiceModal
+        order={invoiceOrder}
+        settings={settings}
+        onClose={() => setInvoiceOrder(null)}
+      />
     </section>
   );
 }

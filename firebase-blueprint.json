@@ -1,0 +1,154 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Catalog product sold in Brand Store with optional stock count and category-aware sizes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "subtitle": { "type": "string", "maxLength": 240 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "priceInr": { "type": "number" },
+        "mrpInr": { "type": "number" },
+        "variants": { "type": "array" },
+        "sizes": { "type": "array" },
+        "imageUrl": { "type": "string", "maxLength": 400000 },
+        "images": { "type": "array" },
+        "imageAlt": { "type": "string", "maxLength": 200 },
+        "availability": { "type": "string", "enum": ["In Stock", "Limited Run"] },
+        "stockQuantity": { "type": "number" },
+        "isDigital": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "priceInr", "variants", "availability", "ownerId"]
+    },
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Public storefront configuration for Brand Store.",
+      "type": "object",
+      "properties": {
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "supportEmail": { "type": "string", "maxLength": 120 },
+        "supportPhone": { "type": "string", "maxLength": 30 },
+        "supportWhatsapp": { "type": "string", "maxLength": 30 },
+        "freeShippingThresholdInr": { "type": "number" },
+        "flatShippingInr": { "type": "number" },
+        "internationalShippingInr": { "type": "number" },
+        "freeInternationalShippingThresholdInr": { "type": "number" },
+        "enabledPaymentMethods": { "type": "array" },
+        "promoCode": { "type": "string", "maxLength": 32 },
+        "promoDiscountPercent": { "type": "number" },
+        "codEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeName", "codEnabled", "promoDiscountPercent"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order containing delivery PII and optional refund bank details. Readable only by owner or verified admin.",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "paymentMethod": { "type": "string", "maxLength": 32 },
+        "paymentStatus": { "type": "string", "enum": ["Verified", "Preview Paid", "COD Pending"] },
+        "fulfillmentStatus": { "type": "string", "enum": ["Confirmed", "Packed", "Shipped", "Delivered", "Cancelled"] },
+        "totalInr": { "type": "number" },
+        "subtotalInr": { "type": "number" },
+        "shippingInr": { "type": "number" },
+        "discountInr": { "type": "number" },
+        "customer": { "type": "object" },
+        "items": { "type": "array" },
+        "courierName": { "type": "string", "maxLength": 80 },
+        "trackingNumber": { "type": "string", "maxLength": 80 },
+        "statusNote": { "type": "string", "maxLength": 500 },
+        "cancelReason": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderNumber", "userId", "paymentMethod", "paymentStatus", "fulfillmentStatus", "totalInr", "customer", "items", "createdAt"]
+    },
+    "ProductReview": {
+      "title": "ProductReview",
+      "description": "Customer rating and review for a product.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "userId", "authorName", "rating", "comment", "createdAt"]
+    },
+    "ProductLike": {
+      "title": "ProductLike",
+      "description": "Per-user like marker document for a product.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "productId", "createdAt"]
+    },
+    "ProductStats": {
+      "title": "ProductStats",
+      "description": "Compact aggregate counts for product likes and reviews.",
+      "type": "object",
+      "properties": {
+        "likeCount": { "type": "number" },
+        "reviewCount": { "type": "number" },
+        "avgRating": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["likeCount", "reviewCount", "avgRating"]
+    },
+    "WishlistItem": {
+      "title": "WishlistItem",
+      "description": "Private saved wishlist item owned by a single signed-in user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "productId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Public storefront product catalog; writable only by verified admins."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "Public storefront configuration; writable only by verified admins."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders containing PII; strictly readable by order owner or verified admin."
+    },
+    "/products/{productId}/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/ProductReview" },
+      "description": "Product reviews; publicly readable, writable by verified author or admin."
+    },
+    "/products/{productId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/ProductLike" },
+      "description": "Per-user likes; writable and readable by the owning user or admin."
+    },
+    "/productStats/{productId}": {
+      "schema": { "$ref": "#/entities/ProductStats" },
+      "description": "Public aggregate likes/review stats per product."
+    },
+    "/users/{userId}/wishlist/{productId}": {
+      "schema": { "$ref": "#/entities/WishlistItem" },
+      "description": "Private user wishlist items."
+    }
+  }
+}

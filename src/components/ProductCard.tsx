@@ -1,28 +1,49 @@
 import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Package, Share2, ShoppingCart, Zap } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Heart,
+  Package,
+  Share2,
+  ShoppingCart,
+  Star,
+  ThumbsUp,
+  Zap,
+} from 'lucide-react';
 import { formatMoney } from '../catalog/pricing';
 import { getDiscountPercent, getProductGallery } from '../catalog/products';
-import { CurrencyCode, Product } from '../types';
+import { CurrencyCode, Product, ProductStats } from '../types';
 import { getProductSizes } from '../utils/sizeHelpers';
+import { isLowStock, isOutOfStock } from '../utils/stockHelpers';
 
 interface ProductCardProps {
   product: Product;
   storeName: string;
   currency: CurrencyCode;
+  isWishlisted?: boolean;
+  isLiked?: boolean;
+  stats?: ProductStats;
   onSelect: (product: Product) => void;
   onAddToCart: (product: Product) => void;
   onBuyNow: (product: Product) => void;
   onShare?: (product: Product) => void;
+  onToggleWishlist?: (product: Product) => void;
+  onToggleLike?: (product: Product) => void;
 }
 
 export function ProductCard({
   product,
   storeName,
   currency,
+  isWishlisted = false,
+  isLiked = false,
+  stats,
   onSelect,
   onAddToCart,
   onBuyNow,
   onShare,
+  onToggleWishlist,
+  onToggleLike,
 }: ProductCardProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -35,6 +56,11 @@ export function ProductCard({
   );
   const discountPct = showGiftCardGraphic ? 0 : getDiscountPercent(product.mrpInr, product.priceInr);
   const availableSizes = getProductSizes(product);
+  const soldOut = isOutOfStock(product);
+  const lowStock = isLowStock(product);
+  const likeCount = stats?.likeCount || 0;
+  const reviewCount = stats?.reviewCount || 0;
+  const avgRating = stats?.avgRating || 0;
 
   useEffect(() => {
     setImgFailed(false);
@@ -46,7 +72,7 @@ export function ProductCard({
 
   return (
     <article className="group flex h-full flex-col overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-slate-200 transition-[transform,border-color,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:ring-slate-300 dark:bg-[#121212] dark:shadow-none dark:ring-white/12 dark:hover:ring-white/25">
-      {/* Full-bleed photo stage with share button + quick multi-photo switcher */}
+      {/* Full-bleed photo stage with wishlist/share buttons + stock badge */}
       <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-100 dark:bg-[#1A1A1A]">
         <button
           type="button"
@@ -61,7 +87,9 @@ export function ProductCard({
               referrerPolicy="no-referrer"
               decoding="async"
               onError={() => setImgFailed(true)}
-              className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
+              className={`h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04] ${
+                soldOut ? 'opacity-65 grayscale-[30%]' : ''
+              }`}
             />
           ) : showGiftCardGraphic ? (
             <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F172A] via-[#111827] to-[#000000] p-3 sm:p-5">
@@ -94,18 +122,70 @@ export function ProductCard({
           )}
         </button>
 
-        {onShare && (
+        {/* Top-left Stock Badge */}
+        {soldOut ? (
+          <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-sm sm:left-2 sm:top-2">
+            Out of Stock
+          </span>
+        ) : lowStock ? (
+          <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-white shadow-sm sm:left-2 sm:top-2">
+            Only {product.stockQuantity} left
+          </span>
+        ) : null}
+
+        {/* Top-right Wishlist + Share */}
+        <div className="absolute right-1.5 top-1.5 flex items-center gap-1 sm:right-2 sm:top-2 sm:gap-1.5">
+          {onToggleWishlist && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleWishlist(product);
+              }}
+              aria-label={isWishlisted ? `Remove ${product.name} from wishlist` : `Save ${product.name} to wishlist`}
+              title={isWishlisted ? 'Saved in Wishlist' : 'Save to Wishlist'}
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-white/90 text-slate-700 shadow-sm ring-1 ring-slate-200 backdrop-blur-sm transition-colors hover:bg-white sm:h-8 sm:w-8 dark:bg-black/75 dark:text-white dark:ring-white/20 dark:hover:bg-black"
+            >
+              <Heart
+                className={`h-3.5 w-3.5 ${isWishlisted ? 'fill-[#E51926] text-[#E51926]' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
+          )}
+          {onShare && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onShare(product);
+              }}
+              aria-label={`Share link for ${product.name}`}
+              title="Share product link"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-white/90 text-slate-800 shadow-sm ring-1 ring-slate-200 backdrop-blur-sm transition-colors hover:bg-white hover:text-[#0284C7] sm:h-8 sm:w-8 dark:bg-black/75 dark:text-white dark:ring-white/20 dark:hover:bg-black dark:hover:text-[#29B6F6]"
+            >
+              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+
+        {/* Bottom-left Like Button with count */}
+        {onToggleLike && (
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onShare(product);
+              onToggleLike(product);
             }}
-            aria-label={`Share link for ${product.name}`}
-            title="Share product link"
-            className="absolute right-1.5 top-1.5 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-white/90 text-slate-800 shadow-sm ring-1 ring-slate-200 backdrop-blur-sm transition-colors hover:bg-white hover:text-[#0284C7] sm:right-2 sm:top-2 sm:h-8 sm:w-8 dark:bg-black/75 dark:text-white dark:ring-white/20 dark:hover:bg-black dark:hover:text-[#29B6F6]"
+            aria-label={isLiked ? `Unlike ${product.name}` : `Like ${product.name}`}
+            aria-pressed={isLiked}
+            className={`absolute bottom-1.5 left-1.5 inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2 text-[10px] font-bold shadow-sm backdrop-blur-sm transition-colors sm:bottom-2 sm:left-2 sm:h-7 sm:px-2.5 sm:text-[11px] ${
+              isLiked
+                ? 'bg-[#0284C7] text-white dark:bg-[#29B6F6] dark:text-black'
+                : 'bg-white/90 text-slate-800 ring-1 ring-slate-200 hover:bg-white dark:bg-black/75 dark:text-white dark:ring-white/20'
+            }`}
           >
-            <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <ThumbsUp className={`h-3 w-3 ${isLiked ? 'fill-current' : ''}`} aria-hidden="true" />
+            <span className="tabular-nums">{likeCount > 0 ? likeCount : 'Like'}</span>
           </button>
         )}
 
@@ -156,20 +236,25 @@ export function ProductCard({
           {product.subtitle}
         </p>
 
-        <p className="mt-1.5 truncate text-[10px] text-slate-500 sm:text-[11px] dark:text-neutral-400">
-          {product.category}
-          <span className="mx-1" aria-hidden="true">·</span>
-          {product.availability}
-          {availableSizes.length > 0 && (
-            <>
-              <span className="mx-1" aria-hidden="true">·</span>
-              <span className="font-semibold text-[#0284C7] dark:text-[#29B6F6]">
-                Sizes: {availableSizes.slice(0, 4).join(', ')}
-                {availableSizes.length > 4 ? '…' : ''}
-              </span>
-            </>
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-slate-500 sm:text-[11px] dark:text-neutral-400">
+          <span className="truncate">
+            {product.category}
+            <span className="mx-1" aria-hidden="true">·</span>
+            {soldOut ? 'Out of Stock' : product.availability}
+          </span>
+          {reviewCount > 0 && (
+            <span className="inline-flex items-center gap-0.5 font-semibold text-amber-600 dark:text-amber-400">
+              <Star className="h-3 w-3 fill-amber-400 text-amber-400" aria-hidden="true" />
+              {avgRating.toFixed(1)} ({reviewCount})
+            </span>
           )}
-        </p>
+          {availableSizes.length > 0 && (
+            <span className="font-semibold text-[#0284C7] dark:text-[#29B6F6]">
+              · Sizes: {availableSizes.slice(0, 4).join(', ')}
+              {availableSizes.length > 4 ? '…' : ''}
+            </span>
+          )}
+        </div>
 
         {/* Price + crossed-out MRP + green Save % badge */}
         <div className="mt-auto pt-2.5 sm:pt-3.5">
@@ -197,17 +282,19 @@ export function ProductCard({
           <div className="mt-2.5 grid grid-cols-2 gap-1.5 sm:mt-3 sm:gap-2.5">
             <button
               type="button"
+              disabled={soldOut}
               onClick={() => onAddToCart(product)}
-              className="inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full bg-[#E51926] px-2 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#C91420] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E51926] sm:min-h-[42px] sm:gap-1.5 sm:px-3 sm:text-xs"
+              className="inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full bg-[#E51926] px-2 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#C91420] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E51926] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:min-h-[42px] sm:gap-1.5 sm:px-3 sm:text-xs dark:disabled:bg-[#2A2A2A] dark:disabled:text-neutral-500"
             >
               <ShoppingCart className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Add to Cart</span>
-              <span className="sm:hidden">Add</span>
+              <span className="hidden sm:inline">{soldOut ? 'Sold Out' : 'Add to Cart'}</span>
+              <span className="sm:hidden">{soldOut ? 'Out' : 'Add'}</span>
             </button>
             <button
               type="button"
+              disabled={soldOut}
               onClick={() => onBuyNow(product)}
-              className="inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full bg-[#1B9E00] px-2 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#158000] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B9E00] sm:min-h-[42px] sm:gap-1.5 sm:px-3 sm:text-xs"
+              className="inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full bg-[#1B9E00] px-2 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#158000] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B9E00] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:min-h-[42px] sm:gap-1.5 sm:px-3 sm:text-xs dark:disabled:bg-[#2A2A2A] dark:disabled:text-neutral-500"
             >
               <Zap className="h-3.5 w-3.5 shrink-0 fill-current" aria-hidden="true" />
               <span>Buy</span>

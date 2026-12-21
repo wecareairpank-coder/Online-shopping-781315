@@ -2,6 +2,7 @@ import { TouchEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  Heart,
   Maximize2,
   Minus,
   Package,
@@ -9,15 +10,18 @@ import {
   Share2,
   ShieldCheck,
   ShoppingCart,
+  ThumbsUp,
   Truck,
   Zap,
 } from 'lucide-react';
 import { formatMoney } from '../catalog/pricing';
 import { getDiscountPercent, getProductGallery, getUnitPrice } from '../catalog/products';
-import { CurrencyCode, Product } from '../types';
+import { CurrencyCode, Product, ProductReview, ProductStats } from '../types';
 import { formatVariantWithSize, getProductSizes } from '../utils/sizeHelpers';
+import { getMaxSelectableQuantity, isLowStock, isOutOfStock } from '../utils/stockHelpers';
 import { PhotoLightbox } from './PhotoLightbox';
 import { ProductCard } from './ProductCard';
+import { ProductReviewsSection } from './ProductReviewsSection';
 
 interface ProductDetailViewProps {
   product: Product;
@@ -26,11 +30,18 @@ interface ProductDetailViewProps {
   currency: CurrencyCode;
   freeShippingLabel: string;
   codEnabled?: boolean;
+  wishlistIds: string[];
+  likedIds: string[];
+  productStatsMap: Record<string, ProductStats>;
+  productReviews: ProductReview[];
   onBack: () => void;
   onSelectProduct: (product: Product) => void;
   onAddToBag: (product: Product, variant: string, quantity: number) => void;
   onBuyNow: (product: Product, variant: string, quantity: number) => void;
   onShare?: (product: Product) => void;
+  onToggleWishlist: (product: Product) => void;
+  onToggleLike: (product: Product) => void;
+  onReviewsChange: (productId: string, reviews: ProductReview[], avgRating: number) => void;
 }
 
 export function ProductDetailView({
@@ -40,11 +51,18 @@ export function ProductDetailView({
   currency,
   freeShippingLabel,
   codEnabled = true,
+  wishlistIds,
+  likedIds,
+  productStatsMap,
+  productReviews,
   onBack,
   onSelectProduct,
   onAddToBag,
   onBuyNow,
   onShare,
+  onToggleWishlist,
+  onToggleLike,
+  onReviewsChange,
 }: ProductDetailViewProps) {
   const availableSizes = useMemo(() => getProductSizes(product), [product]);
   const [selectedVariant, setSelectedVariant] = useState(product.variants[0] || 'Standard');
@@ -82,6 +100,13 @@ export function ProductDetailView({
   const activeImage = gallery[safeIdx];
   const showGiftCardGraphic = Boolean(product.isDigital && (!activeImage || imgFailed));
   const discountPct = showGiftCardGraphic ? 0 : getDiscountPercent(product.mrpInr, unitPrice);
+  const soldOut = isOutOfStock(product);
+  const lowStock = isLowStock(product);
+  const maxQty = getMaxSelectableQuantity(product);
+  const isWishlisted = wishlistIds.includes(product.id);
+  const isLiked = likedIds.includes(product.id);
+  const stats = productStatsMap[product.id];
+  const likeCount = stats?.likeCount || 0;
 
   useEffect(() => {
     setImgFailed(false);
@@ -228,11 +253,19 @@ export function ProductDetailView({
 
         {/* Right: Product Info & Purchase Actions */}
         <div className="flex flex-col p-5 sm:p-8 md:col-span-6 lg:col-span-5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-medium text-slate-500 dark:text-neutral-400">
               {product.category}
               <span className="mx-1.5" aria-hidden="true">·</span>
-              {product.availability}
+              {soldOut ? (
+                <span className="font-bold text-red-600 dark:text-red-400">Out of Stock</span>
+              ) : lowStock ? (
+                <span className="font-bold text-amber-600 dark:text-amber-400">
+                  Only {product.stockQuantity} left!
+                </span>
+              ) : (
+                product.availability
+              )}
               {gallery.length > 1 && (
                 <>
                   <span className="mx-1.5" aria-hidden="true">·</span>
@@ -240,17 +273,45 @@ export function ProductDetailView({
                 </>
               )}
             </p>
-            {onShare && (
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => onShare(product)}
-                className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-200 hover:text-[#0284C7] dark:border-white/15 dark:bg-[#1E1E1E] dark:text-neutral-200 dark:hover:bg-[#2A2A2A] dark:hover:text-[#29B6F6]"
-                aria-label={`Share link for ${product.name}`}
+                onClick={() => onToggleLike(product)}
+                aria-pressed={isLiked}
+                aria-label={isLiked ? `Unlike ${product.name}` : `Like ${product.name}`}
+                className={`inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                  isLiked
+                    ? 'border-[#0284C7] bg-[#0284C7] text-white dark:border-[#29B6F6] dark:bg-[#29B6F6] dark:text-black'
+                    : 'border-slate-200 bg-slate-100 text-slate-800 hover:bg-slate-200 dark:border-white/15 dark:bg-[#1E1E1E] dark:text-neutral-200 dark:hover:bg-[#2A2A2A]'
+                }`}
               >
-                <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Share</span>
+                <ThumbsUp className={`h-3.5 w-3.5 ${isLiked ? 'fill-current' : ''}`} aria-hidden="true" />
+                <span className="tabular-nums">{likeCount > 0 ? likeCount : 'Like'}</span>
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() => onToggleWishlist(product)}
+                aria-label={isWishlisted ? `Remove ${product.name} from wishlist` : `Save ${product.name} to wishlist`}
+                title={isWishlisted ? 'Saved in Wishlist' : 'Save to Wishlist'}
+                className="inline-flex h-[34px] w-[34px] shrink-0 cursor-pointer items-center justify-center rounded-full border border-slate-200 bg-slate-100 text-slate-800 transition-colors hover:bg-slate-200 dark:border-white/15 dark:bg-[#1E1E1E] dark:text-neutral-200 dark:hover:bg-[#2A2A2A]"
+              >
+                <Heart
+                  className={`h-3.5 w-3.5 ${isWishlisted ? 'fill-[#E51926] text-[#E51926]' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+              {onShare && (
+                <button
+                  type="button"
+                  onClick={() => onShare(product)}
+                  className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-200 hover:text-[#0284C7] dark:border-white/15 dark:bg-[#1E1E1E] dark:text-neutral-200 dark:hover:bg-[#2A2A2A] dark:hover:text-[#29B6F6]"
+                  aria-label={`Share link for ${product.name}`}
+                >
+                  <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Share</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <h1 className="mt-2 font-display text-2xl font-bold tracking-tight text-[#111827] sm:text-3xl dark:text-white">
@@ -347,48 +408,57 @@ export function ProductDetailView({
           )}
 
           {/* Quantity */}
-          <div className="mt-5 flex items-center gap-3">
+          <div className="mt-5 flex flex-wrap items-center gap-3">
             <span className="text-xs font-semibold text-slate-700 dark:text-neutral-300">Quantity</span>
             <div className="inline-flex h-10 items-center rounded-lg bg-slate-100 p-1 ring-1 ring-slate-200 dark:bg-[#1F1F1F] dark:ring-white/10">
               <button
                 type="button"
+                disabled={soldOut}
                 onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-slate-700 hover:bg-white dark:text-neutral-200 dark:hover:bg-white/10"
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-slate-700 hover:bg-white disabled:opacity-40 dark:text-neutral-200 dark:hover:bg-white/10"
                 aria-label="Decrease quantity"
               >
                 <Minus className="h-4 w-4" />
               </button>
               <span className="w-8 text-center font-mono text-sm font-semibold text-[#111827] tabular-nums dark:text-white">
-                {quantity}
+                {soldOut ? 0 : Math.min(quantity, maxQty)}
               </span>
               <button
                 type="button"
-                onClick={() => setQuantity((q) => Math.min(20, q + 1))}
-                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-slate-700 hover:bg-white dark:text-neutral-200 dark:hover:bg-white/10"
+                disabled={soldOut || quantity >= maxQty}
+                onClick={() => setQuantity((q) => Math.min(maxQty, q + 1))}
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-slate-700 hover:bg-white disabled:opacity-40 dark:text-neutral-200 dark:hover:bg-white/10"
                 aria-label="Increase quantity"
               >
                 <Plus className="h-4 w-4" />
               </button>
             </div>
+            {typeof product.stockQuantity === 'number' && !soldOut && (
+              <span className="text-[11px] font-medium text-slate-500 dark:text-neutral-400">
+                {product.stockQuantity} in stock
+              </span>
+            )}
           </div>
 
           {/* Actions matching signature Red + Green */}
           <div className="mt-6 grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              onClick={() => onAddToBag(product, combinedVariant, quantity)}
-              className="inline-flex min-h-[46px] cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#E51926] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#C91420]"
+              disabled={soldOut}
+              onClick={() => onAddToBag(product, combinedVariant, Math.min(quantity, maxQty))}
+              className="inline-flex min-h-[46px] cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#E51926] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#C91420] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 dark:disabled:bg-[#2A2A2A] dark:disabled:text-neutral-500"
             >
               <ShoppingCart className="h-4 w-4" aria-hidden="true" />
-              <span>Add to Cart</span>
+              <span>{soldOut ? 'Out of Stock' : 'Add to Cart'}</span>
             </button>
             <button
               type="button"
-              onClick={() => onBuyNow(product, combinedVariant, quantity)}
-              className="inline-flex min-h-[46px] cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#1B9E00] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#158000]"
+              disabled={soldOut}
+              onClick={() => onBuyNow(product, combinedVariant, Math.min(quantity, maxQty))}
+              className="inline-flex min-h-[46px] cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#1B9E00] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#158000] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 dark:disabled:bg-[#2A2A2A] dark:disabled:text-neutral-500"
             >
               <Zap className="h-4 w-4 fill-current" aria-hidden="true" />
-              <span>Buy Now</span>
+              <span>{soldOut ? 'Unavailable' : 'Buy Now'}</span>
             </button>
           </div>
 
@@ -420,6 +490,14 @@ export function ProductDetailView({
         </div>
       </div>
 
+      {/* Customer Reviews & Star Ratings */}
+      <ProductReviewsSection
+        productId={product.id}
+        productStats={stats}
+        localReviews={productReviews}
+        onReviewsChange={onReviewsChange}
+      />
+
       {/* More Products 2-column mobile grid directly below */}
       {moreProducts.length > 0 && (
         <div className="mt-10 border-t border-slate-200 pt-8 sm:mt-12 sm:pt-10 dark:border-white/10">
@@ -448,6 +526,9 @@ export function ProductDetailView({
                 product={other}
                 storeName={storeName}
                 currency={currency}
+                isWishlisted={wishlistIds.includes(other.id)}
+                isLiked={likedIds.includes(other.id)}
+                stats={productStatsMap[other.id]}
                 onSelect={onSelectProduct}
                 onAddToCart={(p) =>
                   getProductSizes(p).length > 0
@@ -460,6 +541,8 @@ export function ProductDetailView({
                     : onBuyNow(p, p.variants[0] || 'Standard', 1)
                 }
                 onShare={onShare}
+                onToggleWishlist={onToggleWishlist}
+                onToggleLike={onToggleLike}
               />
             ))}
           </div>

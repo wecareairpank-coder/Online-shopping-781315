@@ -34,8 +34,27 @@ export interface Product {
   images?: string[];
   imageAlt: string;
   availability: 'In Stock' | 'Limited Run';
+  stockQuantity?: number;
   isDigital?: boolean;
 }
+
+export interface ProductReview {
+  id: string;
+  productId: string;
+  authorName: string;
+  rating: number;
+  comment: string;
+  userId?: string;
+  createdAt: string;
+}
+
+export interface ProductStats {
+  likeCount: number;
+  reviewCount: number;
+  avgRating: number;
+}
+
+export type PolicyTab = 'privacy' | 'terms' | 'shipping' | 'refund';
 
 export interface StoreSettings {
   storeName: string;
@@ -92,6 +111,7 @@ export interface ReturnRequest extends BankRefundDetails {
 
 export interface OrderRecord {
   orderNumber: string;
+  userId?: string;
   razorpayOrderId: string;
   razorpayPaymentId: string;
   paymentMethod: PaymentMethod;

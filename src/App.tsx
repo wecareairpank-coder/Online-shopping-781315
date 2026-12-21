@@ -20,8 +20,10 @@ import { CheckoutView } from './components/CheckoutView';
 import { Header, AppView } from './components/Header';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OrdersView } from './components/OrdersView';
+import { PolicyModal } from './components/PolicyModal';
 import { ProductCard } from './components/ProductCard';
 import { ProductDetailView } from './components/ProductDetailView';
+import { WishlistDrawer } from './components/WishlistDrawer';
 import {
   COUNTRIES,
   DEFAULT_STORE_SETTINGS,
@@ -30,9 +32,31 @@ import {
   SUPPORTED_CURRENCIES,
 } from './catalog/pricing';
 import { HERO_POSTER, hydrateProductImages, PRODUCTS } from './catalog/products';
-import { CartItem, CurrencyCode, OrderRecord, Product, ProductCategory, StoreSettings } from './types';
+import { auth, onAuthStateChanged, testConnection } from './lib/firebase';
+import {
+  fetchCloudCatalog,
+  fetchCloudOrders,
+  fetchCloudProductStats,
+  fetchCloudSettings,
+  fetchCloudWishlist,
+  saveCloudOrder,
+  toggleCloudProductLike,
+  toggleCloudWishlist,
+} from './lib/firestoreStore';
+import {
+  CartItem,
+  CurrencyCode,
+  OrderRecord,
+  PolicyTab,
+  Product,
+  ProductCategory,
+  ProductReview,
+  ProductStats,
+  StoreSettings,
+} from './types';
 import { buildProductShareUrl } from './utils/orderHelpers';
 import { getProductSizes } from './utils/sizeHelpers';
+import { getMaxSelectableQuantity, isOutOfStock } from './utils/stockHelpers';
 
 const CART_STORAGE_KEY = 'saidul_store_cart_v1';
 const ORDERS_STORAGE_KEY = 'saidul_store_orders_v1';
@@ -40,6 +64,10 @@ const PROMO_STORAGE_KEY = 'saidul_store_promo_v1';
 const COUNTRY_STORAGE_KEY = 'saidul_store_country_v1';
 const CURRENCY_STORAGE_KEY = 'saidul_store_currency_v1';
 const THEME_STORAGE_KEY = 'brand_store_theme_v1';
+const WISHLIST_STORAGE_KEY = 'brand_store_wishlist_v1';
+const LIKES_STORAGE_KEY = 'brand_store_likes_v1';
+const STATS_STORAGE_KEY = 'brand_store_stats_v1';
+const REVIEWS_STORAGE_KEY = 'brand_store_reviews_v1';
 
 const CATEGORIES: ProductCategory[] = [
   'All',
@@ -87,6 +115,23 @@ export default function App() {
     readStorage<CurrencyCode>(CURRENCY_STORAGE_KEY, 'INR')
   );
   const [bagOpen, setBagOpen] = useState(false);
+  const [wishlistOpen, setWishlistOpen] = useState(false);
+  const [policyModal, setPolicyModal] = useState<{ open: boolean; tab: PolicyTab }>({
+    open: false,
+    tab: 'privacy',
+  });
+  const [wishlistIds, setWishlistIds] = useState<string[]>(() =>
+    readStorage<string[]>(WISHLIST_STORAGE_KEY, [])
+  );
+  const [likedIds, setLikedIds] = useState<string[]>(() =>
+    readStorage<string[]>(LIKES_STORAGE_KEY, [])
+  );
+  const [productStatsMap, setProductStatsMap] = useState<Record<string, ProductStats>>(() =>
+    readStorage<Record<string, ProductStats>>(STATS_STORAGE_KEY, {})
+  );
+  const [reviewsMap, setReviewsMap] = useState<Record<string, ProductReview[]>>(() =>
+    readStorage<Record<string, ProductReview[]>>(REVIEWS_STORAGE_KEY, {})
+  );
   const [filterOpen, setFilterOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [activeCategory, setActiveCategory] = useState<ProductCategory>('All');
@@ -273,8 +318,61 @@ export default function App() {
       .catch(() => {
         applyLocalFallback();
       });
+    // Boot Firebase connectivity check & pull live cloud catalog / settings / stats
+    void testConnection();
+    fetchCloudCatalog().then((cloudProducts) => {
+      if (active && cloudProducts && cloudProducts.length > 0) {
+        setCatalog(hydrateProductImages(cloudProducts));
+      }
+    });
+    fetchCloudSettings().then((cloudSettings) => {
+      if (active && cloudSettings) {
+        setSettings((prev) => ({
+          ...prev,
+          ...cloudSettings,
+          storeName: cloudSettings.storeName || prev.storeName,
+          promoCode: cloudSettings.promoCode || prev.promoCode,
+          promoDiscountPercent:
+            typeof cloudSettings.promoDiscountPercent === 'number'
+              ? cloudSettings.promoDiscountPercent
+              : prev.promoDiscountPercent,
+          codEnabled:
+            typeof cloudSettings.codEnabled === 'boolean'
+              ? cloudSettings.codEnabled
+              : prev.codEnabled,
+        }));
+      }
+    });
+    fetchCloudProductStats().then((cloudStats) => {
+      if (active && Object.keys(cloudStats).length > 0) {
+        setProductStatsMap((prev) => ({ ...prev, ...cloudStats }));
+      }
+    });
+
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
+      if (!active || !user || !user.emailVerified) return;
+      fetchCloudWishlist().then((cloudIds) => {
+        if (!active || !cloudIds) return;
+        setWishlistIds((prev) => Array.from(new Set([...prev, ...cloudIds])));
+      });
+      fetchCloudOrders().then((cloudOrders) => {
+        if (!active || !cloudOrders || cloudOrders.length === 0) return;
+        setOrders((prev) => {
+          const map = new Map<string, OrderRecord>();
+          for (const o of cloudOrders) map.set(o.orderNumber, o);
+          for (const o of prev) {
+            if (!map.has(o.orderNumber)) map.set(o.orderNumber, o);
+          }
+          return Array.from(map.values()).sort((a, b) =>
+            (b.createdAt || '').localeCompare(a.createdAt || '')
+          );
+        });
+      });
+    });
+
     return () => {
       active = false;
+      unsubAuth();
     };
   }, []);
 
@@ -336,6 +434,38 @@ export default function App() {
       // ignore storage errors
     }
   }, [currency]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(wishlistIds));
+    } catch {
+      // ignore storage errors
+    }
+  }, [wishlistIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LIKES_STORAGE_KEY, JSON.stringify(likedIds));
+    } catch {
+      // ignore storage errors
+    }
+  }, [likedIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STATS_STORAGE_KEY, JSON.stringify(productStatsMap));
+    } catch {
+      // ignore storage errors
+    }
+  }, [productStatsMap]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(REVIEWS_STORAGE_KEY, JSON.stringify(reviewsMap));
+    } catch {
+      // ignore storage errors
+    }
+  }, [reviewsMap]);
 
   useEffect(() => {
     if (!toast) return;
@@ -424,6 +554,62 @@ export default function App() {
     }
   };
 
+  const handleToggleWishlist = (product: Product) => {
+    const currentlySaved = wishlistIds.includes(product.id);
+    const nextSaved = !currentlySaved;
+    setWishlistIds((prev) =>
+      nextSaved ? Array.from(new Set([...prev, product.id])) : prev.filter((id) => id !== product.id)
+    );
+    setToast({
+      text: nextSaved
+        ? `Saved "${product.name}" to Wishlist`
+        : `Removed "${product.name}" from Wishlist`,
+    });
+    void toggleCloudWishlist(product.id, nextSaved);
+  };
+
+  const handleToggleLike = (product: Product) => {
+    const currentlyLiked = likedIds.includes(product.id);
+    const nextLiked = !currentlyLiked;
+    const currentStats = productStatsMap[product.id] || {
+      likeCount: 0,
+      reviewCount: 0,
+      avgRating: 0,
+    };
+    const nextLikeCount = Math.max(0, currentStats.likeCount + (nextLiked ? 1 : -1));
+    setLikedIds((prev) =>
+      nextLiked ? Array.from(new Set([...prev, product.id])) : prev.filter((id) => id !== product.id)
+    );
+    setProductStatsMap((prev) => ({
+      ...prev,
+      [product.id]: {
+        ...currentStats,
+        likeCount: nextLikeCount,
+      },
+    }));
+    void toggleCloudProductLike(product.id, nextLiked, nextLikeCount, currentStats);
+  };
+
+  const handleReviewsChange = (
+    productId: string,
+    reviews: ProductReview[],
+    avgRating: number
+  ) => {
+    setReviewsMap((prev) => ({ ...prev, [productId]: reviews }));
+    setProductStatsMap((prev) => ({
+      ...prev,
+      [productId]: {
+        likeCount: prev[productId]?.likeCount || 0,
+        reviewCount: reviews.length,
+        avgRating,
+      },
+    }));
+  };
+
+  const openPolicy = (tab: PolicyTab) => {
+    setPolicyModal({ open: true, tab });
+  };
+
   const refreshOrders = async () => {
     const localOrders = readStorage<OrderRecord[]>(ORDERS_STORAGE_KEY, []);
     if (localOrders.length === 0) return;
@@ -499,19 +685,30 @@ export default function App() {
   };
 
   const addToBag = (product: Product, variant: string, quantity: number) => {
+    if (isOutOfStock(product)) {
+      setToast({ text: `"${product.name}" is currently out of stock` });
+      return;
+    }
+    const maxAllowed = getMaxSelectableQuantity(product);
     setCart((prev) => {
       const idx = prev.findIndex((i) => i.productId === product.id && i.variant === variant);
       if (idx >= 0) {
         return prev.map((item, i) =>
-          i === idx ? { ...item, quantity: Math.min(20, item.quantity + quantity) } : item
+          i === idx
+            ? { ...item, quantity: Math.min(maxAllowed, item.quantity + quantity) }
+            : item
         );
       }
-      return [...prev, { productId: product.id, variant, quantity }];
+      return [...prev, { productId: product.id, variant, quantity: Math.min(maxAllowed, quantity) }];
     });
     setToast({ text: `Added ${product.name} to bag`, showBag: true });
   };
 
   const handleQuickAdd = (product: Product) => {
+    if (isOutOfStock(product)) {
+      setToast({ text: `"${product.name}" is currently out of stock` });
+      return;
+    }
     if (getProductSizes(product).length > 0) {
       handleOpenProduct(product);
       setToast({ text: 'Please select your size first' });
@@ -528,20 +725,30 @@ export default function App() {
   };
 
   const handleBuyNow = (product: Product, variant?: string, quantity = 1) => {
+    if (isOutOfStock(product)) {
+      setToast({ text: `"${product.name}" is currently out of stock` });
+      return;
+    }
     if (!variant && getProductSizes(product).length > 0) {
       handleOpenProduct(product);
       setToast({ text: 'Please select your size first' });
       return;
     }
+    const maxAllowed = getMaxSelectableQuantity(product);
     const chosenVariant = variant || product.variants[0];
     setCart((prev) => {
       const idx = prev.findIndex((i) => i.productId === product.id && i.variant === chosenVariant);
       if (idx >= 0) {
         return prev.map((item, i) =>
-          i === idx ? { ...item, quantity: Math.min(20, item.quantity + quantity) } : item
+          i === idx
+            ? { ...item, quantity: Math.min(maxAllowed, item.quantity + quantity) }
+            : item
         );
       }
-      return [...prev, { productId: product.id, variant: chosenVariant, quantity }];
+      return [
+        ...prev,
+        { productId: product.id, variant: chosenVariant, quantity: Math.min(maxAllowed, quantity) },
+      ];
     });
     setView('checkout');
     window.history.pushState({ view: 'checkout', productId: null }, '');
@@ -577,8 +784,30 @@ export default function App() {
   };
 
   const handleOrderComplete = (order: OrderRecord) => {
+    const orderWithUser: OrderRecord = auth.currentUser?.uid
+      ? { ...order, userId: auth.currentUser.uid }
+      : order;
+
+    // Decrement finite stock quantities immediately on purchase
+    setCatalog((prev) => {
+      const next = prev.map((prod) => {
+        if (typeof prod.stockQuantity !== 'number') return prod;
+        const orderedQty = order.items
+          .filter((i) => i.productId === prod.id)
+          .reduce((sum, i) => sum + i.quantity, 0);
+        if (orderedQty <= 0) return prod;
+        return { ...prod, stockQuantity: Math.max(0, prod.stockQuantity - orderedQty) };
+      });
+      try {
+        localStorage.setItem('saidul_store_catalog_v1', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+
     setOrders((prev) => {
-      const next = [order, ...prev];
+      const next = [orderWithUser, ...prev];
       try {
         localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(next));
       } catch {
@@ -586,8 +815,9 @@ export default function App() {
       }
       return next;
     });
+    void saveCloudOrder(orderWithUser);
     setCart([]);
-    setHighlightedOrder(order.orderNumber);
+    setHighlightedOrder(orderWithUser.orderNumber);
     setView('orders');
     window.history.pushState({ view: 'orders', productId: null }, '');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -608,11 +838,13 @@ export default function App() {
         storeName={settings.storeName}
         activeView={view}
         cartCount={cartCount}
+        wishlistCount={wishlistIds.length}
         orderCount={orders.length}
         theme={theme}
         onToggleTheme={toggleTheme}
         onNavigate={handleNavigate}
         onOpenBag={openBagDrawer}
+        onOpenWishlist={() => setWishlistOpen(true)}
       />
 
       {/* Sleek Worldwide Country & Currency Bar */}
@@ -689,12 +921,19 @@ export default function App() {
             storeName={settings.storeName}
             currency={currency}
             codEnabled={settings.codEnabled}
+            wishlistIds={wishlistIds}
+            likedIds={likedIds}
+            productStatsMap={productStatsMap}
+            productReviews={reviewsMap[selectedProduct.id] || []}
             freeShippingLabel={`Worldwide shipping · Free ${country === 'IN' ? 'domestic' : 'worldwide'} shipping over ${formatMoney(country === 'IN' ? settings.freeShippingThresholdInr : settings.freeInternationalShippingThresholdInr, currency)}`}
             onBack={() => handleNavigate('store', 'collection')}
             onSelectProduct={handleOpenProduct}
             onAddToBag={addToBag}
             onBuyNow={(p, variant, qty) => handleBuyNow(p, variant, qty)}
             onShare={handleShareProduct}
+            onToggleWishlist={handleToggleWishlist}
+            onToggleLike={handleToggleLike}
+            onReviewsChange={handleReviewsChange}
           />
         ) : view === 'orders' ? (
           <OrdersView
@@ -915,10 +1154,15 @@ export default function App() {
                       product={product}
                       storeName={settings.storeName}
                       currency={currency}
+                      isWishlisted={wishlistIds.includes(product.id)}
+                      isLiked={likedIds.includes(product.id)}
+                      stats={productStatsMap[product.id]}
                       onSelect={handleOpenProduct}
                       onAddToCart={handleQuickAdd}
                       onBuyNow={(p) => handleBuyNow(p)}
                       onShare={handleShareProduct}
+                      onToggleWishlist={handleToggleWishlist}
+                      onToggleLike={handleToggleLike}
                     />
                   ))}
                 </div>
@@ -1026,13 +1270,34 @@ export default function App() {
                 : 'Secure online checkout via Razorpay'}
             </span>
           </div>
-          <div className="flex items-center gap-5">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <button
               type="button"
-              onClick={() => handleNavigate('store', 'collection')}
+              onClick={() => openPolicy('privacy')}
               className="cursor-pointer hover:text-[#111827] dark:hover:text-white"
             >
-              Shop
+              Privacy
+            </button>
+            <button
+              type="button"
+              onClick={() => openPolicy('terms')}
+              className="cursor-pointer hover:text-[#111827] dark:hover:text-white"
+            >
+              Terms
+            </button>
+            <button
+              type="button"
+              onClick={() => openPolicy('shipping')}
+              className="cursor-pointer hover:text-[#111827] dark:hover:text-white"
+            >
+              Shipping
+            </button>
+            <button
+              type="button"
+              onClick={() => openPolicy('refund')}
+              className="cursor-pointer hover:text-[#111827] dark:hover:text-white"
+            >
+              Return &amp; Refund
             </button>
             <button
               type="button"
@@ -1047,13 +1312,6 @@ export default function App() {
               className="cursor-pointer hover:text-[#111827] dark:hover:text-white"
             >
               Admin
-            </button>
-            <button
-              type="button"
-              onClick={() => handleNavigate('store', 'support')}
-              className="cursor-pointer hover:text-[#111827] dark:hover:text-white"
-            >
-              Support
             </button>
             <span>© {new Date().getFullYear()}</span>
           </div>
@@ -1079,6 +1337,29 @@ export default function App() {
           window.history.pushState({ view: 'checkout', productId: null }, '');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
+      />
+
+      <WishlistDrawer
+        open={wishlistOpen}
+        wishlistIds={wishlistIds}
+        catalog={catalog}
+        currency={currency}
+        onClose={() => setWishlistOpen(false)}
+        onSelectProduct={handleOpenProduct}
+        onAddToCart={handleQuickAdd}
+        onRemoveWishlist={(productId) => {
+          const found = catalog.find((p) => p.id === productId);
+          if (found) handleToggleWishlist(found);
+          else setWishlistIds((prev) => prev.filter((id) => id !== productId));
+        }}
+      />
+
+      <PolicyModal
+        open={policyModal.open}
+        activeTab={policyModal.tab}
+        settings={settings}
+        onChangeTab={(tab) => setPolicyModal({ open: true, tab })}
+        onClose={() => setPolicyModal((prev) => ({ ...prev, open: false }))}
       />
 
       <OfflineIndicator />
