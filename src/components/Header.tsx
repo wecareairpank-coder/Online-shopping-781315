@@ -1,4 +1,4 @@
-import { Bell, BellOff, Heart, LogOut, Menu, Moon, ShieldCheck, ShoppingBag, Sun, X } from 'lucide-react';
+import { Bell, BellOff, Gift, Heart, LogOut, Menu, Moon, ShieldCheck, ShoppingBag, Sun, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { User } from '../lib/firebase';
 
@@ -15,8 +15,11 @@ interface HeaderProps {
   isAdmin: boolean;
   authLoading: boolean;
   alertsEnabled: boolean;
+  referralRewardInr?: number;
+  walletBalanceInr?: number;
   onToggleTheme: () => void;
   onToggleAlerts: () => void;
+  onOpenReferral: () => void;
   onNavigate: (view: AppView, sectionId?: string) => void;
   onOpenBag: () => void;
   onOpenWishlist: () => void;
@@ -58,8 +61,11 @@ export function Header({
   isAdmin,
   authLoading,
   alertsEnabled,
+  referralRewardInr = 50,
+  walletBalanceInr = 0,
   onToggleTheme,
   onToggleAlerts,
+  onOpenReferral,
   onNavigate,
   onOpenBag,
   onOpenWishlist,
@@ -175,6 +181,14 @@ export function Header({
           >
             Support
           </button>
+          <button
+            type="button"
+            onClick={onOpenReferral}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap font-bold text-[#15803D] underline-offset-4 transition-colors hover:underline dark:text-emerald-400"
+          >
+            <Gift className="h-4 w-4" aria-hidden="true" />
+            <span>Refer ₹{referralRewardInr}</span>
+          </button>
           {isAdmin && (
             <button
               type="button"
@@ -238,6 +252,20 @@ export function Header({
                       className="flex min-h-[40px] w-full cursor-pointer items-center rounded-lg px-3 text-left font-medium text-[#111827] hover:bg-slate-100 dark:text-white dark:hover:bg-white/10"
                     >
                       My Orders{orderCount > 0 ? ` (${orderCount})` : ''}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountOpen(false);
+                        onOpenReferral();
+                      }}
+                      className="flex min-h-[40px] w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-3 text-left font-semibold text-amber-700 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-500/10"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Gift className="h-4 w-4" aria-hidden="true" />
+                        <span>Refer &amp; Earn</span>
+                      </span>
+                      <span className="font-mono text-xs font-bold">₹{walletBalanceInr}</span>
                     </button>
                     {isAdmin && (
                       <button
@@ -355,6 +383,24 @@ export function Header({
               className="flex min-h-[44px] w-full cursor-pointer items-center rounded-lg px-3 text-left hover:bg-slate-100 dark:hover:bg-white/10"
             >
               Support
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                onOpenReferral();
+              }}
+              className="flex min-h-[44px] w-full cursor-pointer items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 text-left font-bold text-amber-800 hover:bg-amber-100 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Gift className="h-4 w-4" aria-hidden="true" />
+                <span>Refer &amp; Earn ₹{referralRewardInr}</span>
+              </span>
+              {walletBalanceInr > 0 && (
+                <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-700 dark:bg-black/40 dark:text-emerald-300">
+                  ₹{walletBalanceInr}
+                </span>
+              )}
             </button>
             {isAdmin && (
               <button

@@ -964,6 +964,18 @@ app.put('/api/admin/settings', requireAdmin, (req: Request, res: Response) => {
   const promoDiscountPercent = Number.isFinite(rawPct)
     ? Math.min(Math.max(Math.round(rawPct), 0), 80)
     : store.settings.promoDiscountPercent;
+  const rawReferralReward = Number(body.referralRewardInr);
+  const referralRewardInr = Number.isFinite(rawReferralReward)
+    ? Math.min(Math.max(Math.round(rawReferralReward), 0), 50000)
+    : store.settings.referralRewardInr ?? 50;
+  const rawMinWithdraw = Number(body.minWithdrawalInr);
+  const minWithdrawalInr = Number.isFinite(rawMinWithdraw)
+    ? Math.min(Math.max(Math.round(rawMinWithdraw), 10), 100000)
+    : store.settings.minWithdrawalInr ?? 50;
+  const rawReviewReward = Number(body.reviewMediaRewardInr);
+  const reviewMediaRewardInr = Number.isFinite(rawReviewReward)
+    ? Math.min(Math.max(Math.round(rawReviewReward), 0), 5000)
+    : store.settings.reviewMediaRewardInr ?? 10;
 
   store.settings = {
     storeName,
@@ -982,6 +994,9 @@ app.put('/api/admin/settings', requireAdmin, (req: Request, res: Response) => {
     promoCode,
     promoDiscountPercent,
     codEnabled: typeof body.codEnabled === 'boolean' ? body.codEnabled : store.settings.codEnabled,
+    referralRewardInr,
+    minWithdrawalInr,
+    reviewMediaRewardInr,
   };
   saveStore();
   res.json({ settings: store.settings });

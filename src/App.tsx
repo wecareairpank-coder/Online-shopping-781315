@@ -26,6 +26,8 @@ import { OrdersView } from './components/OrdersView';
 import { PolicyModal } from './components/PolicyModal';
 import { ProductCard } from './components/ProductCard';
 import { ProductDetailView } from './components/ProductDetailView';
+import { ReferralModal } from './components/ReferralModal';
+import { UpdateMiniBanner } from './components/UpdateMiniBanner';
 import { WishlistDrawer } from './components/WishlistDrawer';
 import {
   COUNTRIES,
@@ -45,11 +47,16 @@ import {
   type User,
 } from './lib/firebase';
 import {
+  deductWalletForOrder,
   fetchCloudOrders,
   fetchCloudProductStats,
   fetchCloudSettings,
   fetchCloudWishlist,
+  fetchWallet,
+  markReferralProcessingOnOrder,
+  registerPendingReferral,
   saveCloudOrder,
+  subscribeCloudNotifications,
   subscribeCloudProducts,
   toggleCloudProductLike,
   toggleCloudWishlist,
@@ -63,13 +70,16 @@ import {
   ProductCategory,
   ProductReview,
   ProductStats,
+  StoreNotification,
   StoreSettings,
+  WalletRecord,
 } from './types';
 import { buildProductShareUrl } from './utils/orderHelpers';
 import {
   playNotificationChime,
   requestProductAlertPermission,
   showNewProductNotification,
+  showStoreNotification,
   unlockNotificationAudio,
 } from './utils/productAlerts';
 import { getProductSizes } from './utils/sizeHelpers';
@@ -86,6 +96,7 @@ const LIKES_STORAGE_KEY = 'brand_store_likes_v1';
 const STATS_STORAGE_KEY = 'brand_store_stats_v1';
 const REVIEWS_STORAGE_KEY = 'brand_store_reviews_v1';
 const ALERTS_STORAGE_KEY = 'brand_store_alerts_v2';
+const PENDING_REF_KEY = 'brand_store_pending_ref_v1';
 
 const CATEGORIES: ProductCategory[] = [
   'All',
@@ -177,6 +188,9 @@ export default function App() {
     return true;
   });
   const [newProductAlert, setNewProductAlert] = useState<Product | null>(null);
+  const [referralOpen, setReferralOpen] = useState(false);
+  const [wallet, setWallet] = useState<WalletRecord | null>(null);
+  const [latestNotification, setLatestNotification] = useState<StoreNotification | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
       const saved = localStorage.getItem(THEME_STORAGE_KEY);
@@ -255,6 +269,19 @@ export default function App() {
     };
     window.addEventListener('pointerdown', unlock, { once: true, passive: true });
     return () => window.removeEventListener('pointerdown', unlock);
+  }, []);
+
+  // Capture referral code (?ref=<uid>) from invite links so it registers once the friend signs in
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const refUid = params.get('ref')?.trim();
+      if (refUid && refUid.length >= 6 && refUid.length <= 128) {
+        localStorage.setItem(PENDING_REF_KEY, refUid);
+      }
+    } catch {
+      // ignore storage errors
+    }
   }, []);
 
   // Sync browser/mobile hardware Back button with app views
@@ -423,16 +450,49 @@ export default function App() {
       }
     });
 
+    const unsubNotifications = subscribeCloudNotifications((notif, isInitial) => {
+      if (!active) return;
+      setLatestNotification(notif);
+      if (!isInitial && alertsEnabledRef.current) {
+        playNotificationChime();
+        void showStoreNotification(notif.title, notif.message, {
+          icon: notif.imageUrl,
+          tag: notif.id,
+        });
+      }
+    });
+
     const unsubAuth = onAuthStateChanged(auth, (user) => {
       if (!active) return;
       setFirebaseUser(user);
       if (!user) {
+        setWallet(null);
         if (viewRef.current === 'admin') {
           setView('store');
         }
         return;
       }
       if (!user.emailVerified) return;
+      fetchWallet(user.uid).then((w) => {
+        if (active) setWallet(w);
+      });
+      try {
+        const pendingRef = localStorage.getItem(PENDING_REF_KEY);
+        if (pendingRef && pendingRef !== user.uid) {
+          void registerPendingReferral(
+            pendingRef,
+            settingsRef.current.referralRewardInr ?? 50
+          ).finally(() => {
+            try {
+              localStorage.removeItem(PENDING_REF_KEY);
+            } catch {
+              // ignore storage errors
+            }
+          });
+        }
+      } catch {
+        // ignore storage errors
+      }
       fetchCloudWishlist().then((cloudIds) => {
         if (!active || !cloudIds) return;
         setWishlistIds((prev) => Array.from(new Set([...prev, ...cloudIds])));
@@ -455,6 +515,7 @@ export default function App() {
     return () => {
       active = false;
       unsubProducts();
+      unsubNotifications();
       unsubAuth();
     };
   }, []);
@@ -909,6 +970,14 @@ export default function App() {
       return next;
     });
     void saveCloudOrder(orderWithUser);
+    if (orderWithUser.walletUsedInr && orderWithUser.walletUsedInr > 0) {
+      void deductWalletForOrder(orderWithUser.walletUsedInr).then((nextWallet) => {
+        if (nextWallet) setWallet(nextWallet);
+      });
+    }
+    if (auth.currentUser) {
+      void markReferralProcessingOnOrder(orderWithUser.orderNumber);
+    }
     setCart([]);
     setHighlightedOrder(orderWithUser.orderNumber);
     setView('orders');
@@ -1037,6 +1106,9 @@ export default function App() {
         isAdmin={isAdmin}
         authLoading={authLoading}
         alertsEnabled={alertsEnabled}
+        referralRewardInr={settings.referralRewardInr ?? 50}
+        walletBalanceInr={wallet?.balanceInr || 0}
+        onOpenReferral={() => setReferralOpen(true)}
         onToggleTheme={toggleTheme}
         onToggleAlerts={handleToggleAlerts}
         onNavigate={handleNavigate}
@@ -1159,6 +1231,7 @@ export default function App() {
             onOrderComplete={handleOrderComplete}
             defaultName={firebaseUser?.displayName || ''}
             defaultEmail={firebaseUser?.email || ''}
+            walletBalanceInr={wallet?.balanceInr || 0}
           />
         ) : view === 'product' && selectedProduct ? (
           <ProductDetailView
@@ -1171,6 +1244,11 @@ export default function App() {
             likedIds={likedIds}
             productStatsMap={productStatsMap}
             productReviews={reviewsMap[selectedProduct.id] || []}
+            reviewMediaRewardInr={settings.reviewMediaRewardInr ?? 10}
+            hasOrderedProduct={orders.some((o) =>
+              o.items.some((i) => i.productId === selectedProduct.id)
+            )}
+            onWalletUpdated={(nextWallet) => setWallet(nextWallet)}
             freeShippingLabel={`Worldwide shipping · Free ${country === 'IN' ? 'domestic' : 'worldwide'} shipping over ${formatMoney(country === 'IN' ? settings.freeShippingThresholdInr : settings.freeInternationalShippingThresholdInr, currency)}`}
             onBack={() => handleNavigate('store', 'collection')}
             onSelectProduct={handleOpenProduct}
@@ -1616,6 +1694,27 @@ export default function App() {
         settings={settings}
         onChangeTab={(tab) => setPolicyModal({ open: true, tab })}
         onClose={() => setPolicyModal((prev) => ({ ...prev, open: false }))}
+      />
+
+      <ReferralModal
+        open={referralOpen}
+        currentUser={firebaseUser}
+        settings={settings}
+        currency={currency}
+        wallet={wallet}
+        onWalletUpdated={setWallet}
+        onSignIn={handleGoogleSignIn}
+        onClose={() => setReferralOpen(false)}
+      />
+
+      <UpdateMiniBanner
+        notification={latestNotification}
+        pageKey={`${view}-${selectedProduct?.id || ''}`}
+        onViewProduct={(productId) => {
+          const found = catalog.find((p) => p.id === productId);
+          if (found) handleOpenProduct(found);
+        }}
+        onDismiss={() => setLatestNotification(null)}
       />
 
       <OfflineIndicator />

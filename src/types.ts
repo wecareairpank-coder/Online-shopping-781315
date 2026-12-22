@@ -45,6 +45,10 @@ export interface ProductReview {
   rating: number;
   comment: string;
   userId?: string;
+  mediaUrl?: string;
+  mediaType?: 'image' | 'video';
+  rewardCredited?: boolean;
+  rewardAmountInr?: number;
   createdAt: string;
 }
 
@@ -69,6 +73,9 @@ export interface StoreSettings {
   promoCode: string;
   promoDiscountPercent: number;
   codEnabled: boolean;
+  referralRewardInr?: number;
+  minWithdrawalInr?: number;
+  reviewMediaRewardInr?: number;
 }
 
 export interface CartItem {
@@ -143,7 +150,73 @@ export interface OrderRecord {
   subtotalInr: number;
   promoCode?: string;
   discountInr?: number;
+  walletUsedInr?: number;
   shippingInr: number;
   shippingZone?: 'domestic' | 'international' | 'digital';
   totalInr: number;
 }
+
+export type ReferralStatus = 'Pending' | 'Processing' | 'Completed';
+
+export interface ReferralRecord {
+  id: string;
+  referrerId: string;
+  referrerName: string;
+  referrerEmail: string;
+  referredUserId: string;
+  referredName: string;
+  referredEmail: string;
+  status: ReferralStatus;
+  rewardAmountInr: number;
+  orderNumber?: string;
+  orderDeliveredAt?: string;
+  creditedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WalletRecord {
+  userId: string;
+  email: string;
+  displayName: string;
+  balanceInr: number;
+  totalEarnedInr: number;
+  totalWithdrawnInr: number;
+  updatedAt: string;
+}
+
+export type WithdrawalStatus = 'Pending' | 'Paid' | 'Rejected';
+
+export interface WithdrawalRequest {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  amountInr: number;
+  payoutMethod: 'UPI' | 'Bank';
+  payoutDetails: string;
+  status: WithdrawalStatus;
+  adminNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type StoreNotificationType =
+  | 'product'
+  | 'product_update'
+  | 'settings'
+  | 'promo'
+  | 'reward'
+  | 'announcement';
+
+export interface StoreNotification {
+  id: string;
+  title: string;
+  message: string;
+  type: StoreNotificationType;
+  targetProductId?: string;
+  imageUrl?: string;
+  ownerId: string;
+  createdAt: string;
+}
+

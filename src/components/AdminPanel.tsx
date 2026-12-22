@@ -1,10 +1,12 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
 import {
+  Bell,
   Check,
   Cloud,
   Copy,
   Download,
   FileText,
+  Gift,
   ImagePlus,
   Lock,
   LogOut,
@@ -15,8 +17,10 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Send,
   ShieldCheck,
   Trash2,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -36,12 +40,18 @@ import {
   type User as FirebaseUser,
 } from '../lib/firebase';
 import {
+  approveAndCreditReferral,
+  attachDeliveryToReferral,
+  broadcastStoreNotification,
   deleteCloudProduct,
+  fetchAllReferrals,
   fetchCloudOrders,
   saveCloudOrder,
   saveCloudProduct,
   saveCloudSettings,
+  subscribeAllWithdrawals,
   syncAllCatalogToCloud,
+  updateWithdrawalStatus,
 } from '../lib/firestoreStore';
 import { InvoiceModal } from './InvoiceModal';
 import {
@@ -50,9 +60,12 @@ import {
   Product,
   ProductCategory,
   RazorpayMethod,
+  ReferralRecord,
   ReturnRequestStatus,
   StoreSettings,
+  WithdrawalRequest,
 } from '../types';
+import { playNotificationChime } from '../utils/productAlerts';
 import { getBankFieldConfig } from '../utils/bankValidation';
 import {
   buildCustomerGmailComposeUrl,
@@ -74,7 +87,7 @@ interface AdminPanelProps {
   onOrdersUpdated?: (orders: OrderRecord[]) => void;
 }
 
-type AdminTab = 'products' | 'payments' | 'orders';
+type AdminTab = 'products' | 'payments' | 'orders' | 'rewards';
 
 interface AuthStatus {
   loading: boolean;
@@ -290,11 +303,56 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
   >('All');
   const [orderDateFilter, setOrderDateFilter] = useState<'all' | 'today' | '7d' | '30d'>('all');
   const [invoiceOrder, setInvoiceOrder] = useState<OrderRecord | null>(null);
+  const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
+  const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
+  const [rewardsLoading, setRewardsLoading] = useState(false);
+  const [payoutNoteMap, setPayoutNoteMap] = useState<Record<string, string>>({});
+  const [busyWithdrawalId, setBusyWithdrawalId] = useState<string | null>(null);
+  const [busyReferralId, setBusyReferralId] = useState<string | null>(null);
+  const [announcementTitle, setAnnouncementTitle] = useState('');
+  const [announcementMsg, setAnnouncementMsg] = useState('');
+  const [sendingAnnouncement, setSendingAnnouncement] = useState(false);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => setCloudUser(u));
     return unsub;
   }, []);
+
+  useEffect(() => {
+    if (!cloudUser || !isVerifiedAdminEmail(cloudUser)) {
+      setWithdrawals([]);
+      setReferrals([]);
+      return;
+    }
+    let initialLoaded = false;
+    let knownPendingIds = new Set<string>();
+
+    const unsubWithdrawals = subscribeAllWithdrawals((list) => {
+      const pending = list.filter((w) => w.status === 'Pending');
+      if (initialLoaded) {
+        const hasNewPending = pending.some((w) => !knownPendingIds.has(w.id));
+        if (hasNewPending) {
+          playNotificationChime();
+          setNotice({
+            type: 'ok',
+            text: 'New withdrawal request received! Check Referrals & Payouts tab (24h payout).',
+          });
+        }
+      }
+      knownPendingIds = new Set(pending.map((w) => w.id));
+      initialLoaded = true;
+      setWithdrawals(list);
+    });
+
+    setRewardsLoading(true);
+    fetchAllReferrals()
+      .then((list) => setReferrals(list))
+      .finally(() => setRewardsLoading(false));
+
+    return () => {
+      unsubWithdrawals();
+    };
+  }, [cloudUser]);
 
   const checkStatus = useCallback(async () => {
     const localKeyConfigured = Boolean(import.meta.env.VITE_RAZORPAY_KEY_ID?.trim());
@@ -792,6 +850,13 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
           : hydrated[0];
         if (savedTarget && isVerifiedAdminEmail(auth.currentUser)) {
           void saveCloudProduct(savedTarget);
+          void broadcastStoreNotification({
+            title: isEdit ? 'Product Updated!' : 'New Product Added!',
+            message: `${savedTarget.name} · ${formatInr(savedTarget.priceInr)}${isEdit ? ' has been updated.' : ' is now live in the store!'}`,
+            type: isEdit ? 'product_update' : 'product',
+            targetProductId: savedTarget.id,
+            imageUrl: savedTarget.imageUrl,
+          });
         }
         setProducts(hydrated);
         onCatalogUpdated(hydrated, settings);
@@ -832,6 +897,13 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         : hydrated[0];
       if (savedTarget && isVerifiedAdminEmail(auth.currentUser)) {
         void saveCloudProduct(savedTarget);
+        void broadcastStoreNotification({
+          title: isEdit ? 'Product Updated!' : 'New Product Added!',
+          message: `${savedTarget.name} · ${formatInr(savedTarget.priceInr)}${isEdit ? ' has been updated.' : ' is now live in the store!'}`,
+          type: isEdit ? 'product_update' : 'product',
+          targetProductId: savedTarget.id,
+          imageUrl: savedTarget.imageUrl,
+        });
       }
       setProducts(hydrated);
       onCatalogUpdated(hydrated, settings);
@@ -906,6 +978,11 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         writeLocalJson(LOCAL_SETTINGS_KEY, cleanSettings);
         if (isVerifiedAdminEmail(auth.currentUser)) {
           void saveCloudSettings(cleanSettings);
+          void broadcastStoreNotification({
+            title: 'Store Offers & Settings Updated!',
+            message: `Check out the latest updates: ${cleanSettings.promoCode} (${cleanSettings.promoDiscountPercent}% off prepaid), ₹${cleanSettings.referralRewardInr ?? 50} referral bonus & ₹${cleanSettings.reviewMediaRewardInr ?? 10} photo/video review reward!`,
+            type: 'settings',
+          });
         }
         setSettings(cleanSettings);
         onCatalogUpdated(products, cleanSettings);
@@ -927,6 +1004,11 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       }
       if (isVerifiedAdminEmail(auth.currentUser)) {
         void saveCloudSettings(data.settings);
+        void broadcastStoreNotification({
+          title: 'Store Offers & Settings Updated!',
+          message: `Check out the latest updates: ${data.settings.promoCode} (${data.settings.promoDiscountPercent}% off prepaid), ₹${data.settings.referralRewardInr ?? 50} referral bonus & ₹${data.settings.reviewMediaRewardInr ?? 10} photo/video review reward!`,
+          type: 'settings',
+        });
       }
       setSettings(data.settings);
       onCatalogUpdated(products, data.settings);
@@ -1000,6 +1082,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       const updatedTarget = nextOrders.find((o) => o.orderNumber === order.orderNumber);
       if (updatedTarget && isVerifiedAdminEmail(auth.currentUser)) {
         void saveCloudOrder(updatedTarget);
+        if (draft.status === 'Delivered') {
+          void attachDeliveryToReferral(
+            updatedTarget.orderNumber,
+            updatedTarget.deliveredAt || updatedAt
+          );
+        }
       }
       setOrders(nextOrders);
       onOrdersUpdated?.(nextOrders);
@@ -1036,6 +1124,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       const updatedTarget = data.orders.find((o) => o.orderNumber === order.orderNumber);
       if (updatedTarget && isVerifiedAdminEmail(auth.currentUser)) {
         void saveCloudOrder(updatedTarget);
+        if (draft.status === 'Delivered') {
+          void attachDeliveryToReferral(
+            updatedTarget.orderNumber,
+            updatedTarget.deliveredAt || updatedAt
+          );
+        }
       }
       setOrders(data.orders);
       onOrdersUpdated?.(data.orders);
@@ -1331,6 +1425,28 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         </div>
       </div>
 
+      {/* Live 24h Pending Withdrawal Alert */}
+      {withdrawals.some((w) => w.status === 'Pending') && (
+        <div
+          role="alert"
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-50 px-4 py-3 text-xs text-amber-950 dark:border-amber-400/30 dark:bg-amber-950/35 dark:text-amber-100"
+        >
+          <div className="flex items-center gap-2 font-semibold">
+            <Bell className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
+            <span>
+              {withdrawals.filter((w) => w.status === 'Pending').length} withdrawal request(s) pending — Pay within 24 hours!
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('rewards')}
+            className="cursor-pointer rounded-full bg-amber-600 px-3.5 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700"
+          >
+            View Payouts
+          </button>
+        </div>
+      )}
+
       {/* Navigation Tabs */}
       <div className="mt-6 flex w-full items-center gap-1 overflow-x-auto rounded-xl bg-neutral-100 p-1 sm:w-fit dark:bg-[#1A1A1A]" role="tablist">
         {(
@@ -1338,6 +1454,13 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
             { id: 'products', label: `Products (${products.length})` },
             { id: 'payments', label: 'Payment & Shipping' },
             { id: 'orders', label: `Orders (${orders.length})` },
+            {
+              id: 'rewards',
+              label:
+                withdrawals.filter((w) => w.status === 'Pending').length > 0
+                  ? `Referrals & Payouts (${withdrawals.filter((w) => w.status === 'Pending').length}!)`
+                  : 'Referrals & Payouts',
+            },
           ] as Array<{ id: AdminTab; label: string }>
         ).map((tab) => {
           const active = activeTab === tab.id;
@@ -1732,6 +1855,75 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   }
                   className="mt-1.5 w-full rounded-lg border border-black/15 bg-white px-3.5 py-2 font-mono text-sm text-[#111827] tabular-nums focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25 dark:border-white/20 dark:bg-[#121212] dark:text-white"
                 />
+              </div>
+            </div>
+
+            {/* Refer & Earn + Review Photo/Video Reward Settings */}
+            <div className="rounded-xl border border-emerald-500/25 bg-emerald-50/50 p-4 dark:border-emerald-500/20 dark:bg-emerald-950/20">
+              <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                Refer &amp; Earn + Review Media Rewards
+              </p>
+              <p className="mt-0.5 text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
+                Customers earn wallet rupees from referrals (7 days after delivery) and from posting ratings with a photo or video.
+              </p>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label htmlFor="ref-reward" className="block text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                    Referral Reward (₹)
+                  </label>
+                  <input
+                    id="ref-reward"
+                    type="number"
+                    min={0}
+                    max={50000}
+                    value={settings.referralRewardInr ?? 50}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        referralRewardInr: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-black/15 bg-white px-3 py-2 font-mono text-sm text-[#111827] tabular-nums focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#121212] dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="min-withdraw" className="block text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                    Min Withdrawal (₹)
+                  </label>
+                  <input
+                    id="min-withdraw"
+                    type="number"
+                    min={10}
+                    max={100000}
+                    value={settings.minWithdrawalInr ?? 50}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        minWithdrawalInr: Math.max(10, Math.round(Number(e.target.value) || 10)),
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-black/15 bg-white px-3 py-2 font-mono text-sm text-[#111827] tabular-nums focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#121212] dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="review-reward" className="block text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                    Review Photo/Video (₹)
+                  </label>
+                  <input
+                    id="review-reward"
+                    type="number"
+                    min={0}
+                    max={5000}
+                    value={settings.reviewMediaRewardInr ?? 10}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        reviewMediaRewardInr: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-black/15 bg-white px-3 py-2 font-mono text-sm text-[#111827] tabular-nums focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#121212] dark:text-white"
+                  />
+                </div>
               </div>
             </div>
 
@@ -2327,6 +2519,300 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         </div>
         );
       })()}
+
+      {/* TAB 4: REFERRALS, WITHDRAWALS & BROADCAST ANNOUNCEMENTS */}
+      {activeTab === 'rewards' && (
+        <div className="mt-6 space-y-6">
+          {/* Broadcast Live Notification to All Customers */}
+          <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-black/10 sm:p-6 dark:bg-[#121212] dark:ring-white/12">
+            <div className="flex items-center gap-2 text-[#111827] dark:text-white">
+              <Bell className="h-5 w-5 text-[#1B9E00]" aria-hidden="true" />
+              <h2 className="font-display text-lg font-bold">Send Update Notification to All Customers</h2>
+            </div>
+            <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+              Every customer online gets a live alert, sound chime, browser notification, and auto-minimizing update card.
+            </p>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!announcementTitle.trim() || !announcementMsg.trim()) {
+                  setNotice({ type: 'error', text: 'Enter both a notification title and message.' });
+                  return;
+                }
+                setSendingAnnouncement(true);
+                const ok = await broadcastStoreNotification({
+                  title: announcementTitle.trim(),
+                  message: announcementMsg.trim(),
+                  type: 'announcement',
+                });
+                setSendingAnnouncement(false);
+                if (ok) {
+                  setAnnouncementTitle('');
+                  setAnnouncementMsg('');
+                  setNotice({ type: 'ok', text: 'Update notification sent live to all customers!' });
+                } else {
+                  setNotice({ type: 'error', text: 'Could not send notification. Check Firebase admin login.' });
+                }
+              }}
+              className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-12"
+            >
+              <input
+                type="text"
+                value={announcementTitle}
+                onChange={(e) => setAnnouncementTitle(e.target.value)}
+                placeholder="Title (e.g. Flash Sale 20% Off!)"
+                maxLength={120}
+                className="rounded-lg border border-black/15 bg-white px-3.5 py-2 text-sm text-[#111827] focus:border-[#29B6F6] focus:outline-none sm:col-span-4 dark:border-white/20 dark:bg-[#1A1A1A] dark:text-white"
+              />
+              <input
+                type="text"
+                value={announcementMsg}
+                onChange={(e) => setAnnouncementMsg(e.target.value)}
+                placeholder="Message (e.g. Use code BRAND10 before midnight!)"
+                maxLength={400}
+                className="rounded-lg border border-black/15 bg-white px-3.5 py-2 text-sm text-[#111827] focus:border-[#29B6F6] focus:outline-none sm:col-span-6 dark:border-white/20 dark:bg-[#1A1A1A] dark:text-white"
+              />
+              <button
+                type="submit"
+                disabled={sendingAnnouncement}
+                className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#1B9E00] px-4 py-2 text-xs font-bold text-white hover:bg-[#158000] disabled:opacity-60 sm:col-span-2"
+              >
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{sendingAnnouncement ? 'Sending...' : 'Send Alert'}</span>
+              </button>
+            </form>
+          </div>
+
+          {/* Withdrawal Requests (24-hour manual payout) */}
+          <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-black/10 sm:p-6 dark:bg-[#121212] dark:ring-white/12">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[#111827] dark:text-white">
+                <Wallet className="h-5 w-5 text-amber-500" aria-hidden="true" />
+                <h2 className="font-display text-lg font-bold">
+                  Withdrawal Requests ({withdrawals.length})
+                </h2>
+              </div>
+              <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                Payout SLA: 24 hours · Min ₹{settings?.minWithdrawalInr ?? 50}
+              </span>
+            </div>
+
+            {withdrawals.length === 0 ? (
+              <p className="mt-4 rounded-lg bg-slate-50 px-4 py-6 text-center text-xs text-slate-500 dark:bg-[#1A1A1A] dark:text-neutral-400">
+                No withdrawal requests yet.
+              </p>
+            ) : (
+              <div className="mt-4 space-y-3">
+                {withdrawals.map((req) => {
+                  const isPending = req.status === 'Pending';
+                  const noteVal = payoutNoteMap[req.id] ?? req.adminNote ?? '';
+                  return (
+                    <article
+                      key={req.id}
+                      className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-white/10 dark:bg-[#181818]"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-[#111827] dark:text-white">
+                            {req.userName || 'Customer'}{' '}
+                            <span className="font-mono text-emerald-700 dark:text-emerald-400">
+                              · ₹{req.amountInr}
+                            </span>
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-neutral-400">
+                            {req.userEmail} · {new Date(req.createdAt).toLocaleString()}
+                          </p>
+                          <p className="mt-1.5 rounded bg-white px-2.5 py-1 font-mono text-xs text-[#111827] ring-1 ring-slate-200 dark:bg-[#121212] dark:text-white dark:ring-white/10">
+                            {req.payoutMethod}: {req.payoutDetails}
+                          </p>
+                        </div>
+                        <span
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                            req.status === 'Paid'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                              : req.status === 'Rejected'
+                                ? 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300'
+                                : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                          }`}
+                        >
+                          {req.status}
+                        </span>
+                      </div>
+
+                      {isPending && (
+                        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+                          <input
+                            type="text"
+                            value={noteVal}
+                            onChange={(e) =>
+                              setPayoutNoteMap((prev) => ({ ...prev, [req.id]: e.target.value }))
+                            }
+                            placeholder="Optional UTR / payout note..."
+                            className="flex-1 rounded-lg border border-black/15 bg-white px-3 py-1.5 text-xs text-[#111827] focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#121212] dark:text-white"
+                          />
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={busyWithdrawalId === req.id}
+                              onClick={async () => {
+                                setBusyWithdrawalId(req.id);
+                                const ok = await updateWithdrawalStatus(req, 'Paid', noteVal);
+                                setBusyWithdrawalId(null);
+                                setNotice(
+                                  ok
+                                    ? { type: 'ok', text: `Marked ₹${req.amountInr} withdrawal as Paid.` }
+                                    : { type: 'error', text: 'Could not update withdrawal status.' }
+                                );
+                              }}
+                              className="cursor-pointer rounded-lg bg-[#1B9E00] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#158000] disabled:opacity-60"
+                            >
+                              Mark Paid
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyWithdrawalId === req.id}
+                              onClick={async () => {
+                                setBusyWithdrawalId(req.id);
+                                const ok = await updateWithdrawalStatus(req, 'Rejected', noteVal);
+                                setBusyWithdrawalId(null);
+                                setNotice(
+                                  ok
+                                    ? { type: 'ok', text: `Rejected & refunded ₹${req.amountInr} to customer wallet.` }
+                                    : { type: 'error', text: 'Could not reject withdrawal.' }
+                                );
+                              }}
+                              className="cursor-pointer rounded-lg bg-red-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-60"
+                            >
+                              Reject (Refund)
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Referrals Tracker (Pending -> Processing -> Delivered + 7 days -> Completed) */}
+          <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-black/10 sm:p-6 dark:bg-[#121212] dark:ring-white/12">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[#111827] dark:text-white">
+                <Gift className="h-5 w-5 text-[#0284C7]" aria-hidden="true" />
+                <h2 className="font-display text-lg font-bold">
+                  Referrals Tracker ({referrals.length})
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={rewardsLoading}
+                onClick={async () => {
+                  setRewardsLoading(true);
+                  const list = await fetchAllReferrals();
+                  setReferrals(list);
+                  setRewardsLoading(false);
+                }}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-[#111827] hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${rewardsLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                <span>Refresh</span>
+              </button>
+            </div>
+
+            {referrals.length === 0 ? (
+              <p className="mt-4 rounded-lg bg-slate-50 px-4 py-6 text-center text-xs text-slate-500 dark:bg-[#1A1A1A] dark:text-neutral-400">
+                No referrals tracked yet.
+              </p>
+            ) : (
+              <div className="mt-4 space-y-2.5">
+                {referrals.map((ref) => {
+                  const deliveredMs = ref.orderDeliveredAt
+                    ? new Date(ref.orderDeliveredAt).getTime()
+                    : null;
+                  const unlockMs =
+                    deliveredMs !== null && Number.isFinite(deliveredMs)
+                      ? deliveredMs + 7 * 24 * 60 * 60 * 1000
+                      : null;
+                  const daysLeft =
+                    unlockMs !== null
+                      ? Math.max(0, Math.ceil((unlockMs - Date.now()) / (24 * 60 * 60 * 1000)))
+                      : null;
+                  const ready = unlockMs !== null && Date.now() >= unlockMs;
+                  return (
+                    <div
+                      key={ref.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs dark:border-white/10 dark:bg-[#181818]"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="font-semibold text-[#111827] dark:text-white">
+                          Friend: {ref.referredName || ref.referredEmail} ({ref.referredEmail})
+                        </p>
+                        <p className="text-slate-500 dark:text-neutral-400">
+                          Referrer ID: <span className="font-mono">{ref.referrerId}</span> · Reward: ₹{ref.rewardAmountInr}
+                        </p>
+                        {ref.orderNumber && (
+                          <p className="text-slate-600 dark:text-neutral-300">
+                            Order: <span className="font-mono font-semibold">{ref.orderNumber}</span>
+                            {ref.orderDeliveredAt
+                              ? ready
+                                ? ' · 7 days complete (ready to credit!)'
+                                : ` · Delivered (${daysLeft}d left)`
+                              : ' · Awaiting delivery'}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                            ref.status === 'Completed'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                              : ref.status === 'Processing'
+                                ? 'bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300'
+                                : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                          }`}
+                        >
+                          {ref.status}
+                        </span>
+                        {ref.status !== 'Completed' && (
+                          <button
+                            type="button"
+                            disabled={busyReferralId === ref.id}
+                            onClick={async () => {
+                              setBusyReferralId(ref.id);
+                              const ok = await approveAndCreditReferral(ref);
+                              setBusyReferralId(null);
+                              if (ok) {
+                                setReferrals((prev) =>
+                                  prev.map((item) =>
+                                    item.id === ref.id ? { ...item, status: 'Completed' } : item
+                                  )
+                                );
+                                setNotice({
+                                  type: 'ok',
+                                  text: `Credited ₹${ref.rewardAmountInr} referral bonus to referrer wallet!`,
+                                });
+                              } else {
+                                setNotice({
+                                  type: 'error',
+                                  text: 'Could not credit referral bonus.',
+                                });
+                              }
+                            }}
+                            className="cursor-pointer rounded-lg bg-[#1B9E00] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#158000] disabled:opacity-60"
+                          >
+                            Credit ₹{ref.rewardAmountInr}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Product Upload / Edit Modal */}
       {formOpen && (

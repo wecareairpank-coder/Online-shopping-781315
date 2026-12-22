@@ -54,6 +54,7 @@ interface CheckoutViewProps {
   onOrderComplete: (order: OrderRecord) => void;
   defaultName?: string;
   defaultEmail?: string;
+  walletBalanceInr?: number;
 }
 
 const INDIAN_STATES = [
@@ -96,6 +97,7 @@ export function CheckoutView({
   onOrderComplete,
   defaultName = '',
   defaultEmail = '',
+  walletBalanceInr = 0,
 }: CheckoutViewProps) {
   const activeMethods = PAYMENT_METHOD_META.filter((m) =>
     settings.enabledPaymentMethods.includes(m.id)
@@ -103,6 +105,7 @@ export function CheckoutView({
   const availableMethods = activeMethods.length > 0 ? activeMethods : PAYMENT_METHOD_META;
 
   const [step, setStep] = useState<1 | 2>(1);
+  const [useWallet, setUseWallet] = useState(false);
   const [customer, setCustomer] = useState<CustomerDetails>({
     fullName: defaultName,
     email: defaultEmail,
@@ -190,6 +193,12 @@ export function CheckoutView({
   const totals = isCod
     ? computeOrderTotals(validItems, catalog, settings, '', customer.country, true)
     : baseTotals;
+  const walletAppliedInr =
+    useWallet && walletBalanceInr > 0
+      ? Math.min(Math.round(walletBalanceInr), Math.max(0, totals.totalInr - (isCod ? 0 : 1)))
+      : 0;
+  const finalPayableInr = Math.max(0, totals.totalInr - walletAppliedInr);
+  const finalPayablePaise = Math.max(100, finalPayableInr * 100);
 
   const handleApplyPromo = () => {
     if (isCod) {
@@ -280,9 +289,10 @@ export function CheckoutView({
       subtotalInr: orderTotals.subtotalInr,
       promoCode: orderIsCod ? undefined : orderTotals.appliedPromoCode || undefined,
       discountInr: orderIsCod ? 0 : orderTotals.discountInr,
+      walletUsedInr: walletAppliedInr > 0 ? walletAppliedInr : undefined,
       shippingInr: orderTotals.shippingInr,
       shippingZone: orderTotals.shippingZone,
-      totalInr: orderTotals.totalInr,
+      totalInr: Math.max(0, orderTotals.totalInr - walletAppliedInr),
     };
     fetch('./api/orders/record', {
       method: 'POST',
@@ -403,7 +413,7 @@ export function CheckoutView({
         const orderNo = `BRAND-${Date.now().toString().slice(-6)}`;
         openRazorpayModal({
           key: config.keyId,
-          amount: totals.totalPaise,
+          amount: finalPayablePaise,
           currency: 'INR',
           name: settings.storeName,
           description: `Prepaid Order ${orderNo}`,
@@ -964,6 +974,24 @@ export function CheckoutView({
                   </dd>
                 </div>
               )}
+              {walletBalanceInr > 0 && (
+                <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/30">
+                  <span className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={useWallet}
+                      onChange={(e) => setUseWallet(e.target.checked)}
+                      className="h-4 w-4 accent-[#1B9E00]"
+                    />
+                    <span>Use Wallet Balance ({formatMoney(walletBalanceInr, currency)})</span>
+                  </span>
+                  {walletAppliedInr > 0 && (
+                    <span className="font-mono font-bold tabular-nums">
+                      −{formatMoney(walletAppliedInr, currency)}
+                    </span>
+                  )}
+                </label>
+              )}
               <div className="flex justify-between text-slate-600 dark:text-neutral-400">
                 <dt>
                   Shipping ({totals.shippingZone === 'international' ? 'Worldwide' : totals.shippingZone === 'digital' ? 'Digital' : 'India'})
@@ -980,7 +1008,7 @@ export function CheckoutView({
               </div>
               <div className="flex justify-between border-t border-slate-200 pt-3 text-base font-bold text-[#111827] dark:border-white/12 dark:text-white">
                 <dt>{isCod ? 'Total due on delivery' : 'Total payable'}</dt>
-                <dd className="font-mono tabular-nums">{formatMoney(totals.totalInr, currency)}</dd>
+                <dd className="font-mono tabular-nums">{formatMoney(finalPayableInr, currency)}</dd>
               </div>
             </dl>
 
@@ -1021,8 +1049,8 @@ export function CheckoutView({
                     {submitting
                       ? 'Please wait...'
                       : isCod
-                        ? `Confirm COD Order (${formatMoney(totals.totalInr, currency)})`
-                        : `Pay ${formatMoney(totals.totalInr, currency)} with Razorpay`}
+                        ? `Confirm COD Order (${formatMoney(finalPayableInr, currency)})`
+                        : `Pay ${formatMoney(finalPayableInr, currency)} with Razorpay`}
                   </span>
                 </button>
                 <button

@@ -27,7 +27,7 @@
     },
     "StoreSettings": {
       "title": "StoreSettings",
-      "description": "Public storefront configuration for Brand Store.",
+      "description": "Public storefront configuration including referral and review reward amounts.",
       "type": "object",
       "properties": {
         "storeName": { "type": "string", "minLength": 1, "maxLength": 80 },
@@ -42,6 +42,9 @@
         "promoCode": { "type": "string", "maxLength": 32 },
         "promoDiscountPercent": { "type": "number" },
         "codEnabled": { "type": "boolean" },
+        "referralRewardInr": { "type": "number" },
+        "minWithdrawalInr": { "type": "number" },
+        "reviewMediaRewardInr": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["storeName", "codEnabled", "promoDiscountPercent"]
@@ -60,6 +63,7 @@
         "subtotalInr": { "type": "number" },
         "shippingInr": { "type": "number" },
         "discountInr": { "type": "number" },
+        "walletUsedInr": { "type": "number" },
         "customer": { "type": "object" },
         "items": { "type": "array" },
         "courierName": { "type": "string", "maxLength": 80 },
@@ -73,7 +77,7 @@
     },
     "ProductReview": {
       "title": "ProductReview",
-      "description": "Customer rating and review for a product.",
+      "description": "Customer rating and review for a product with optional photo/video media and reward status.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -82,6 +86,10 @@
         "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "rating": { "type": "number" },
         "comment": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "mediaUrl": { "type": "string", "maxLength": 650000 },
+        "mediaType": { "type": "string", "enum": ["image", "video"] },
+        "rewardCredited": { "type": "boolean" },
+        "rewardAmountInr": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "productId", "userId", "authorName", "rating", "comment", "createdAt"]
@@ -119,6 +127,78 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "productId", "createdAt"]
+    },
+    "Referral": {
+      "title": "Referral",
+      "description": "Tracks a referred friend lifecycle: Pending -> Processing -> Completed (7 days post delivery).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referrerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referrerName": { "type": "string", "maxLength": 100 },
+        "referrerEmail": { "type": "string", "maxLength": 120 },
+        "referredUserId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referredName": { "type": "string", "maxLength": 100 },
+        "referredEmail": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Pending", "Processing", "Completed"] },
+        "rewardAmountInr": { "type": "number" },
+        "orderNumber": { "type": "string", "maxLength": 64 },
+        "orderDeliveredAt": { "type": "string", "format": "date-time" },
+        "creditedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "referrerId", "referredUserId", "status", "rewardAmountInr", "createdAt", "updatedAt"]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "Private customer reward wallet balance earned from referrals and photo/video reviews.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 120 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "balanceInr": { "type": "number" },
+        "totalEarnedInr": { "type": "number" },
+        "totalWithdrawnInr": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "balanceInr", "totalEarnedInr", "totalWithdrawnInr", "updatedAt"]
+    },
+    "Withdrawal": {
+      "title": "Withdrawal",
+      "description": "Customer wallet withdrawal request (24-hour payout by admin).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 100 },
+        "userEmail": { "type": "string", "maxLength": 120 },
+        "amountInr": { "type": "number" },
+        "payoutMethod": { "type": "string", "enum": ["UPI", "Bank"] },
+        "payoutDetails": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["Pending", "Paid", "Rejected"] },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "amountInr", "payoutMethod", "payoutDetails", "status", "createdAt", "updatedAt"]
+    },
+    "StoreNotification": {
+      "title": "StoreNotification",
+      "description": "Broadcast notifications pushed by admin whenever products, prices, settings, or offers update.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "type": { "type": "string", "enum": ["product", "product_update", "settings", "promo", "reward", "announcement"] },
+        "targetProductId": { "type": "string", "maxLength": 128 },
+        "imageUrl": { "type": "string", "maxLength": 400000 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "message", "type", "ownerId", "createdAt"]
     }
   },
   "firestore": {
@@ -136,11 +216,11 @@
     },
     "/products/{productId}/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/ProductReview" },
-      "description": "Product reviews; publicly readable, writable by verified author or admin."
+      "description": "Product reviews with optional photo/video media."
     },
     "/products/{productId}/likes/{userId}": {
       "schema": { "$ref": "#/entities/ProductLike" },
-      "description": "Per-user likes; writable and readable by the owning user or admin."
+      "description": "Per-user likes."
     },
     "/productStats/{productId}": {
       "schema": { "$ref": "#/entities/ProductStats" },
@@ -149,6 +229,22 @@
     "/users/{userId}/wishlist/{productId}": {
       "schema": { "$ref": "#/entities/WishlistItem" },
       "description": "Private user wishlist items."
+    },
+    "/referrals/{referralId}": {
+      "schema": { "$ref": "#/entities/Referral" },
+      "description": "Referral tracking records readable by referrer, referred user, or admin."
+    },
+    "/wallets/{userId}": {
+      "schema": { "$ref": "#/entities/Wallet" },
+      "description": "Customer reward wallet balances."
+    },
+    "/withdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/Withdrawal" },
+      "description": "Customer payout requests visible to requester and admin."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/StoreNotification" },
+      "description": "Public store update broadcasts created by verified admins."
     }
   }
 }

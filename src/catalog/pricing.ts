@@ -118,6 +118,9 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   promoCode: 'SAIDUL10',
   promoDiscountPercent: 10,
   codEnabled: true,
+  referralRewardInr: 50,
+  minWithdrawalInr: 50,
+  reviewMediaRewardInr: 10,
 };
 
 export interface OrderItemInput {

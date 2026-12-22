@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { formatMoney } from '../catalog/pricing';
 import { getDiscountPercent, getProductGallery, getUnitPrice } from '../catalog/products';
-import { CurrencyCode, Product, ProductReview, ProductStats } from '../types';
+import { CurrencyCode, Product, ProductReview, ProductStats, WalletRecord } from '../types';
 import { formatVariantWithSize, getProductSizes } from '../utils/sizeHelpers';
 import { getMaxSelectableQuantity, isLowStock, isOutOfStock } from '../utils/stockHelpers';
 import { PhotoLightbox } from './PhotoLightbox';
@@ -34,6 +34,9 @@ interface ProductDetailViewProps {
   likedIds: string[];
   productStatsMap: Record<string, ProductStats>;
   productReviews: ProductReview[];
+  reviewMediaRewardInr?: number;
+  hasOrderedProduct?: boolean;
+  onWalletUpdated?: (wallet: WalletRecord) => void;
   onBack: () => void;
   onSelectProduct: (product: Product) => void;
   onAddToBag: (product: Product, variant: string, quantity: number) => void;
@@ -55,6 +58,9 @@ export function ProductDetailView({
   likedIds,
   productStatsMap,
   productReviews,
+  reviewMediaRewardInr = 10,
+  hasOrderedProduct = false,
+  onWalletUpdated,
   onBack,
   onSelectProduct,
   onAddToBag,
@@ -495,6 +501,9 @@ export function ProductDetailView({
         productId={product.id}
         productStats={stats}
         localReviews={productReviews}
+        reviewMediaRewardInr={reviewMediaRewardInr}
+        hasOrderedProduct={hasOrderedProduct}
+        onWalletUpdated={onWalletUpdated}
         onReviewsChange={onReviewsChange}
       />
 

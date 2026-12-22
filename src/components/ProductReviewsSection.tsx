@@ -1,32 +1,99 @@
-import { FormEvent, useEffect, useState } from 'react';
-import { Star, Trash2 } from 'lucide-react';
+import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
+import { Camera, Gift, Star, Trash2, Video, X } from 'lucide-react';
 import { auth, isVerifiedAdminEmail } from '../lib/firebase';
-import { deleteCloudReview, fetchCloudReviews, submitCloudReview } from '../lib/firestoreStore';
-import type { ProductReview, ProductStats } from '../types';
+import {
+  creditWallet,
+  deleteCloudReview,
+  fetchCloudReviews,
+  submitCloudReview,
+} from '../lib/firestoreStore';
+import type { ProductReview, ProductStats, WalletRecord } from '../types';
 
 interface ProductReviewsSectionProps {
   productId: string;
   productStats?: ProductStats;
   localReviews: ProductReview[];
+  reviewMediaRewardInr?: number;
+  hasOrderedProduct?: boolean;
+  onWalletUpdated?: (wallet: WalletRecord) => void;
   onReviewsChange: (productId: string, reviews: ProductReview[], avgRating: number) => void;
+}
+
+function compressReviewImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const img = new Image();
+      img.onload = () => {
+        const maxWidth = 960;
+        const scale = Math.min(1, maxWidth / Math.max(1, img.width));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl.slice(0, 380_000));
+          return;
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        let out = canvas.toDataURL('image/jpeg', 0.78);
+        if (out.length > 360_000) {
+          out = canvas.toDataURL('image/jpeg', 0.6);
+        }
+        resolve(out);
+      };
+      img.onerror = () => reject(new Error('Could not read image.'));
+      img.src = dataUrl;
+    };
+    reader.onerror = () => reject(new Error('Could not read file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function readSmallVideoAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (file.size > 450 * 1024) {
+      reject(new Error('Video must be under 450 KB for direct upload, or paste a short https:// video link.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Could not read video file.'));
+    reader.readAsDataURL(file);
+  });
 }
 
 export function ProductReviewsSection({
   productId,
   productStats,
   localReviews,
+  reviewMediaRewardInr = 10,
+  hasOrderedProduct = false,
+  onWalletUpdated,
   onReviewsChange,
 }: ProductReviewsSectionProps) {
   const [reviews, setReviews] = useState<ProductReview[]>(localReviews);
   const [rating, setRating] = useState(5);
   const [authorName, setAuthorName] = useState(auth.currentUser?.displayName || '');
   const [comment, setComment] = useState('');
+  const [mediaUrl, setMediaUrl] = useState('');
+  const [mediaType, setMediaType] = useState<'image' | 'video' | undefined>(undefined);
+  const [mediaUrlDraft, setMediaUrlDraft] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
     setReviews(localReviews);
   }, [productId, localReviews]);
+
+  useEffect(() => {
+    if (!authorName && auth.currentUser?.displayName) {
+      setAuthorName(auth.currentUser.displayName);
+    }
+  }, [authorName]);
 
   useEffect(() => {
     let active = true;
@@ -56,16 +123,81 @@ export function ProductReviewsSection({
       ? Number((reviews.reduce((sum, r) => sum + r.rating, 0) / count).toFixed(1))
       : productStats?.avgRating || 0;
 
+  const rewardInr = Math.max(0, Math.round(Number(reviewMediaRewardInr) || 0));
+
+  const handlePhotoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setFeedback({ type: 'err', text: 'Please select a JPG, PNG, or WebP photo.' });
+      return;
+    }
+    try {
+      const compressed = await compressReviewImage(file);
+      setMediaUrl(compressed);
+      setMediaType('image');
+      setFeedback(null);
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Photo upload failed.' });
+    }
+  };
+
+  const handleVideoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('video/')) {
+      setFeedback({ type: 'err', text: 'Please select a valid video file.' });
+      return;
+    }
+    try {
+      const dataUrl = await readSmallVideoAsDataUrl(file);
+      setMediaUrl(dataUrl);
+      setMediaType('video');
+      setFeedback(null);
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Video upload failed.' });
+    }
+  };
+
+  const handleAttachVideoUrl = () => {
+    const trimmed = mediaUrlDraft.trim();
+    if (!trimmed) return;
+    if (!/^https:\/\/.+/i.test(trimmed)) {
+      setFeedback({ type: 'err', text: 'Video link must start with https://.' });
+      return;
+    }
+    setMediaUrl(trimmed);
+    setMediaType('video');
+    setMediaUrlDraft('');
+    setFeedback(null);
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const cleanName = authorName.trim();
     const cleanComment = comment.trim();
     if (!cleanName || !cleanComment) {
-      setFeedback('Please enter your name and review comment.');
+      setFeedback({ type: 'err', text: 'Please enter your name and review comment.' });
       return;
     }
     setSubmitting(true);
     setFeedback(null);
+
+    const currentUser = auth.currentUser;
+    const alreadyEarnedForProduct = Boolean(
+      currentUser && reviews.some((r) => r.userId === currentUser.uid && r.rewardCredited)
+    );
+    const eligibleForReward = Boolean(
+      currentUser &&
+        currentUser.emailVerified &&
+        hasOrderedProduct &&
+        mediaUrl &&
+        rewardInr > 0 &&
+        !alreadyEarnedForProduct
+    );
+
     const nowIso = new Date().toISOString();
     const newReview: ProductReview = {
       id: `rev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -73,15 +205,22 @@ export function ProductReviewsSection({
       authorName: cleanName.slice(0, 80),
       rating: Math.min(5, Math.max(1, rating)),
       comment: cleanComment.slice(0, 1000),
-      userId: auth.currentUser?.uid,
+      userId: currentUser?.uid,
+      mediaUrl: mediaUrl || undefined,
+      mediaType: mediaUrl ? mediaType : undefined,
+      rewardCredited: eligibleForReward,
+      rewardAmountInr: eligibleForReward ? rewardInr : undefined,
       createdAt: nowIso,
     };
+
     const nextList = [newReview, ...reviews];
     const nextAvg = nextList.reduce((acc, r) => acc + r.rating, 0) / nextList.length;
     setReviews(nextList);
     onReviewsChange(productId, nextList, Number(nextAvg.toFixed(2)));
     setComment('');
     setRating(5);
+    setMediaUrl('');
+    setMediaType(undefined);
 
     const synced = await submitCloudReview(
       newReview,
@@ -89,11 +228,35 @@ export function ProductReviewsSection({
       nextAvg,
       productStats?.likeCount || 0
     );
-    setFeedback(
-      synced
-        ? 'Review posted and saved online!'
-        : 'Review posted! Sign in with Google anytime to sync reviews across devices.'
-    );
+
+    if (eligibleForReward && currentUser && synced) {
+      const updatedWallet = await creditWallet(currentUser.uid, rewardInr, {
+        email: currentUser.email || '',
+        displayName: currentUser.displayName || cleanName,
+      });
+      if (updatedWallet && onWalletUpdated) {
+        onWalletUpdated(updatedWallet);
+      }
+      setFeedback({
+        type: 'ok',
+        text: `Review posted! ₹${rewardInr} reward added to your wallet!`,
+      });
+    } else if (synced) {
+      setFeedback({
+        type: 'ok',
+        text:
+          mediaUrl && !hasOrderedProduct
+            ? 'Review with media posted! (Earn ₹' + rewardInr + ' on products you ordered.)'
+            : !mediaUrl && hasOrderedProduct && rewardInr > 0 && !alreadyEarnedForProduct
+              ? `Review posted! Attach a photo/video next time to earn ₹${rewardInr}.`
+              : 'Review posted and saved online!',
+      });
+    } else {
+      setFeedback({
+        type: 'ok',
+        text: 'Review posted! Sign in with Google to sync & earn rewards.',
+      });
+    }
     setSubmitting(false);
   };
 
@@ -179,7 +342,21 @@ export function ProductReviewsSection({
             onSubmit={handleSubmit}
             className="mt-6 rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200 dark:bg-[#121212] dark:shadow-none dark:ring-white/12"
           >
-            <p className="text-sm font-bold text-[#111827] dark:text-white">Write a review</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-bold text-[#111827] dark:text-white">Write a review</p>
+              {rewardInr > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                  <Gift className="h-3 w-3" aria-hidden="true" />
+                  Photo/Video = +₹{rewardInr}
+                </span>
+              )}
+            </div>
+            {rewardInr > 0 && (
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-neutral-400">
+                Order this product, rate it &amp; upload a photo or video to earn ₹{rewardInr} in your wallet!
+              </p>
+            )}
+
             <div className="mt-2.5 flex items-center gap-1">
               {[1, 2, 3, 4, 5].map((star) => (
                 <button
@@ -222,11 +399,91 @@ export function ProductReviewsSection({
                 maxLength={1000}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#111827] placeholder:text-slate-400 focus:border-[#0284C7] focus:outline-none dark:border-white/15 dark:bg-[#1A1A1A] dark:text-white dark:placeholder:text-neutral-500"
               />
+
+              {/* Photo / Video Upload for Earn Reward */}
+              <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-2.5 dark:border-white/15 dark:bg-white/5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11px] font-semibold text-[#111827] ring-1 ring-slate-200 hover:bg-slate-100 dark:bg-[#1E1E1E] dark:text-white dark:ring-white/15">
+                    <Camera className="h-3.5 w-3.5 text-[#0284C7]" aria-hidden="true" />
+                    <span>Upload Photo</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handlePhotoUpload}
+                      className="sr-only"
+                    />
+                  </label>
+                  <label className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11px] font-semibold text-[#111827] ring-1 ring-slate-200 hover:bg-slate-100 dark:bg-[#1E1E1E] dark:text-white dark:ring-white/15">
+                    <Video className="h-3.5 w-3.5 text-[#1B9E00]" aria-hidden="true" />
+                    <span>Upload Video</span>
+                    <input
+                      type="file"
+                      accept="video/mp4,video/webm,video/quicktime"
+                      onChange={handleVideoUpload}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+
+                {!mediaUrl && (
+                  <div className="mt-2 flex items-center gap-1.5">
+                    <input
+                      type="url"
+                      value={mediaUrlDraft}
+                      onChange={(e) => setMediaUrlDraft(e.target.value)}
+                      placeholder="Or paste https:// video link"
+                      className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] text-[#111827] placeholder:text-slate-400 dark:border-white/15 dark:bg-[#121212] dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAttachVideoUrl}
+                      className="shrink-0 cursor-pointer rounded-md bg-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-[#111827] hover:bg-slate-300 dark:bg-white/15 dark:text-white"
+                    >
+                      Add
+                    </button>
+                  </div>
+                )}
+
+                {mediaUrl && (
+                  <div className="relative mt-2 inline-block">
+                    {mediaType === 'video' ? (
+                      <video
+                        src={mediaUrl}
+                        controls
+                        className="max-h-32 rounded-lg ring-1 ring-slate-200 dark:ring-white/15"
+                      />
+                    ) : (
+                      <img
+                        src={mediaUrl}
+                        alt="Review upload preview"
+                        className="max-h-28 rounded-lg object-cover ring-1 ring-slate-200 dark:ring-white/15"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMediaUrl('');
+                        setMediaType(undefined);
+                      }}
+                      aria-label="Remove uploaded media"
+                      className="absolute -top-2 -right-2 flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-red-600 text-white shadow"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
             {feedback && (
-              <p className="mt-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                {feedback}
+              <p
+                className={`mt-2 text-[11px] font-semibold ${
+                  feedback.type === 'err'
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-emerald-700 dark:text-emerald-300'
+                }`}
+              >
+                {feedback.text}
               </p>
             )}
 
@@ -235,7 +492,7 @@ export function ProductReviewsSection({
               disabled={submitting}
               className="mt-3 inline-flex min-h-[38px] w-full cursor-pointer items-center justify-center rounded-full bg-[#1B9E00] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#158000] disabled:opacity-60"
             >
-              {submitting ? 'Posting...' : 'Submit Review'}
+              {submitting ? 'Posting...' : mediaUrl && rewardInr > 0 && hasOrderedProduct ? `Submit & Claim ₹${rewardInr}` : 'Submit Review'}
             </button>
           </form>
         </div>
@@ -263,9 +520,16 @@ export function ProductReviewsSection({
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <p className="text-sm font-bold text-[#111827] dark:text-white">
-                          {rev.authorName}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-bold text-[#111827] dark:text-white">
+                            {rev.authorName}
+                          </p>
+                          {rev.rewardCredited && (
+                            <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+                              Verified Media Review
+                            </span>
+                          )}
+                        </div>
                         <div className="mt-0.5 flex items-center gap-1.5">
                           <div className="flex items-center gap-0.5">
                             {[1, 2, 3, 4, 5].map((star) => (
@@ -303,6 +567,23 @@ export function ProductReviewsSection({
                     <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-700 dark:text-neutral-300">
                       {rev.comment}
                     </p>
+                    {rev.mediaUrl && (
+                      <div className="mt-3">
+                        {rev.mediaType === 'video' ? (
+                          <video
+                            src={rev.mediaUrl}
+                            controls
+                            className="max-h-56 rounded-xl ring-1 ring-slate-200 dark:ring-white/15"
+                          />
+                        ) : (
+                          <img
+                            src={rev.mediaUrl}
+                            alt={`Customer photo by ${rev.authorName}`}
+                            className="max-h-56 rounded-xl object-cover ring-1 ring-slate-200 dark:ring-white/15"
+                          />
+                        )}
+                      </div>
+                    )}
                   </li>
                 );
               })}

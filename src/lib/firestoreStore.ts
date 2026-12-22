@@ -19,7 +19,19 @@ import {
   logFirestoreWarning,
   OperationType,
 } from './firebase';
-import type { OrderRecord, Product, ProductReview, ProductStats, StoreSettings } from '../types';
+import type {
+  OrderRecord,
+  Product,
+  ProductReview,
+  ProductStats,
+  ReferralRecord,
+  StoreNotification,
+  StoreNotificationType,
+  StoreSettings,
+  WalletRecord,
+  WithdrawalRequest,
+  WithdrawalStatus,
+} from '../types';
 
 const SETTINGS_DOC_ID = 'storeConfig';
 
@@ -255,6 +267,9 @@ export async function saveCloudSettings(settings: StoreSettings): Promise<boolea
     promoCode: (settings.promoCode || '').trim().slice(0, 32),
     promoDiscountPercent: Math.min(90, Math.max(0, Number(settings.promoDiscountPercent) || 0)),
     codEnabled: Boolean(settings.codEnabled),
+    referralRewardInr: Math.max(0, Math.round(Number(settings.referralRewardInr ?? 50))),
+    minWithdrawalInr: Math.max(1, Math.round(Number(settings.minWithdrawalInr ?? 50))),
+    reviewMediaRewardInr: Math.max(0, Math.round(Number(settings.reviewMediaRewardInr ?? 10))),
     updatedAt: new Date().toISOString(),
   });
   try {
@@ -405,15 +420,21 @@ export async function submitCloudReview(
   const rid = sanitizeDocId(review.id);
   const nowIso = new Date().toISOString();
   const batch = writeBatch(db);
-  batch.set(doc(db, 'products', pid, 'reviews', rid), {
+  const reviewPayload = stripUndefined({
     id: rid,
     productId: pid,
     userId: user.uid,
     authorName: review.authorName.trim().slice(0, 80),
     rating: Math.min(5, Math.max(1, Math.round(review.rating))),
     comment: review.comment.trim().slice(0, 1000),
+    mediaUrl: review.mediaUrl ? review.mediaUrl.slice(0, 650_000) : undefined,
+    mediaType: review.mediaUrl ? review.mediaType : undefined,
+    rewardCredited: Boolean(review.rewardCredited),
+    rewardAmountInr:
+      typeof review.rewardAmountInr === 'number' ? Math.max(0, Math.round(review.rewardAmountInr)) : undefined,
     createdAt: review.createdAt || nowIso,
   });
+  batch.set(doc(db, 'products', pid, 'reviews', rid), reviewPayload);
   batch.set(
     doc(db, 'productStats', pid),
     {
@@ -502,3 +523,443 @@ export async function toggleCloudWishlist(productId: string, nextSaved: boolean)
     return false;
   }
 }
+
+/* ==================== BROADCAST NOTIFICATIONS ==================== */
+
+export async function broadcastStoreNotification(input: {
+  title: string;
+  message: string;
+  type: StoreNotificationType;
+  targetProductId?: string;
+  imageUrl?: string;
+}): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedAdminEmail(user)) return false;
+  const id = sanitizeDocId(`notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+  const safeImage =
+    input.imageUrl && input.imageUrl.startsWith('data:image/')
+      ? await compressDataUrlForFirestore(input.imageUrl, 480, 0.72)
+      : input.imageUrl;
+  const payload = stripUndefined({
+    id,
+    title: input.title.trim().slice(0, 120),
+    message: input.message.trim().slice(0, 400),
+    type: input.type,
+    targetProductId: input.targetProductId ? sanitizeDocId(input.targetProductId) : undefined,
+    imageUrl: safeImage && safeImage.length <= 390_000 ? safeImage : undefined,
+    ownerId: user.uid,
+    createdAt: new Date().toISOString(),
+  });
+  try {
+    await setDoc(doc(db, 'notifications', id), payload);
+    return true;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.WRITE, `notifications/${id}`);
+    return false;
+  }
+}
+
+export function subscribeCloudNotifications(
+  onLatest: (latest: StoreNotification, isInitial: boolean) => void
+): () => void {
+  let initialized = false;
+  let lastId: string | null = null;
+  const q = query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(1));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      if (snap.empty) {
+        initialized = true;
+        return;
+      }
+      const data = snap.docs[0].data() as StoreNotification;
+      if (!data || !data.id || !data.title) return;
+      if (!initialized) {
+        initialized = true;
+        lastId = data.id;
+        onLatest(data, true);
+        return;
+      }
+      if (data.id !== lastId) {
+        lastId = data.id;
+        onLatest(data, false);
+      }
+    },
+    (err) => {
+      logFirestoreWarning(err, OperationType.LIST, 'notifications');
+    }
+  );
+}
+
+/* ==================== WALLETS ==================== */
+
+export async function fetchWallet(userId?: string): Promise<WalletRecord | null> {
+  const uid = userId || auth.currentUser?.uid;
+  if (!uid || !auth.currentUser?.emailVerified) return null;
+  const cleanUid = sanitizeDocId(uid);
+  try {
+    const snap = await getDoc(doc(db, 'wallets', cleanUid));
+    if (!snap.exists()) return null;
+    return snap.data() as WalletRecord;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.GET, `wallets/${cleanUid}`);
+    return null;
+  }
+}
+
+export async function creditWallet(
+  targetUserId: string,
+  amountInr: number,
+  meta?: { email?: string; displayName?: string }
+): Promise<WalletRecord | null> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified || amountInr <= 0) return null;
+  const cleanUid = sanitizeDocId(targetUserId);
+  const existing = await fetchWallet(cleanUid);
+  const nowIso = new Date().toISOString();
+  const next: WalletRecord = {
+    userId: cleanUid,
+    email: (meta?.email || existing?.email || (user.uid === cleanUid ? user.email || '' : '')).slice(0, 120),
+    displayName: (meta?.displayName || existing?.displayName || (user.uid === cleanUid ? user.displayName || '' : '')).slice(0, 100),
+    balanceInr: Math.max(0, Math.round((existing?.balanceInr || 0) + amountInr)),
+    totalEarnedInr: Math.max(0, Math.round((existing?.totalEarnedInr || 0) + amountInr)),
+    totalWithdrawnInr: Math.max(0, Math.round(existing?.totalWithdrawnInr || 0)),
+    updatedAt: nowIso,
+  };
+  try {
+    await setDoc(doc(db, 'wallets', cleanUid), next, { merge: true });
+    return next;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.WRITE, `wallets/${cleanUid}`);
+    return null;
+  }
+}
+
+export async function deductWalletForOrder(amountInr: number): Promise<WalletRecord | null> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified || amountInr <= 0) return null;
+  const cleanUid = sanitizeDocId(user.uid);
+  const existing = await fetchWallet(cleanUid);
+  if (!existing || existing.balanceInr < amountInr) return null;
+  const nowIso = new Date().toISOString();
+  const next: WalletRecord = {
+    ...existing,
+    balanceInr: Math.max(0, Math.round(existing.balanceInr - amountInr)),
+    updatedAt: nowIso,
+  };
+  try {
+    await setDoc(doc(db, 'wallets', cleanUid), next, { merge: true });
+    return next;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.WRITE, `wallets/${cleanUid}`);
+    return null;
+  }
+}
+
+/* ==================== REFERRALS ==================== */
+
+export async function registerPendingReferral(
+  referrerId: string,
+  rewardAmountInr: number
+): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+  const cleanReferrer = sanitizeDocId(referrerId);
+  const cleanReferred = sanitizeDocId(user.uid);
+  if (!cleanReferrer || cleanReferrer === cleanReferred) return false;
+  const refDoc = doc(db, 'referrals', cleanReferred);
+  try {
+    const existing = await getDoc(refDoc);
+    if (existing.exists()) return false;
+    const nowIso = new Date().toISOString();
+    const record: ReferralRecord = {
+      id: cleanReferred,
+      referrerId: cleanReferrer,
+      referrerName: 'Brand Store Member',
+      referrerEmail: '',
+      referredUserId: cleanReferred,
+      referredName: (user.displayName || 'New Customer').slice(0, 100),
+      referredEmail: (user.email || '').slice(0, 120),
+      status: 'Pending',
+      rewardAmountInr: Math.max(0, Math.round(rewardAmountInr)),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    await setDoc(refDoc, record);
+    return true;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.CREATE, `referrals/${cleanReferred}`);
+    return false;
+  }
+}
+
+export async function markReferralProcessingOnOrder(orderNumber: string): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+  const cleanReferred = sanitizeDocId(user.uid);
+  const refDoc = doc(db, 'referrals', cleanReferred);
+  try {
+    const snap = await getDoc(refDoc);
+    if (!snap.exists()) return false;
+    const data = snap.data() as ReferralRecord;
+    if (data.status !== 'Pending') return false;
+    await setDoc(
+      refDoc,
+      {
+        ...data,
+        status: 'Processing',
+        orderNumber: sanitizeDocId(orderNumber),
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.UPDATE, `referrals/${cleanReferred}`);
+    return false;
+  }
+}
+
+export async function fetchMyReferrals(): Promise<ReferralRecord[]> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return [];
+  try {
+    const q = query(
+      collection(db, 'referrals'),
+      where('referrerId', '==', user.uid),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    const list: ReferralRecord[] = [];
+    snap.forEach((d) => list.push(d.data() as ReferralRecord));
+    list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    return list;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.LIST, 'referrals');
+    return [];
+  }
+}
+
+export async function fetchAllReferrals(): Promise<ReferralRecord[]> {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedAdminEmail(user)) return [];
+  try {
+    const snap = await getDocs(query(collection(db, 'referrals'), limit(200)));
+    const list: ReferralRecord[] = [];
+    snap.forEach((d) => list.push(d.data() as ReferralRecord));
+    list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    return list;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.LIST, 'referrals');
+    return [];
+  }
+}
+
+export async function attachDeliveryToReferral(orderNumber: string, deliveredAtIso: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedAdminEmail(user)) return;
+  try {
+    const q = query(collection(db, 'referrals'), where('orderNumber', '==', sanitizeDocId(orderNumber)), limit(1));
+    const snap = await getDocs(q);
+    if (snap.empty) return;
+    const d = snap.docs[0];
+    const data = d.data() as ReferralRecord;
+    if (data.status === 'Completed' || data.orderDeliveredAt) return;
+    await setDoc(
+      doc(db, 'referrals', d.id),
+      {
+        ...data,
+        status: 'Processing',
+        orderDeliveredAt: deliveredAtIso,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.UPDATE, `referrals`);
+  }
+}
+
+export async function approveAndCreditReferral(ref: ReferralRecord): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedAdminEmail(user) || ref.status === 'Completed') return false;
+  const nowIso = new Date().toISOString();
+  const credited = await creditWallet(ref.referrerId, ref.rewardAmountInr, {
+    email: ref.referrerEmail,
+    displayName: ref.referrerName,
+  });
+  if (!credited) return false;
+  try {
+    await setDoc(
+      doc(db, 'referrals', sanitizeDocId(ref.id)),
+      {
+        ...ref,
+        status: 'Completed',
+        creditedAt: nowIso,
+        updatedAt: nowIso,
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.UPDATE, `referrals/${ref.id}`);
+    return false;
+  }
+}
+
+/* ==================== WITHDRAWALS ==================== */
+
+export async function createWithdrawalRequest(input: {
+  amountInr: number;
+  payoutMethod: 'UPI' | 'Bank';
+  payoutDetails: string;
+}): Promise<{ ok: boolean; error?: string; request?: WithdrawalRequest; wallet?: WalletRecord | null }> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    return { ok: false, error: 'Please sign in with Google first.' };
+  }
+  const amount = Math.round(Number(input.amountInr) || 0);
+  const wallet = await fetchWallet(user.uid);
+  if (!wallet || wallet.balanceInr < amount) {
+    return { ok: false, error: 'Insufficient wallet balance.' };
+  }
+  const id = sanitizeDocId(`wd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+  const nowIso = new Date().toISOString();
+  const request: WithdrawalRequest = {
+    id,
+    userId: user.uid,
+    userName: (user.displayName || 'Customer').slice(0, 100),
+    userEmail: (user.email || '').slice(0, 120),
+    amountInr: amount,
+    payoutMethod: input.payoutMethod,
+    payoutDetails: input.payoutDetails.trim().slice(0, 400),
+    status: 'Pending',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  const nextWallet: WalletRecord = {
+    ...wallet,
+    balanceInr: Math.max(0, Math.round(wallet.balanceInr - amount)),
+    updatedAt: nowIso,
+  };
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'withdrawals', id), request);
+    batch.set(doc(db, 'wallets', sanitizeDocId(user.uid)), nextWallet, { merge: true });
+    await batch.commit();
+    return { ok: true, request, wallet: nextWallet };
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.CREATE, `withdrawals/${id}`);
+    return { ok: false, error: 'Could not submit withdrawal request. Please try again.' };
+  }
+}
+
+export async function fetchMyWithdrawals(): Promise<WithdrawalRequest[]> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return [];
+  try {
+    const q = query(
+      collection(db, 'withdrawals'),
+      where('userId', '==', user.uid),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    const list: WithdrawalRequest[] = [];
+    snap.forEach((d) => list.push(d.data() as WithdrawalRequest));
+    list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    return list;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.LIST, 'withdrawals');
+    return [];
+  }
+}
+
+export async function fetchAllWithdrawals(): Promise<WithdrawalRequest[]> {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedAdminEmail(user)) return [];
+  try {
+    const snap = await getDocs(query(collection(db, 'withdrawals'), limit(200)));
+    const list: WithdrawalRequest[] = [];
+    snap.forEach((d) => list.push(d.data() as WithdrawalRequest));
+    list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    return list;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.LIST, 'withdrawals');
+    return [];
+  }
+}
+
+export function subscribeAllWithdrawals(
+  onUpdate: (list: WithdrawalRequest[]) => void
+): () => void {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedAdminEmail(user)) return () => {};
+  return onSnapshot(
+    query(collection(db, 'withdrawals'), limit(200)),
+    (snap) => {
+      const list: WithdrawalRequest[] = [];
+      snap.forEach((d) => list.push(d.data() as WithdrawalRequest));
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      onUpdate(list);
+    },
+    (err) => {
+      logFirestoreWarning(err, OperationType.LIST, 'withdrawals');
+    }
+  );
+}
+
+export async function updateWithdrawalStatus(
+  req: WithdrawalRequest,
+  nextStatus: WithdrawalStatus,
+  adminNote?: string
+): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedAdminEmail(user)) return false;
+  const nowIso = new Date().toISOString();
+  const cleanNote = (adminNote || '').trim().slice(0, 300);
+  try {
+    const wallet = await fetchWallet(req.userId);
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, 'withdrawals', sanitizeDocId(req.id)),
+      stripUndefined({
+        ...req,
+        status: nextStatus,
+        adminNote: cleanNote || req.adminNote,
+        updatedAt: nowIso,
+      }),
+      { merge: true }
+    );
+    if (wallet) {
+      if (nextStatus === 'Paid' && req.status === 'Pending') {
+        batch.set(
+          doc(db, 'wallets', sanitizeDocId(req.userId)),
+          {
+            ...wallet,
+            totalWithdrawnInr: Math.round((wallet.totalWithdrawnInr || 0) + req.amountInr),
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        );
+      } else if (nextStatus === 'Rejected' && req.status === 'Pending') {
+        // Refund wallet balance on rejection
+        batch.set(
+          doc(db, 'wallets', sanitizeDocId(req.userId)),
+          {
+            ...wallet,
+            balanceInr: Math.round((wallet.balanceInr || 0) + req.amountInr),
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        );
+      }
+    }
+    await batch.commit();
+    return true;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.UPDATE, `withdrawals/${req.id}`);
+    return false;
+  }
+}
+

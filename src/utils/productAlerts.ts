@@ -131,3 +131,46 @@ export async function showNewProductNotification(
     return false;
   }
 }
+
+export async function showStoreNotification(
+  title: string,
+  body: string,
+  options?: { icon?: string; tag?: string; url?: string }
+): Promise<boolean> {
+  if (!isNotificationSupported() || Notification.permission !== 'granted') {
+    return false;
+  }
+  const targetUrl = options?.url || './';
+  const notifOpts: NotificationOptions & { vibrate?: number[]; renotify?: boolean } = {
+    body,
+    icon: options?.icon || './pwa-192x192.png',
+    badge: './pwa-192x192.png',
+    tag: options?.tag || `store-update-${Date.now()}`,
+    renotify: true,
+    vibrate: [180, 90, 180],
+    data: { url: targetUrl },
+  };
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, notifOpts);
+        return true;
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    const notif = new Notification(title, notifOpts);
+    notif.onclick = () => {
+      window.focus();
+      window.location.href = targetUrl;
+      notif.close();
+    };
+    return true;
+  } catch {
+    return false;
+  }
+}
+
