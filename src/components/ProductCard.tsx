@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Heart,
   Package,
+  Play,
   Share2,
   ShoppingCart,
   Star,
@@ -15,6 +16,7 @@ import { getDiscountPercent, getProductGallery } from '../catalog/products';
 import { CurrencyCode, Product, ProductStats } from '../types';
 import { getProductSizes } from '../utils/sizeHelpers';
 import { isLowStock, isOutOfStock } from '../utils/stockHelpers';
+import { isSafeVideoUrl } from '../utils/videoHelpers';
 
 interface ProductCardProps {
   product: Product;
@@ -132,6 +134,14 @@ export function ProductCard({
             Only {product.stockQuantity} left
           </span>
         ) : null}
+
+        {/* Subtle Video badge when product includes a video */}
+        {isSafeVideoUrl(product.videoUrl) && (
+          <span className="pointer-events-none absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-full bg-black/80 px-2 py-0.5 text-[10px] font-bold text-white ring-1 ring-white/20 backdrop-blur-sm sm:right-2 sm:bottom-2">
+            <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+            <span>Video</span>
+          </span>
+        )}
 
         {/* Top-right Wishlist + Share */}
         <div className="absolute right-1.5 top-1.5 flex items-center gap-1 sm:right-2 sm:top-2 sm:gap-1.5">

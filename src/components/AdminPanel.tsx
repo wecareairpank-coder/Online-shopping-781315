@@ -20,6 +20,7 @@ import {
   Send,
   ShieldCheck,
   Trash2,
+  Video,
   Wallet,
   X,
 } from 'lucide-react';
@@ -50,6 +51,7 @@ import {
   saveCloudProduct,
   saveCloudSettings,
   subscribeAllWithdrawals,
+  subscribeCloudSettings,
   syncAllCatalogToCloud,
   updateWithdrawalStatus,
 } from '../lib/firestoreStore';
@@ -66,6 +68,11 @@ import {
   WithdrawalRequest,
 } from '../types';
 import { playNotificationChime } from '../utils/productAlerts';
+import {
+  getGoogleDriveVideoEmbedUrl,
+  getYouTubeEmbedUrl,
+  isSafeVideoUrl,
+} from '../utils/videoHelpers';
 import { getBankFieldConfig } from '../utils/bankValidation';
 import {
   buildCustomerGmailComposeUrl,
@@ -110,6 +117,7 @@ interface ProductFormState {
   availability: 'In Stock' | 'Limited Run';
   stockQuantity: string;
   images: string[];
+  videoUrl: string;
   isDigital: boolean;
 }
 
@@ -125,6 +133,7 @@ const EMPTY_FORM: ProductFormState = {
   availability: 'In Stock',
   stockQuantity: '',
   images: [],
+  videoUrl: '',
   isDigital: false,
 };
 
@@ -275,6 +284,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
   const [customSizeDraft, setCustomSizeDraft] = useState('');
   const [imageUrlDraft, setImageUrlDraft] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadingVideo, setUploadingVideo] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [emailOrder, setEmailOrder] = useState<OrderRecord | null>(null);
@@ -353,6 +363,45 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       unsubWithdrawals();
     };
   }, [cloudUser]);
+
+  // Keep Admin settings form initialized with latest live cloud values (referral/review rewards, promo, etc.)
+  useEffect(() => {
+    let appliedInitialCloud = false;
+    const unsubSettings = subscribeCloudSettings((cloudSettings) => {
+      if (appliedInitialCloud) return;
+      appliedInitialCloud = true;
+      setSettings((prev) => {
+        const base = prev || DEFAULT_STORE_SETTINGS;
+        return {
+          ...base,
+          ...cloudSettings,
+          storeName: cloudSettings.storeName || base.storeName,
+          promoCode: cloudSettings.promoCode || base.promoCode,
+          promoDiscountPercent:
+            typeof cloudSettings.promoDiscountPercent === 'number'
+              ? cloudSettings.promoDiscountPercent
+              : base.promoDiscountPercent,
+          codEnabled:
+            typeof cloudSettings.codEnabled === 'boolean'
+              ? cloudSettings.codEnabled
+              : base.codEnabled,
+          referralRewardInr:
+            typeof cloudSettings.referralRewardInr === 'number'
+              ? cloudSettings.referralRewardInr
+              : base.referralRewardInr ?? DEFAULT_STORE_SETTINGS.referralRewardInr,
+          minWithdrawalInr:
+            typeof cloudSettings.minWithdrawalInr === 'number'
+              ? cloudSettings.minWithdrawalInr
+              : base.minWithdrawalInr ?? DEFAULT_STORE_SETTINGS.minWithdrawalInr,
+          reviewMediaRewardInr:
+            typeof cloudSettings.reviewMediaRewardInr === 'number'
+              ? cloudSettings.reviewMediaRewardInr
+              : base.reviewMediaRewardInr ?? DEFAULT_STORE_SETTINGS.reviewMediaRewardInr,
+        };
+      });
+    });
+    return () => unsubSettings();
+  }, []);
 
   const checkStatus = useCallback(async () => {
     const localKeyConfigured = Boolean(import.meta.env.VITE_RAZORPAY_KEY_ID?.trim());
@@ -569,6 +618,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       stockQuantity:
         typeof product.stockQuantity === 'number' ? String(product.stockQuantity) : '',
       images: existingImages.slice(0, 5),
+      videoUrl: product.videoUrl || '',
       isDigital: Boolean(product.isDigital),
     });
     setCustomSizeDraft('');
@@ -729,6 +779,41 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
     });
   };
 
+  const handleVideoFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('video/')) {
+      setNotice({ type: 'error', text: 'Select a valid video file (MP4, WebM, MOV, or Ogg).' });
+      return;
+    }
+    const maxBytes = 500 * 1024;
+    if (file.size > maxBytes) {
+      setNotice({
+        type: 'error',
+        text: 'For direct free upload, keep video under 500 KB — or upload to YouTube / Google Drive and paste the link below!',
+      });
+      return;
+    }
+    setUploadingVideo(true);
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      if (!dataUrl.startsWith('data:video/') || dataUrl.length > 750_000) {
+        setNotice({
+          type: 'error',
+          text: 'Video clip is too large after encoding. Use a shorter clip or paste a YouTube / Google Drive link.',
+        });
+        return;
+      }
+      setForm((prev) => ({ ...prev, videoUrl: dataUrl }));
+      setNotice({ type: 'ok', text: 'Product video attached! Click Save to publish for all customers.' });
+    } catch {
+      setNotice({ type: 'error', text: 'Could not read video file. Please try again.' });
+    } finally {
+      setUploadingVideo(false);
+    }
+  };
+
   const handleSaveProduct = async (e: FormEvent) => {
     e.preventDefault();
     if (!token || !settings) return;
@@ -794,9 +879,23 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         stockQuantity: parsedStock,
         imageUrl: finalImages[0] || undefined,
         images: finalImages,
+        videoUrl: (() => {
+          const v = form.videoUrl.trim();
+          if (!v) return undefined;
+          return isSafeVideoUrl(v) ? v : undefined;
+        })(),
         imageAlt: form.name.trim(),
         isDigital: form.category === 'Gift' && form.isDigital,
       };
+
+      if (form.videoUrl.trim() && !isSafeVideoUrl(form.videoUrl.trim())) {
+        setNotice({
+          type: 'error',
+          text: 'Video URL must start with https:// (YouTube, Google Drive, or MP4 link) or be an uploaded clip under 500 KB.',
+        });
+        setSavingProduct(false);
+        return;
+      }
 
       if (!authStatus.serverAvailable) {
         const buildList = (imgs: string[]): Product[] => {
@@ -3187,6 +3286,89 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                 )}
               </div>
 
+              {/* Product Video Upload or YouTube / Google Drive / MP4 Link */}
+              <div className="sm:col-span-2 rounded-xl border border-black/10 bg-neutral-50/70 p-3.5 dark:border-white/12 dark:bg-[#181818]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-neutral-800 dark:text-neutral-100">
+                      Product Video (Optional)
+                    </p>
+                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                      Upload a short clip (under 500 KB) or paste a YouTube, Shorts, Google Drive, or MP4 link — visible to all customers.
+                    </p>
+                  </div>
+                  <label className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#E51926] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#C91420]">
+                    <Video className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{uploadingVideo ? 'Loading...' : 'Upload Video'}</span>
+                    <input
+                      type="file"
+                      accept="video/mp4,video/webm,video/quicktime,video/ogg"
+                      onChange={handleVideoFileChange}
+                      disabled={uploadingVideo}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+
+                <div className="mt-2.5 flex items-center gap-2">
+                  <input
+                    type="url"
+                    value={form.videoUrl.startsWith('data:video/') ? '' : form.videoUrl}
+                    onChange={(e) => setForm({ ...form, videoUrl: e.target.value })}
+                    placeholder={
+                      form.videoUrl.startsWith('data:video/')
+                        ? 'Uploaded video clip attached'
+                        : 'Or paste YouTube / Google Drive / https://...mp4 link'
+                    }
+                    className="flex-1 rounded-lg border border-black/15 bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#121212] dark:text-white"
+                  />
+                  {form.videoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setForm({ ...form, videoUrl: '' })}
+                      className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg bg-red-100 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-200 dark:bg-red-500/20 dark:text-red-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Remove</span>
+                    </button>
+                  )}
+                </div>
+
+                {form.videoUrl && isSafeVideoUrl(form.videoUrl) && (() => {
+                  const yt = getYouTubeEmbedUrl(form.videoUrl);
+                  const gd = getGoogleDriveVideoEmbedUrl(form.videoUrl);
+                  return (
+                    <div className="mt-3 overflow-hidden rounded-lg bg-black ring-1 ring-black/15 dark:ring-white/15">
+                      {yt ? (
+                        <iframe
+                          src={yt}
+                          title="Product video preview"
+                          className="aspect-video w-full"
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                          allowFullScreen
+                        />
+                      ) : gd ? (
+                        <iframe
+                          src={gd}
+                          title="Product video preview"
+                          className="aspect-video w-full"
+                          allow="autoplay; fullscreen"
+                          allowFullScreen
+                        />
+                      ) : (
+                        <video
+                          src={form.videoUrl}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="max-h-52 w-full object-contain"
+                        />
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+
               {form.category === 'Gift' && (
                 <label className="sm:col-span-2 flex cursor-pointer items-center gap-2 text-xs font-medium text-neutral-700 dark:text-neutral-200">
                   <input
@@ -3210,7 +3392,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
               </button>
               <button
                 type="submit"
-                disabled={savingProduct || uploadingImage}
+                disabled={savingProduct || uploadingImage || uploadingVideo}
                 className="min-h-[40px] cursor-pointer rounded-lg bg-[#1B9E00] px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#158000] hover:text-white disabled:opacity-60"
               >
                 {savingProduct ? 'Saving...' : form.id ? 'Save Changes' : 'Add Product'}

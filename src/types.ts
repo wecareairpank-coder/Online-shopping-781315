@@ -32,6 +32,7 @@ export interface Product {
   specs: Array<{ label: string; value: string }>;
   imageUrl?: string;
   images?: string[];
+  videoUrl?: string;
   imageAlt: string;
   availability: 'In Stock' | 'Limited Run';
   stockQuantity?: number;

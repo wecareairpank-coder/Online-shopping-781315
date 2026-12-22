@@ -166,12 +166,38 @@ export async function fetchCloudSettings(): Promise<Partial<StoreSettings> | nul
   }
 }
 
+export function subscribeCloudSettings(
+  onUpdate: (settings: Partial<StoreSettings>) => void
+): () => void {
+  return onSnapshot(
+    doc(db, 'settings', SETTINGS_DOC_ID),
+    (snap) => {
+      if (!snap.exists()) return;
+      onUpdate(snap.data() as Partial<StoreSettings>);
+    },
+    (err) => {
+      logFirestoreWarning(err, OperationType.GET, `settings/${SETTINGS_DOC_ID}`);
+    }
+  );
+}
+
 export async function saveCloudProduct(product: Product): Promise<boolean> {
   const user = auth.currentUser;
   if (!user || !isVerifiedAdminEmail(user)) return false;
   const id = sanitizeDocId(product.id);
 
-  // Keep Firestore product doc safely under 1 MB by capping inline base64 images
+  // Reserve room inside Firestore's 1 MB doc limit when an inline data:video/ clip is attached
+  const rawVideo = typeof product.videoUrl === 'string' ? product.videoUrl.trim() : '';
+  const safeVideo =
+    rawVideo &&
+    ((rawVideo.startsWith('data:video/') && rawVideo.length <= 750_000) ||
+      rawVideo.startsWith('https://') ||
+      rawVideo.startsWith('http://'))
+      ? rawVideo
+      : undefined;
+  const videoBytes = safeVideo && safeVideo.startsWith('data:') ? safeVideo.length : 0;
+  const maxInlineImageBytes = Math.max(120_000, 860_000 - videoBytes);
+
   const rawImages =
     Array.isArray(product.images) && product.images.length > 0
       ? product.images
@@ -181,8 +207,11 @@ export async function saveCloudProduct(product: Product): Promise<boolean> {
   const safeImages: string[] = [];
   let runningBytes = 0;
   for (const img of rawImages.slice(0, 6)) {
-    const compressed = await compressDataUrlForFirestore(img);
-    if (compressed.startsWith('data:') && runningBytes + compressed.length > 780_000) {
+    const compressed =
+      videoBytes > 300_000
+        ? await compressDataUrlForFirestore(img, 720, 0.72)
+        : await compressDataUrlForFirestore(img);
+    if (compressed.startsWith('data:') && runningBytes + compressed.length > maxInlineImageBytes) {
       break;
     }
     safeImages.push(compressed);
@@ -213,6 +242,7 @@ export async function saveCloudProduct(product: Product): Promise<boolean> {
     specs: Array.isArray(product.specs) ? product.specs.slice(0, 20) : [],
     imageUrl: safeImages[0],
     images: safeImages,
+    videoUrl: safeVideo,
     imageAlt: (product.imageAlt || product.name).trim().slice(0, 200),
     availability: product.availability === 'Limited Run' ? 'Limited Run' : 'In Stock',
     stockQuantity:

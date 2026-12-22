@@ -47,7 +47,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'name', 'category', 'subtitle', 'description',
           'priceInr', 'mrpInr', 'variants', 'sizes', 'variantPrices', 'specs',
-          'imageUrl', 'images', 'imageAlt', 'availability', 'stockQuantity',
+          'imageUrl', 'images', 'videoUrl', 'imageAlt', 'availability', 'stockQuantity',
           'isDigital', 'ownerId', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -63,6 +63,7 @@ service cloud.firestore {
         (!('specs' in data) || (data.specs is list && data.specs.size() <= 20)) &&
         (!('variantPrices' in data) || data.variantPrices is map) &&
         isValidOptionalString(data, 'imageUrl', 400000) &&
+        isValidOptionalString(data, 'videoUrl', 750000) &&
         isValidOptionalString(data, 'imageAlt', 200) &&
         data.availability in ['In Stock', 'Limited Run'] &&
         isValidOptionalNumber(data, 'stockQuantity', 0, 1000000) &&

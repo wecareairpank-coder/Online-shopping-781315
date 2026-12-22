@@ -50,7 +50,6 @@ import {
   deductWalletForOrder,
   fetchCloudOrders,
   fetchCloudProductStats,
-  fetchCloudSettings,
   fetchCloudWishlist,
   fetchWallet,
   markReferralProcessingOnOrder,
@@ -58,6 +57,7 @@ import {
   saveCloudOrder,
   subscribeCloudNotifications,
   subscribeCloudProducts,
+  subscribeCloudSettings,
   toggleCloudProductLike,
   toggleCloudWishlist,
 } from './lib/firestoreStore';
@@ -415,7 +415,13 @@ export default function App() {
     const unsubProducts = subscribeCloudProducts((cloudProducts, newlyAdded) => {
       if (!active) return;
       if (cloudProducts.length > 0) {
-        setCatalog(hydrateProductImages(cloudProducts));
+        const hydrated = hydrateProductImages(cloudProducts);
+        setCatalog(hydrated);
+        // Keep the open product detail page updated live (e.g. new video, price, or stock changes)
+        if (selectedProductRef.current) {
+          const updatedSelected = hydrated.find((p) => p.id === selectedProductRef.current?.id);
+          if (updatedSelected) setSelectedProduct(updatedSelected);
+        }
       }
       if (newlyAdded.length > 0) {
         const newest = hydrateProductImages([newlyAdded[0]])[0];
@@ -426,9 +432,10 @@ export default function App() {
         }
       }
     });
-    fetchCloudSettings().then((cloudSettings) => {
-      if (active && cloudSettings) {
-        setSettings((prev) => ({
+    const unsubSettings = subscribeCloudSettings((cloudSettings) => {
+      if (!active || !cloudSettings) return;
+      setSettings((prev) => {
+        const merged: StoreSettings = {
           ...prev,
           ...cloudSettings,
           storeName: cloudSettings.storeName || prev.storeName,
@@ -441,8 +448,26 @@ export default function App() {
             typeof cloudSettings.codEnabled === 'boolean'
               ? cloudSettings.codEnabled
               : prev.codEnabled,
-        }));
-      }
+          referralRewardInr:
+            typeof cloudSettings.referralRewardInr === 'number'
+              ? cloudSettings.referralRewardInr
+              : prev.referralRewardInr ?? DEFAULT_STORE_SETTINGS.referralRewardInr,
+          minWithdrawalInr:
+            typeof cloudSettings.minWithdrawalInr === 'number'
+              ? cloudSettings.minWithdrawalInr
+              : prev.minWithdrawalInr ?? DEFAULT_STORE_SETTINGS.minWithdrawalInr,
+          reviewMediaRewardInr:
+            typeof cloudSettings.reviewMediaRewardInr === 'number'
+              ? cloudSettings.reviewMediaRewardInr
+              : prev.reviewMediaRewardInr ?? DEFAULT_STORE_SETTINGS.reviewMediaRewardInr,
+        };
+        try {
+          localStorage.setItem('saidul_store_settings_v1', JSON.stringify(merged));
+        } catch {
+          // ignore storage errors
+        }
+        return merged;
+      });
     });
     fetchCloudProductStats().then((cloudStats) => {
       if (active && Object.keys(cloudStats).length > 0) {
@@ -515,6 +540,7 @@ export default function App() {
     return () => {
       active = false;
       unsubProducts();
+      unsubSettings();
       unsubNotifications();
       unsubAuth();
     };
@@ -1069,7 +1095,7 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#FAFAFA] text-[#111827] transition-colors dark:bg-black dark:text-white">
-      {/* Running promotional banner: Yellow background & Green text */}
+      {/* Running promotional banner: Yellow background & Green text (live synced from Admin) */}
       <div
         className="brand-marquee-wrap overflow-hidden border-b border-yellow-500/40 bg-[#FDE047] py-1.5 text-[#15803D] print:hidden"
         role="region"
@@ -1077,19 +1103,39 @@ export default function App() {
       >
         <div className="brand-marquee-track items-center text-xs font-extrabold uppercase tracking-wider sm:text-[13px]">
           <div className="flex shrink-0 items-center gap-10 pr-10">
-            <span>Brand Store 10% Off Limited Time</span>
+            <span>
+              {activePromoPct > 0
+                ? `${settings.storeName} ${activePromoPct}% Off Limited Time`
+                : `${settings.storeName} — Refer & Earn ₹${settings.referralRewardInr ?? 50}`}
+            </span>
             <span aria-hidden="true">•</span>
-            <span>Brand Store 10% Off Limited Time</span>
+            <span>
+              {activePromoPct > 0
+                ? `${settings.storeName} ${activePromoPct}% Off Limited Time`
+                : `${settings.storeName} — Refer & Earn ₹${settings.referralRewardInr ?? 50}`}
+            </span>
             <span aria-hidden="true">•</span>
-            <span>Brand Store 10% Off Limited Time</span>
+            <span>
+              {`Refer & Earn ₹${settings.referralRewardInr ?? 50} · Review Photo/Video +₹${settings.reviewMediaRewardInr ?? 10}`}
+            </span>
             <span aria-hidden="true">•</span>
           </div>
           <div className="flex shrink-0 items-center gap-10 pr-10" aria-hidden="true">
-            <span>Brand Store 10% Off Limited Time</span>
+            <span>
+              {activePromoPct > 0
+                ? `${settings.storeName} ${activePromoPct}% Off Limited Time`
+                : `${settings.storeName} — Refer & Earn ₹${settings.referralRewardInr ?? 50}`}
+            </span>
             <span>•</span>
-            <span>Brand Store 10% Off Limited Time</span>
+            <span>
+              {activePromoPct > 0
+                ? `${settings.storeName} ${activePromoPct}% Off Limited Time`
+                : `${settings.storeName} — Refer & Earn ₹${settings.referralRewardInr ?? 50}`}
+            </span>
             <span>•</span>
-            <span>Brand Store 10% Off Limited Time</span>
+            <span>
+              {`Refer & Earn ₹${settings.referralRewardInr ?? 50} · Review Photo/Video +₹${settings.reviewMediaRewardInr ?? 10}`}
+            </span>
             <span>•</span>
           </div>
         </div>

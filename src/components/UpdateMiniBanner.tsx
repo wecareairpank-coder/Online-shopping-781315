@@ -38,13 +38,13 @@ export function UpdateMiniBanner({
         type="button"
         onClick={() => setMinimized(false)}
         aria-label="Open latest store update"
-        className="fixed bottom-4 left-4 z-40 inline-flex cursor-pointer items-center gap-2 rounded-full bg-[#111827] px-3.5 py-2 text-xs font-bold text-white shadow-xl ring-1 ring-white/20 transition-transform hover:scale-105 print:hidden dark:bg-[#1B9E00]"
+        className="fixed bottom-3 left-3 z-30 inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#111827] px-3 py-1.5 text-[11px] font-bold text-white shadow-lg ring-1 ring-white/20 transition-transform hover:scale-105 print:hidden dark:bg-[#1B9E00]"
       >
-        <span className="relative flex h-2.5 w-2.5">
+        <span className="relative flex h-2 w-2">
           <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-yellow-300 opacity-75" />
-          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-yellow-300" />
+          <span className="relative inline-flex h-2 w-2 rounded-full bg-yellow-300" />
         </span>
-        <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+        <Bell className="h-3 w-3" aria-hidden="true" />
         <span>New Update</span>
       </button>
     );

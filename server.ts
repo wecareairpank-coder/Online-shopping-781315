@@ -289,6 +289,20 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
 
   const imageUrl = images[0];
 
+  const rawVideoUrl = typeof p.videoUrl === 'string' ? p.videoUrl.trim() : '';
+  let videoUrl: string | undefined;
+  if (rawVideoUrl) {
+    if (
+      (rawVideoUrl.startsWith('data:video/') && rawVideoUrl.length <= 750_000) ||
+      rawVideoUrl.startsWith('https://') ||
+      rawVideoUrl.startsWith('http://')
+    ) {
+      videoUrl = rawVideoUrl;
+    } else {
+      throw new Error('Video URL must be a valid https:// link or a short uploaded video clip.');
+    }
+  }
+
   const rawSpecs = Array.isArray(p.specs) ? p.specs : [];
   const specs = rawSpecs
     .map((s) => {
@@ -318,6 +332,7 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
     specs,
     imageUrl,
     images,
+    videoUrl,
     imageAlt: name,
     availability,
     stockQuantity,

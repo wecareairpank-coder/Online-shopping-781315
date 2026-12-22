@@ -16,6 +16,7 @@
         "sizes": { "type": "array" },
         "imageUrl": { "type": "string", "maxLength": 400000 },
         "images": { "type": "array" },
+        "videoUrl": { "type": "string", "maxLength": 750000 },
         "imageAlt": { "type": "string", "maxLength": 200 },
         "availability": { "type": "string", "enum": ["In Stock", "Limited Run"] },
         "stockQuantity": { "type": "number" },

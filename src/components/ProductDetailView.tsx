@@ -6,6 +6,7 @@ import {
   Maximize2,
   Minus,
   Package,
+  Play,
   Plus,
   Share2,
   ShieldCheck,
@@ -19,6 +20,11 @@ import { getDiscountPercent, getProductGallery, getUnitPrice } from '../catalog/
 import { CurrencyCode, Product, ProductReview, ProductStats, WalletRecord } from '../types';
 import { formatVariantWithSize, getProductSizes } from '../utils/sizeHelpers';
 import { getMaxSelectableQuantity, isLowStock, isOutOfStock } from '../utils/stockHelpers';
+import {
+  getGoogleDriveVideoEmbedUrl,
+  getVideoSourceType,
+  getYouTubeEmbedUrl,
+} from '../utils/videoHelpers';
 import { PhotoLightbox } from './PhotoLightbox';
 import { ProductCard } from './ProductCard';
 import { ProductReviewsSection } from './ProductReviewsSection';
@@ -76,6 +82,7 @@ export function ProductDetailView({
   const [quantity, setQuantity] = useState(1);
   const [activeImgIdx, setActiveImgIdx] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
+  const [showingVideo, setShowingVideo] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const touchStartX = useRef<number | null>(null);
 
@@ -85,6 +92,7 @@ export function ProductDetailView({
     setQuantity(1);
     setActiveImgIdx(0);
     setImgFailed(false);
+    setShowingVideo(false);
     setLightboxOpen(false);
   }, [product.id, product.variants, availableSizes]);
 
@@ -102,6 +110,10 @@ export function ProductDetailView({
     (product.variants[0] || 'Standard').toLowerCase() !== 'standard';
   const unitPrice = getUnitPrice(product, activeVariant);
   const gallery = getProductGallery(product);
+  const videoType = getVideoSourceType(product.videoUrl);
+  const youtubeEmbed = videoType === 'youtube' ? getYouTubeEmbedUrl(product.videoUrl) : null;
+  const driveEmbed = videoType === 'drive' ? getGoogleDriveVideoEmbedUrl(product.videoUrl) : null;
+  const hasVideo = Boolean(videoType && product.videoUrl);
   const safeIdx = activeImgIdx < gallery.length ? activeImgIdx : 0;
   const activeImage = gallery[safeIdx];
   const showGiftCardGraphic = Boolean(product.isDigital && (!activeImage || imgFailed));
@@ -158,29 +170,69 @@ export function ProductDetailView({
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
           >
-            {activeImage && !imgFailed ? (
-              <button
-                type="button"
-                onClick={() => setLightboxOpen(true)}
-                aria-label="Open full-screen photo viewer"
-                className="group relative flex aspect-square max-h-[480px] w-full cursor-zoom-in items-center justify-center bg-slate-100 sm:aspect-[4/3] dark:bg-[#0D0D0D]"
-              >
-                <img
-                  src={activeImage}
-                  alt={`${product.name} photo ${safeIdx + 1}`}
-                  referrerPolicy="no-referrer"
-                  decoding="async"
-                  fetchPriority="high"
-                  onError={() => setImgFailed(true)}
-                  className="h-full w-full object-contain"
-                />
-                <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-full bg-black/80 px-3 py-1.5 text-[11px] font-semibold text-white ring-1 ring-white/20 backdrop-blur-sm transition-colors group-hover:bg-[#29B6F6] group-hover:text-black">
-                  <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>
-                    {gallery.length > 1 ? `${safeIdx + 1}/${gallery.length} · Tap to zoom` : 'Tap to zoom'}
+            {showingVideo && hasVideo && product.videoUrl ? (
+              <div className="relative flex aspect-square max-h-[480px] w-full items-center justify-center bg-black sm:aspect-[4/3]">
+                {youtubeEmbed ? (
+                  <iframe
+                    src={youtubeEmbed}
+                    title={`${product.name} video`}
+                    className="h-full w-full"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowFullScreen
+                  />
+                ) : driveEmbed ? (
+                  <iframe
+                    src={driveEmbed}
+                    title={`${product.name} video`}
+                    className="h-full w-full"
+                    allow="autoplay; fullscreen"
+                    allowFullScreen
+                  />
+                ) : (
+                  <video
+                    src={product.videoUrl}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    className="h-full w-full object-contain"
+                  />
+                )}
+              </div>
+            ) : activeImage && !imgFailed ? (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setLightboxOpen(true)}
+                  aria-label="Open full-screen photo viewer"
+                  className="group relative flex aspect-square max-h-[480px] w-full cursor-zoom-in items-center justify-center bg-slate-100 sm:aspect-[4/3] dark:bg-[#0D0D0D]"
+                >
+                  <img
+                    src={activeImage}
+                    alt={`${product.name} photo ${safeIdx + 1}`}
+                    referrerPolicy="no-referrer"
+                    decoding="async"
+                    fetchPriority="high"
+                    onError={() => setImgFailed(true)}
+                    className="h-full w-full object-contain"
+                  />
+                  <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-full bg-black/80 px-3 py-1.5 text-[11px] font-semibold text-white ring-1 ring-white/20 backdrop-blur-sm transition-colors group-hover:bg-[#29B6F6] group-hover:text-black">
+                    <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>
+                      {gallery.length > 1 ? `${safeIdx + 1}/${gallery.length} · Tap to zoom` : 'Tap to zoom'}
+                    </span>
                   </span>
-                </span>
-              </button>
+                </button>
+                {hasVideo && (
+                  <button
+                    type="button"
+                    onClick={() => setShowingVideo(true)}
+                    className="absolute bottom-3 left-3 inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#E51926] px-3.5 py-1.5 text-[11px] font-bold text-white shadow-lg ring-1 ring-white/25 transition-colors hover:bg-[#C91420]"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    <span>Watch Video</span>
+                  </button>
+                )}
+              </div>
             ) : showGiftCardGraphic ? (
               <div className="flex aspect-[4/3] w-full items-center justify-center bg-gradient-to-br from-[#0F172A] via-[#111827] to-black p-8 md:min-h-[420px]">
                 <div className="flex aspect-[1.6/1] w-full max-w-[300px] flex-col justify-between rounded-2xl bg-[#18181B] p-6 text-white shadow-xl ring-1 ring-[#29B6F6]/40">
@@ -203,7 +255,7 @@ export function ProductDetailView({
               </div>
             )}
 
-            {gallery.length > 1 && (
+            {gallery.length > 1 && !showingVideo && (
               <>
                 <button
                   type="button"
@@ -225,15 +277,16 @@ export function ProductDetailView({
             )}
           </div>
 
-          {gallery.length > 1 && (
+          {(gallery.length > 1 || hasVideo) && (
             <div className="flex items-center gap-2.5 overflow-x-auto border-t border-slate-200 bg-white px-4 py-3 dark:border-white/10 dark:bg-[#121212]">
               {gallery.map((src, idx) => {
-                const active = idx === safeIdx;
+                const active = !showingVideo && idx === safeIdx;
                 return (
                   <button
                     key={`${src}-${idx}`}
                     type="button"
                     onClick={() => {
+                      setShowingVideo(false);
                       setImgFailed(false);
                       setActiveImgIdx(idx);
                     }}
@@ -253,6 +306,21 @@ export function ProductDetailView({
                   </button>
                 );
               })}
+              {hasVideo && (
+                <button
+                  type="button"
+                  onClick={() => setShowingVideo(true)}
+                  aria-label="Play product video"
+                  className={`flex h-16 w-20 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg bg-slate-900 text-white transition-all ${
+                    showingVideo
+                      ? 'opacity-100 ring-2 ring-[#E51926]'
+                      : 'opacity-85 hover:opacity-100'
+                  }`}
+                >
+                  <Play className="h-5 w-5 fill-current text-[#E51926]" aria-hidden="true" />
+                  <span className="text-[10px] font-bold uppercase tracking-wide">Video</span>
+                </button>
+              )}
             </div>
           )}
         </div>
