@@ -1,4 +1,4 @@
-import { Heart, LogOut, Menu, Moon, ShieldCheck, ShoppingBag, Sun, X } from 'lucide-react';
+import { Bell, BellOff, Heart, LogOut, Menu, Moon, ShieldCheck, ShoppingBag, Sun, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { User } from '../lib/firebase';
 
@@ -14,7 +14,9 @@ interface HeaderProps {
   currentUser: User | null;
   isAdmin: boolean;
   authLoading: boolean;
+  alertsEnabled: boolean;
   onToggleTheme: () => void;
+  onToggleAlerts: () => void;
   onNavigate: (view: AppView, sectionId?: string) => void;
   onOpenBag: () => void;
   onOpenWishlist: () => void;
@@ -55,7 +57,9 @@ export function Header({
   currentUser,
   isAdmin,
   authLoading,
+  alertsEnabled,
   onToggleTheme,
+  onToggleAlerts,
   onNavigate,
   onOpenBag,
   onOpenWishlist,
@@ -273,6 +277,24 @@ export function Header({
               <span className="hidden sm:inline">{authLoading ? 'Signing in...' : 'Sign in'}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={onToggleAlerts}
+            aria-label={alertsEnabled ? 'Mute new product notifications' : 'Enable new product notifications'}
+            title={alertsEnabled ? 'New product alerts ON' : 'Enable new product alerts & sound'}
+            className={`relative inline-flex min-h-[38px] w-[38px] shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0284C7] ${
+              alertsEnabled
+                ? 'border-emerald-300 bg-emerald-50 text-[#1B9E00] dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300'
+                : 'border-slate-200 bg-slate-100 text-slate-600 hover:text-[#111827] dark:border-white/20 dark:bg-white/10 dark:text-neutral-300 dark:hover:text-white'
+            }`}
+          >
+            {alertsEnabled ? (
+              <Bell className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <BellOff className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
 
           <button
             type="button"

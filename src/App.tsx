@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   ArrowUpDown,
+  Bell,
   Check,
   CheckCircle2,
   Copy,
@@ -14,6 +15,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Truck,
+  X,
 } from 'lucide-react';
 import { AdminPanel } from './components/AdminPanel';
 import { CartDrawer } from './components/CartDrawer';
@@ -43,12 +45,12 @@ import {
   type User,
 } from './lib/firebase';
 import {
-  fetchCloudCatalog,
   fetchCloudOrders,
   fetchCloudProductStats,
   fetchCloudSettings,
   fetchCloudWishlist,
   saveCloudOrder,
+  subscribeCloudProducts,
   toggleCloudProductLike,
   toggleCloudWishlist,
 } from './lib/firestoreStore';
@@ -64,6 +66,13 @@ import {
   StoreSettings,
 } from './types';
 import { buildProductShareUrl } from './utils/orderHelpers';
+import {
+  getNotificationPermission,
+  playNotificationChime,
+  requestProductAlertPermission,
+  showNewProductNotification,
+  unlockNotificationAudio,
+} from './utils/productAlerts';
 import { getProductSizes } from './utils/sizeHelpers';
 import { getMaxSelectableQuantity, isOutOfStock } from './utils/stockHelpers';
 
@@ -77,6 +86,7 @@ const WISHLIST_STORAGE_KEY = 'brand_store_wishlist_v1';
 const LIKES_STORAGE_KEY = 'brand_store_likes_v1';
 const STATS_STORAGE_KEY = 'brand_store_stats_v1';
 const REVIEWS_STORAGE_KEY = 'brand_store_reviews_v1';
+const ALERTS_STORAGE_KEY = 'brand_store_alerts_v1';
 
 const CATEGORIES: ProductCategory[] = [
   'All',
@@ -152,6 +162,22 @@ export default function App() {
   const [posterImgFailed, setPosterImgFailed] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(auth.currentUser);
   const [authLoading, setAuthLoading] = useState(false);
+  const [authPromptOpen, setAuthPromptOpen] = useState(false);
+  const [pendingAction, setPendingAction] = useState<
+    | { type: 'buyNow'; product: Product; variant?: string; quantity: number }
+    | { type: 'checkout' }
+    | null
+  >(null);
+  const [alertsEnabled, setAlertsEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(ALERTS_STORAGE_KEY);
+      if (saved !== null) return saved === 'true';
+    } catch {
+      // ignore storage errors
+    }
+    return getNotificationPermission() === 'granted';
+  });
+  const [newProductAlert, setNewProductAlert] = useState<Product | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
       const saved = localStorage.getItem(THEME_STORAGE_KEY);
@@ -165,6 +191,9 @@ export default function App() {
   const catalogRef = useRef(catalog);
   const viewRef = useRef(view);
   const selectedProductRef = useRef(selectedProduct);
+  const alertsEnabledRef = useRef(alertsEnabled);
+  const settingsRef = useRef(settings);
+  const currencyRef = useRef(currency);
   const closingBagFromPopRef = useRef(false);
   const handledDeepLinkRef = useRef(false);
 
@@ -202,6 +231,23 @@ export default function App() {
   useEffect(() => {
     selectedProductRef.current = selectedProduct;
   }, [selectedProduct]);
+
+  useEffect(() => {
+    alertsEnabledRef.current = alertsEnabled;
+    try {
+      localStorage.setItem(ALERTS_STORAGE_KEY, String(alertsEnabled));
+    } catch {
+      // ignore storage errors
+    }
+  }, [alertsEnabled]);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  useEffect(() => {
+    currencyRef.current = currency;
+  }, [currency]);
 
   // Sync browser/mobile hardware Back button with app views
   useEffect(() => {
@@ -329,11 +375,20 @@ export default function App() {
       .catch(() => {
         applyLocalFallback();
       });
-    // Boot Firebase connectivity check & pull live cloud catalog / settings / stats
+    // Boot Firebase connectivity check & subscribe to live cloud products
     void testConnection();
-    fetchCloudCatalog().then((cloudProducts) => {
-      if (active && cloudProducts && cloudProducts.length > 0) {
+    const unsubProducts = subscribeCloudProducts((cloudProducts, newlyAdded) => {
+      if (!active) return;
+      if (cloudProducts.length > 0) {
         setCatalog(hydrateProductImages(cloudProducts));
+      }
+      if (newlyAdded.length > 0) {
+        const newest = hydrateProductImages([newlyAdded[0]])[0];
+        setNewProductAlert(newest);
+        if (alertsEnabledRef.current) {
+          playNotificationChime();
+          void showNewProductNotification(newest, settingsRef.current.storeName, currencyRef.current);
+        }
       }
     });
     fetchCloudSettings().then((cloudSettings) => {
@@ -391,6 +446,7 @@ export default function App() {
 
     return () => {
       active = false;
+      unsubProducts();
       unsubAuth();
     };
   }, []);
@@ -743,16 +799,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleBuyNow = (product: Product, variant?: string, quantity = 1) => {
-    if (isOutOfStock(product)) {
-      setToast({ text: `"${product.name}" is currently out of stock` });
-      return;
-    }
-    if (!variant && getProductSizes(product).length > 0) {
-      handleOpenProduct(product);
-      setToast({ text: 'Please select your size first' });
-      return;
-    }
+  const completeBuyNow = (product: Product, variant?: string, quantity = 1) => {
     const maxAllowed = getMaxSelectableQuantity(product);
     const chosenVariant = variant || product.variants[0];
     setCart((prev) => {
@@ -772,6 +819,25 @@ export default function App() {
     setView('checkout');
     window.history.pushState({ view: 'checkout', productId: null }, '');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleBuyNow = (product: Product, variant?: string, quantity = 1) => {
+    if (isOutOfStock(product)) {
+      setToast({ text: `"${product.name}" is currently out of stock` });
+      return;
+    }
+    if (!variant && getProductSizes(product).length > 0) {
+      handleOpenProduct(product);
+      setToast({ text: 'Please select your size first' });
+      return;
+    }
+    // Customers can browse freely, and sign in with Google when clicking Buy Now
+    if (!firebaseUser) {
+      setPendingAction({ type: 'buyNow', product, variant, quantity });
+      setAuthPromptOpen(true);
+      return;
+    }
+    completeBuyNow(product, variant, quantity);
   };
 
   const handleOrderUpdated = (updated: OrderRecord) => {
@@ -855,11 +921,22 @@ export default function App() {
 
   const handleGoogleSignIn = async () => {
     if (authLoading) return;
+    unlockNotificationAudio();
     setAuthLoading(true);
     try {
       const user = await signInWithGoogle();
       if (user) {
         setFirebaseUser(user);
+        setAuthPromptOpen(false);
+        const action = pendingAction;
+        setPendingAction(null);
+        if (action?.type === 'buyNow') {
+          completeBuyNow(action.product, action.variant, action.quantity);
+        } else if (action?.type === 'checkout') {
+          setView('checkout');
+          window.history.pushState({ view: 'checkout', productId: null }, '');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
         setToast({
           text: isVerifiedAdminEmail(user)
             ? `Signed in as Admin (${user.email})`
@@ -878,6 +955,24 @@ export default function App() {
       }
     } finally {
       setAuthLoading(false);
+    }
+  };
+
+  const handleToggleAlerts = async () => {
+    if (alertsEnabled) {
+      setAlertsEnabled(false);
+      setToast({ text: 'New product alerts muted' });
+      return;
+    }
+    const perm = await requestProductAlertPermission();
+    setAlertsEnabled(true);
+    playNotificationChime();
+    if (perm === 'granted') {
+      setToast({ text: 'New product alerts & sound enabled!' });
+    } else if (perm === 'denied') {
+      setToast({ text: 'Browser notification blocked — in-app alert & sound enabled!' });
+    } else {
+      setToast({ text: 'In-app alert & sound enabled!' });
     }
   };
 
@@ -907,7 +1002,9 @@ export default function App() {
         currentUser={firebaseUser}
         isAdmin={isAdmin}
         authLoading={authLoading}
+        alertsEnabled={alertsEnabled}
         onToggleTheme={toggleTheme}
+        onToggleAlerts={handleToggleAlerts}
         onNavigate={handleNavigate}
         onOpenBag={openBagDrawer}
         onOpenWishlist={() => setWishlistOpen(true)}
@@ -1026,6 +1123,8 @@ export default function App() {
             onClearPromo={() => setAppliedPromo('')}
             onBackToStore={() => handleNavigate('store', 'collection')}
             onOrderComplete={handleOrderComplete}
+            defaultName={firebaseUser?.displayName || ''}
+            defaultEmail={firebaseUser?.email || ''}
           />
         ) : view === 'product' && selectedProduct ? (
           <ProductDetailView
@@ -1451,6 +1550,11 @@ export default function App() {
         onRemoveItem={handleRemoveItem}
         onProceedToCheckout={() => {
           closeBagDrawer(true);
+          if (!firebaseUser) {
+            setPendingAction({ type: 'checkout' });
+            setAuthPromptOpen(true);
+            return;
+          }
           setView('checkout');
           window.history.pushState({ view: 'checkout', productId: null }, '');
           window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1481,6 +1585,121 @@ export default function App() {
       />
 
       <OfflineIndicator />
+
+      {/* Google Sign-In Required Modal (triggered only when clicking Buy Now / Checkout) */}
+      {authPromptOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Sign in with Google to continue your order"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-[2px]"
+          onClick={() => {
+            setAuthPromptOpen(false);
+            setPendingAction(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-white p-6 text-center shadow-2xl ring-1 ring-slate-200 dark:bg-[#141414] dark:ring-white/15"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-sky-50 text-[#0284C7] dark:bg-sky-500/15 dark:text-[#29B6F6]">
+              <svg className="h-6 w-6" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
+                />
+              </svg>
+            </div>
+            <h2 className="mt-4 font-display text-lg font-bold text-[#111827] dark:text-white">
+              Sign in to Buy
+            </h2>
+            <p className="mt-1.5 text-sm text-slate-600 dark:text-neutral-300">
+              Please sign in with Google to continue your order and track delivery updates.
+            </p>
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={authLoading}
+              className="mt-5 flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#1B9E00] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#158000] disabled:opacity-60"
+            >
+              {authLoading ? 'Signing in...' : 'Continue with Google'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthPromptOpen(false);
+                setPendingAction(null);
+              }}
+              className="mt-2 flex min-h-[40px] w-full cursor-pointer items-center justify-center rounded-full text-xs font-semibold text-slate-500 hover:text-[#111827] dark:text-neutral-400 dark:hover:text-white"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Real-time New Product Arrival Banner */}
+      {newProductAlert && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-20 right-4 left-4 z-50 mx-auto flex max-w-md items-center gap-3 rounded-2xl bg-white p-3 shadow-2xl ring-2 ring-emerald-500/60 sm:left-auto dark:bg-[#121A14] dark:ring-emerald-500/50"
+        >
+          {newProductAlert.imageUrl ? (
+            <img
+              src={newProductAlert.imageUrl}
+              alt={newProductAlert.name}
+              className="h-12 w-12 shrink-0 rounded-xl object-cover ring-1 ring-slate-200 dark:ring-white/10"
+            />
+          ) : (
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-[#1B9E00] dark:bg-emerald-500/20 dark:text-emerald-300">
+              <Bell className="h-5 w-5" aria-hidden="true" />
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-bold uppercase tracking-wide text-[#1B9E00] dark:text-emerald-400">
+              New Product Arrived!
+            </p>
+            <p className="truncate text-sm font-semibold text-[#111827] dark:text-white">
+              {newProductAlert.name}
+            </p>
+            <p className="font-mono text-xs text-slate-600 dark:text-neutral-300">
+              {formatMoney(newProductAlert.priceInr, currency)}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const prod = newProductAlert;
+              setNewProductAlert(null);
+              handleOpenProduct(prod);
+            }}
+            className="shrink-0 cursor-pointer rounded-full bg-[#1B9E00] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#158000]"
+          >
+            View
+          </button>
+          <button
+            type="button"
+            onClick={() => setNewProductAlert(null)}
+            aria-label="Dismiss new product notification"
+            className="shrink-0 cursor-pointer rounded-full p-1 text-slate-400 hover:bg-slate-100 hover:text-[#111827] dark:hover:bg-white/10 dark:hover:text-white"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       {toast && (
         <div

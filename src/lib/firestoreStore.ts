@@ -4,6 +4,7 @@ import {
   doc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   setDoc,
@@ -91,6 +92,55 @@ export async function fetchCloudCatalog(): Promise<Product[] | null> {
     logFirestoreWarning(err, OperationType.LIST, 'products');
     return null;
   }
+}
+
+/**
+ * Subscribe to live product changes in Firestore.
+ * First snapshot only seeds the current list; subsequent added documents are reported in `newlyAdded`.
+ */
+export function subscribeCloudProducts(
+  onUpdate: (products: Product[], newlyAdded: Product[]) => void
+): () => void {
+  let initialized = false;
+  const seenIds = new Set<string>();
+  const q = query(collection(db, 'products'), limit(100));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: Product[] = [];
+      snap.forEach((docSnap) => {
+        const data = docSnap.data() as Product;
+        if (data && data.id && data.name) {
+          list.push(data);
+        }
+      });
+
+      if (!initialized) {
+        for (const p of list) seenIds.add(p.id);
+        initialized = true;
+        if (list.length > 0) {
+          onUpdate(list, []);
+        }
+        return;
+      }
+
+      const newlyAdded: Product[] = [];
+      for (const change of snap.docChanges()) {
+        if (change.type === 'added') {
+          const data = change.doc.data() as Product;
+          if (data && data.id && data.name && !seenIds.has(data.id)) {
+            newlyAdded.push(data);
+          }
+        }
+      }
+      for (const p of list) seenIds.add(p.id);
+      onUpdate(list, newlyAdded);
+    },
+    (err) => {
+      logFirestoreWarning(err, OperationType.LIST, 'products');
+    }
+  );
 }
 
 export async function fetchCloudSettings(): Promise<Partial<StoreSettings> | null> {

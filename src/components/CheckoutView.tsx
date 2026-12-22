@@ -1,10 +1,13 @@
 import { FormEvent, useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   Banknote,
   Building2,
+  Check,
   CreditCard,
   Lock,
+  MapPin,
   ShieldCheck,
   Smartphone,
   Tag,
@@ -49,6 +52,8 @@ interface CheckoutViewProps {
   onClearPromo: () => void;
   onBackToStore: () => void;
   onOrderComplete: (order: OrderRecord) => void;
+  defaultName?: string;
+  defaultEmail?: string;
 }
 
 const INDIAN_STATES = [
@@ -89,15 +94,18 @@ export function CheckoutView({
   onClearPromo,
   onBackToStore,
   onOrderComplete,
+  defaultName = '',
+  defaultEmail = '',
 }: CheckoutViewProps) {
   const activeMethods = PAYMENT_METHOD_META.filter((m) =>
     settings.enabledPaymentMethods.includes(m.id)
   );
   const availableMethods = activeMethods.length > 0 ? activeMethods : PAYMENT_METHOD_META;
 
+  const [step, setStep] = useState<1 | 2>(1);
   const [customer, setCustomer] = useState<CustomerDetails>({
-    fullName: '',
-    email: '',
+    fullName: defaultName,
+    email: defaultEmail,
     phone: '',
     country: country || 'IN',
     address: '',
@@ -114,6 +122,14 @@ export function CheckoutView({
   const [config, setConfig] = useState<RazorpayConfigStatus>({ mode: 'preview', keyId: null });
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
   const [previewMethod, setPreviewMethod] = useState<RazorpayMethod>(availableMethods[0].id);
+
+  useEffect(() => {
+    setCustomer((prev) => ({
+      ...prev,
+      fullName: prev.fullName || defaultName,
+      email: prev.email || defaultEmail,
+    }));
+  }, [defaultName, defaultEmail]);
 
   useEffect(() => {
     setCustomer((prev) => {
@@ -278,6 +294,17 @@ export function CheckoutView({
     onOrderComplete(order);
   };
 
+  const handleNextStep = () => {
+    setErrorMsg(null);
+    const validationError = validateForm();
+    if (validationError) {
+      setErrorMsg(validationError);
+      return;
+    }
+    setStep(2);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -285,6 +312,13 @@ export function CheckoutView({
     const validationError = validateForm();
     if (validationError) {
       setErrorMsg(validationError);
+      setStep(1);
+      return;
+    }
+
+    if (step === 1) {
+      setStep(2);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
@@ -437,11 +471,60 @@ export function CheckoutView({
         </span>
       </div>
 
-      <form onSubmit={handleSubmit} className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-12" noValidate>
+      {/* 2-Step Checkout Progress */}
+      <div className="mt-6 flex items-center gap-3">
+        <button
+          type="button"
+          onClick={() => {
+            setErrorMsg(null);
+            setStep(1);
+          }}
+          className={`flex flex-1 cursor-pointer items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-xs font-semibold transition-colors sm:text-sm ${
+            step === 1
+              ? 'bg-sky-50 text-[#0284C7] ring-2 ring-[#0284C7] dark:bg-[#0A161D] dark:text-[#29B6F6] dark:ring-[#29B6F6]'
+              : 'bg-emerald-50 text-[#15803D] ring-1 ring-emerald-200 dark:bg-[#072111] dark:text-emerald-300 dark:ring-emerald-500/35'
+          }`}
+        >
+          <span
+            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+              step === 1
+                ? 'bg-[#0284C7] text-white dark:bg-[#29B6F6] dark:text-black'
+                : 'bg-[#1B9E00] text-white'
+            }`}
+          >
+            {step > 1 ? <Check className="h-3.5 w-3.5" /> : '1'}
+          </span>
+          <span className="truncate">Full Address</span>
+        </button>
+
+        <div className="h-0.5 w-5 shrink-0 rounded bg-slate-200 sm:w-8 dark:bg-white/15" aria-hidden="true" />
+
+        <div
+          className={`flex flex-1 items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-xs font-semibold transition-colors sm:text-sm ${
+            step === 2
+              ? 'bg-sky-50 text-[#0284C7] ring-2 ring-[#0284C7] dark:bg-[#0A161D] dark:text-[#29B6F6] dark:ring-[#29B6F6]'
+              : 'bg-slate-100 text-slate-500 ring-1 ring-slate-200 dark:bg-white/5 dark:text-neutral-400 dark:ring-white/10'
+          }`}
+        >
+          <span
+            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+              step === 2
+                ? 'bg-[#0284C7] text-white dark:bg-[#29B6F6] dark:text-black'
+                : 'bg-slate-300 text-slate-700 dark:bg-white/15 dark:text-neutral-300'
+            }`}
+          >
+            2
+          </span>
+          <span className="truncate">Payment / COD</span>
+        </div>
+      </div>
+
+      <form onSubmit={handleSubmit} className="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-12" noValidate>
         <div className="space-y-6 lg:col-span-7">
+          {step === 1 && (
           <div className="rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200 sm:p-7 dark:bg-[#121212] dark:shadow-none dark:ring-white/12">
             <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
-              {totals.allDigital ? 'Recipient Details' : 'Shipping Details'}
+              {totals.allDigital ? 'Step 1: Recipient Details' : 'Step 1: Full Delivery Address'}
             </h2>
             <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2">
@@ -616,17 +699,75 @@ export function CheckoutView({
                 </>
               )}
             </div>
-          </div>
 
-          <div className="rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200 sm:p-7 dark:bg-[#121212] dark:shadow-none dark:ring-white/12">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
-                Payment Method
-              </h2>
-              <span className="text-xs font-medium text-slate-500 dark:text-neutral-400">
-                {codAllowed ? 'Online or Cash on Delivery' : 'Razorpay prepaid'}
-              </span>
-            </div>
+            {errorMsg && step === 1 && (
+              <p
+                role="alert"
+                className="mt-4 rounded-lg bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 ring-1 ring-red-200 dark:bg-[#260B0D] dark:text-red-300 dark:ring-red-500/35"
+              >
+                {errorMsg}
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={handleNextStep}
+              className="mt-6 flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#1B9E00] px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-[#158000]"
+            >
+              <span>Next: Select Payment Method</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+          )}
+
+          {step === 2 && (
+            <>
+              {/* Saved Address Summary with Edit option */}
+              <div className="flex items-start justify-between gap-4 rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200 sm:p-5 dark:bg-[#121212] dark:ring-white/12">
+                <div className="flex min-w-0 items-start gap-3">
+                  <MapPin className="mt-0.5 h-5 w-5 shrink-0 text-[#1B9E00]" aria-hidden="true" />
+                  <div className="min-w-0 text-xs sm:text-sm">
+                    <p className="font-bold text-[#111827] dark:text-white">
+                      {customer.fullName}
+                      <span className="ml-2 font-mono text-xs font-normal text-slate-500 dark:text-neutral-400">
+                        {customer.phone}
+                      </span>
+                    </p>
+                    <p className="mt-0.5 text-slate-600 dark:text-neutral-300">
+                      {totals.allDigital
+                        ? customer.email
+                        : [
+                            customer.address,
+                            customer.landmark,
+                            `${customer.city}, ${customer.state} - ${customer.pincode}`,
+                            activeCountryMeta.name,
+                          ]
+                            .filter(Boolean)
+                            .join(', ')}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setStep(1);
+                  }}
+                  className="shrink-0 cursor-pointer rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-[#0284C7] hover:bg-sky-50 dark:border-white/15 dark:text-[#29B6F6] dark:hover:bg-white/10"
+                >
+                  Edit
+                </button>
+              </div>
+
+              <div className="rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200 sm:p-7 dark:bg-[#121212] dark:shadow-none dark:ring-white/12">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
+                    Step 2: Choose Payment Method
+                  </h2>
+                  <span className="text-xs font-medium text-slate-500 dark:text-neutral-400">
+                    {codAllowed ? 'Online or Cash on Delivery' : 'Razorpay prepaid'}
+                  </span>
+                </div>
 
             <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {availableMethods.map((m) => {
@@ -710,6 +851,8 @@ export function CheckoutView({
               )}
             </div>
           </div>
+            </>
+          )}
         </div>
 
         {/* Right: Order Summary with Promo Code */}
@@ -857,20 +1000,44 @@ export function CheckoutView({
               </p>
             )}
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="mt-5 flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#1B9E00] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#158000] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {isCod ? <Banknote className="h-4 w-4" aria-hidden="true" /> : <ShieldCheck className="h-4 w-4" aria-hidden="true" />}
-              <span>
-                {submitting
-                  ? 'Please wait...'
-                  : isCod
-                    ? `Place COD Order (${formatMoney(totals.totalInr, currency)})`
-                    : `Pay ${formatMoney(totals.totalInr, currency)} with Razorpay`}
-              </span>
-            </button>
+            {step === 1 ? (
+              <button
+                type="button"
+                onClick={handleNextStep}
+                className="mt-5 flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#1B9E00] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#158000]"
+              >
+                <span>Next: Payment Method</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            ) : (
+              <div className="mt-5 space-y-2.5">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#1B9E00] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#158000] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {isCod ? <Banknote className="h-4 w-4" aria-hidden="true" /> : <ShieldCheck className="h-4 w-4" aria-hidden="true" />}
+                  <span>
+                    {submitting
+                      ? 'Please wait...'
+                      : isCod
+                        ? `Confirm COD Order (${formatMoney(totals.totalInr, currency)})`
+                        : `Pay ${formatMoney(totals.totalInr, currency)} with Razorpay`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setStep(1);
+                  }}
+                  className="flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-full text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-[#111827] dark:text-neutral-300 dark:hover:bg-white/10 dark:hover:text-white"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Back to Address</span>
+                </button>
+              </div>
+            )}
 
             <p className="mt-3 text-center text-[11px] text-slate-500 dark:text-neutral-400">
               {isCod
