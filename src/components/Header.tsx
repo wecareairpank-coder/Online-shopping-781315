@@ -1,5 +1,6 @@
-import { Heart, Menu, Moon, ShoppingBag, Sun, X } from 'lucide-react';
-import { useState } from 'react';
+import { Heart, LogOut, Menu, Moon, ShieldCheck, ShoppingBag, Sun, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import type { User } from '../lib/firebase';
 
 export type AppView = 'store' | 'product' | 'checkout' | 'orders' | 'admin';
 
@@ -10,10 +11,38 @@ interface HeaderProps {
   wishlistCount: number;
   orderCount: number;
   theme: 'light' | 'dark';
+  currentUser: User | null;
+  isAdmin: boolean;
+  authLoading: boolean;
   onToggleTheme: () => void;
   onNavigate: (view: AppView, sectionId?: string) => void;
   onOpenBag: () => void;
   onOpenWishlist: () => void;
+  onSignIn: () => void;
+  onSignOut: () => void;
+}
+
+function GoogleIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
+      />
+    </svg>
+  );
 }
 
 export function Header({
@@ -23,19 +52,51 @@ export function Header({
   wishlistCount,
   orderCount,
   theme,
+  currentUser,
+  isAdmin,
+  authLoading,
   onToggleTheme,
   onNavigate,
   onOpenBag,
   onOpenWishlist,
+  onSignIn,
+  onSignOut,
 }: HeaderProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const accountRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [currentUser?.photoURL]);
+
+  useEffect(() => {
+    if (!accountOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (accountRef.current && !accountRef.current.contains(e.target as Node)) {
+        setAccountOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAccountOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [accountOpen]);
 
   const handleLink = (view: AppView, sectionId?: string) => {
     setMobileOpen(false);
+    setAccountOpen(false);
     onNavigate(view, sectionId);
   };
 
   const isDark = theme === 'dark';
+  const userInitial = (currentUser?.displayName || currentUser?.email || 'U').trim().charAt(0).toUpperCase();
 
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 text-[#111827] backdrop-blur-sm transition-colors print:hidden dark:border-white/10 dark:bg-black/95 dark:text-white">
@@ -110,19 +171,109 @@ export function Header({
           >
             Support
           </button>
-          <button
-            type="button"
-            onClick={() => handleLink('admin')}
-            className={`shrink-0 cursor-pointer whitespace-nowrap underline-offset-4 transition-colors hover:text-[#111827] hover:underline dark:hover:text-white ${
-              activeView === 'admin' ? 'font-semibold text-[#0284C7] underline dark:text-[#29B6F6]' : ''
-            }`}
-          >
-            Admin
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => handleLink('admin')}
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap underline-offset-4 transition-colors hover:text-[#111827] hover:underline dark:hover:text-white ${
+                activeView === 'admin' ? 'font-semibold text-[#0284C7] underline dark:text-[#29B6F6]' : ''
+              }`}
+            >
+              <ShieldCheck className="h-4 w-4 text-[#1B9E00]" aria-hidden="true" />
+              <span>Admin</span>
+            </button>
+          )}
         </nav>
 
-        {/* Zone 3: Wishlist + Shopping Bag */}
+        {/* Zone 3: Google Account + Wishlist + Shopping Bag */}
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {currentUser ? (
+            <div ref={accountRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setAccountOpen((prev) => !prev)}
+                aria-label="Open account menu"
+                aria-expanded={accountOpen}
+                title={currentUser.displayName || currentUser.email || 'Account'}
+                className="inline-flex h-[38px] w-[38px] shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-slate-300 bg-slate-100 text-xs font-bold text-[#111827] transition-colors hover:border-[#0284C7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0284C7] dark:border-white/25 dark:bg-white/10 dark:text-white"
+              >
+                {currentUser.photoURL && !avatarFailed ? (
+                  <img
+                    src={currentUser.photoURL}
+                    alt={currentUser.displayName || 'Account avatar'}
+                    referrerPolicy="no-referrer"
+                    onError={() => setAvatarFailed(true)}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <span>{userInitial}</span>
+                )}
+              </button>
+
+              {accountOpen && (
+                <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-white p-2 shadow-xl ring-1 ring-slate-200 dark:bg-[#141414] dark:ring-white/15">
+                  <div className="border-b border-slate-100 px-3 py-2.5 dark:border-white/10">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="truncate text-sm font-bold text-[#111827] dark:text-white">
+                        {currentUser.displayName || 'Customer'}
+                      </p>
+                      {isAdmin && (
+                        <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-[#1B9E00] dark:bg-emerald-500/15 dark:text-emerald-300">
+                          Admin
+                        </span>
+                      )}
+                    </div>
+                    <p className="truncate text-xs text-slate-500 dark:text-neutral-400">
+                      {currentUser.email}
+                    </p>
+                  </div>
+                  <div className="mt-1 flex flex-col gap-0.5 text-sm">
+                    <button
+                      type="button"
+                      onClick={() => handleLink('orders')}
+                      className="flex min-h-[40px] w-full cursor-pointer items-center rounded-lg px-3 text-left font-medium text-[#111827] hover:bg-slate-100 dark:text-white dark:hover:bg-white/10"
+                    >
+                      My Orders{orderCount > 0 ? ` (${orderCount})` : ''}
+                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => handleLink('admin')}
+                        className="flex min-h-[40px] w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left font-semibold text-[#1B9E00] hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-500/10"
+                      >
+                        <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                        <span>Admin Panel</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountOpen(false);
+                        onSignOut();
+                      }}
+                      className="flex min-h-[40px] w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
+                    >
+                      <LogOut className="h-4 w-4" aria-hidden="true" />
+                      <span>Sign out</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onSignIn}
+              disabled={authLoading}
+              aria-label="Sign in with Google"
+              title="Sign in with Google"
+              className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#111827] transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0284C7] disabled:opacity-60 sm:px-3 dark:border-white/20 dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
+            >
+              <GoogleIcon className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline">{authLoading ? 'Signing in...' : 'Sign in'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenWishlist}
@@ -183,13 +334,55 @@ export function Header({
             >
               Support
             </button>
-            <button
-              type="button"
-              onClick={() => handleLink('admin')}
-              className="flex min-h-[44px] w-full cursor-pointer items-center rounded-lg px-3 text-left hover:bg-slate-100 dark:hover:bg-white/10"
-            >
-              Admin
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => handleLink('admin')}
+                className="flex min-h-[44px] w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left font-semibold text-[#1B9E00] hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-500/10"
+              >
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                <span>Admin Panel</span>
+              </button>
+            )}
+
+            <div className="mt-2 border-t border-slate-200 pt-2.5 dark:border-white/10">
+              {currentUser ? (
+                <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-white/5">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-[#111827] dark:text-white">
+                      {currentUser.displayName || 'Signed in'}
+                    </p>
+                    <p className="truncate text-xs text-slate-500 dark:text-neutral-400">
+                      {currentUser.email}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileOpen(false);
+                      onSignOut();
+                    }}
+                    className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
+                  >
+                    <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                    Sign out
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onSignIn();
+                  }}
+                  disabled={authLoading}
+                  className="flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-[#111827] transition-colors hover:bg-slate-50 disabled:opacity-60 dark:border-white/20 dark:bg-white/10 dark:text-white"
+                >
+                  <GoogleIcon className="h-4 w-4 shrink-0" />
+                  <span>{authLoading ? 'Signing in...' : 'Sign in with Google'}</span>
+                </button>
+              )}
+            </div>
           </div>
         </nav>
       )}

@@ -11,6 +11,7 @@ import {
   MessageCircle,
   RotateCcw,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Truck,
 } from 'lucide-react';
@@ -32,7 +33,15 @@ import {
   SUPPORTED_CURRENCIES,
 } from './catalog/pricing';
 import { HERO_POSTER, hydrateProductImages, PRODUCTS } from './catalog/products';
-import { auth, onAuthStateChanged, testConnection } from './lib/firebase';
+import {
+  auth,
+  isVerifiedAdminEmail,
+  onAuthStateChanged,
+  signInWithGoogle,
+  signOutFirebase,
+  testConnection,
+  type User,
+} from './lib/firebase';
 import {
   fetchCloudCatalog,
   fetchCloudOrders,
@@ -141,6 +150,8 @@ export default function App() {
   const [toast, setToast] = useState<{ text: string; showBag?: boolean } | null>(null);
   const [highlightedOrder, setHighlightedOrder] = useState<string | null>(null);
   const [posterImgFailed, setPosterImgFailed] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(auth.currentUser);
+  const [authLoading, setAuthLoading] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
       const saved = localStorage.getItem(THEME_STORAGE_KEY);
@@ -350,7 +361,15 @@ export default function App() {
     });
 
     const unsubAuth = onAuthStateChanged(auth, (user) => {
-      if (!active || !user || !user.emailVerified) return;
+      if (!active) return;
+      setFirebaseUser(user);
+      if (!user) {
+        if (viewRef.current === 'admin') {
+          setView('store');
+        }
+        return;
+      }
+      if (!user.emailVerified) return;
       fetchCloudWishlist().then((cloudIds) => {
         if (!active || !cloudIds) return;
         setWishlistIds((prev) => Array.from(new Set([...prev, ...cloudIds])));
@@ -832,6 +851,50 @@ export default function App() {
     setCurrency(meta.currency);
   };
 
+  const isAdmin = isVerifiedAdminEmail(firebaseUser);
+
+  const handleGoogleSignIn = async () => {
+    if (authLoading) return;
+    setAuthLoading(true);
+    try {
+      const user = await signInWithGoogle();
+      if (user) {
+        setFirebaseUser(user);
+        setToast({
+          text: isVerifiedAdminEmail(user)
+            ? `Signed in as Admin (${user.email})`
+            : `Signed in as ${user.displayName || user.email}`,
+        });
+      }
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        setToast({
+          text:
+            code === 'auth/popup-blocked'
+              ? 'Popup blocked by browser. Please allow popups and try again.'
+              : 'Could not sign in with Google. Please try again.',
+        });
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    try {
+      await signOutFirebase();
+      setFirebaseUser(null);
+      if (view === 'admin') {
+        setView('store');
+        window.history.replaceState({ view: 'store', productId: null }, '');
+      }
+      setToast({ text: 'Signed out successfully' });
+    } catch {
+      setToast({ text: 'Could not sign out. Please try again.' });
+    }
+  };
+
   return (
     <div className="flex min-h-screen flex-col bg-[#FAFAFA] text-[#111827] transition-colors dark:bg-black dark:text-white">
       <Header
@@ -841,10 +904,15 @@ export default function App() {
         wishlistCount={wishlistIds.length}
         orderCount={orders.length}
         theme={theme}
+        currentUser={firebaseUser}
+        isAdmin={isAdmin}
+        authLoading={authLoading}
         onToggleTheme={toggleTheme}
         onNavigate={handleNavigate}
         onOpenBag={openBagDrawer}
         onOpenWishlist={() => setWishlistOpen(true)}
+        onSignIn={handleGoogleSignIn}
+        onSignOut={handleGoogleSignOut}
       />
 
       {/* Sleek Worldwide Country & Currency Bar */}
@@ -891,15 +959,60 @@ export default function App() {
 
       <main className="flex-1">
         {view === 'admin' ? (
-          <AdminPanel
-            onCatalogUpdated={(nextProducts, nextSettings) => {
-              setCatalog(nextProducts);
-              setSettings(nextSettings);
-            }}
-            onOrdersUpdated={(nextOrders) => {
-              setOrders(nextOrders);
-            }}
-          />
+          isAdmin ? (
+            <AdminPanel
+              onCatalogUpdated={(nextProducts, nextSettings) => {
+                setCatalog(nextProducts);
+                setSettings(nextSettings);
+              }}
+              onOrdersUpdated={(nextOrders) => {
+                setOrders(nextOrders);
+              }}
+            />
+          ) : (
+            <section className="mx-auto max-w-md px-4 py-16 text-center sm:px-6">
+              <div className="rounded-2xl bg-white p-8 shadow-sm ring-1 ring-slate-200 dark:bg-[#121212] dark:ring-white/12">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-700 dark:bg-white/10 dark:text-white">
+                  <ShieldCheck className="h-6 w-6" aria-hidden="true" />
+                </div>
+                <h1 className="mt-4 font-display text-xl font-bold text-[#111827] dark:text-white">
+                  Owner Access Only
+                </h1>
+                <p className="mt-2 text-sm text-slate-600 dark:text-neutral-400">
+                  {firebaseUser
+                    ? `Signed in as ${firebaseUser.email}. Only the store owner account can open the Admin Panel.`
+                    : 'Sign in with the store owner Google account to access the Admin Panel.'}
+                </p>
+                <div className="mt-6 flex flex-col gap-2.5">
+                  {!firebaseUser ? (
+                    <button
+                      type="button"
+                      onClick={handleGoogleSignIn}
+                      disabled={authLoading}
+                      className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-full bg-[#1B9E00] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#158000] disabled:opacity-60"
+                    >
+                      {authLoading ? 'Signing in...' : 'Sign in with Google'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleGoogleSignOut}
+                      className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-full border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-[#111827] hover:bg-slate-50 dark:border-white/20 dark:bg-white/10 dark:text-white"
+                    >
+                      Switch Google Account
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('store', 'collection')}
+                    className="inline-flex min-h-[42px] w-full cursor-pointer items-center justify-center rounded-full text-sm font-semibold text-slate-600 hover:text-[#111827] dark:text-neutral-300 dark:hover:text-white"
+                  >
+                    Back to Store
+                  </button>
+                </div>
+              </div>
+            </section>
+          )
         ) : view === 'checkout' ? (
           <CheckoutView
             items={cart}
@@ -1309,13 +1422,15 @@ export default function App() {
             >
               Orders
             </button>
-            <button
-              type="button"
-              onClick={() => handleNavigate('admin')}
-              className="cursor-pointer hover:text-[#111827] dark:hover:text-white"
-            >
-              Admin
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => handleNavigate('admin')}
+                className="cursor-pointer hover:text-[#111827] dark:hover:text-white"
+              >
+                Admin
+              </button>
+            )}
             <span>© {new Date().getFullYear()}</span>
           </div>
         </div>
