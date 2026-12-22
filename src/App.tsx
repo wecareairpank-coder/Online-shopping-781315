@@ -67,7 +67,6 @@ import {
 } from './types';
 import { buildProductShareUrl } from './utils/orderHelpers';
 import {
-  getNotificationPermission,
   playNotificationChime,
   requestProductAlertPermission,
   showNewProductNotification,
@@ -86,7 +85,7 @@ const WISHLIST_STORAGE_KEY = 'brand_store_wishlist_v1';
 const LIKES_STORAGE_KEY = 'brand_store_likes_v1';
 const STATS_STORAGE_KEY = 'brand_store_stats_v1';
 const REVIEWS_STORAGE_KEY = 'brand_store_reviews_v1';
-const ALERTS_STORAGE_KEY = 'brand_store_alerts_v1';
+const ALERTS_STORAGE_KEY = 'brand_store_alerts_v2';
 
 const CATEGORIES: ProductCategory[] = [
   'All',
@@ -175,7 +174,7 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
-    return getNotificationPermission() === 'granted';
+    return true;
   });
   const [newProductAlert, setNewProductAlert] = useState<Product | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -248,6 +247,15 @@ export default function App() {
   useEffect(() => {
     currencyRef.current = currency;
   }, [currency]);
+
+  // Silently unlock audio context on first interaction so new-product chimes can play automatically
+  useEffect(() => {
+    const unlock = () => {
+      unlockNotificationAudio();
+    };
+    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+    return () => window.removeEventListener('pointerdown', unlock);
+  }, []);
 
   // Sync browser/mobile hardware Back button with app views
   useEffect(() => {
@@ -992,6 +1000,32 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#FAFAFA] text-[#111827] transition-colors dark:bg-black dark:text-white">
+      {/* Running promotional banner: Yellow background & Green text */}
+      <div
+        className="brand-marquee-wrap overflow-hidden border-b border-yellow-500/40 bg-[#FDE047] py-1.5 text-[#15803D] print:hidden"
+        role="region"
+        aria-label="Store promotion banner"
+      >
+        <div className="brand-marquee-track items-center text-xs font-extrabold uppercase tracking-wider sm:text-[13px]">
+          <div className="flex shrink-0 items-center gap-10 pr-10">
+            <span>Brand Store 10% Off Limited Time</span>
+            <span aria-hidden="true">•</span>
+            <span>Brand Store 10% Off Limited Time</span>
+            <span aria-hidden="true">•</span>
+            <span>Brand Store 10% Off Limited Time</span>
+            <span aria-hidden="true">•</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-10 pr-10" aria-hidden="true">
+            <span>Brand Store 10% Off Limited Time</span>
+            <span>•</span>
+            <span>Brand Store 10% Off Limited Time</span>
+            <span>•</span>
+            <span>Brand Store 10% Off Limited Time</span>
+            <span>•</span>
+          </div>
+        </div>
+      </div>
+
       <Header
         storeName={settings.storeName}
         activeView={view}
