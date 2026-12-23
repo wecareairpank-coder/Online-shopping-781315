@@ -73,6 +73,12 @@ import {
   getYouTubeEmbedUrl,
   isSafeVideoUrl,
 } from '../utils/videoHelpers';
+import {
+  getColorHex,
+  isLightSwatchHex,
+  parseColorVariants,
+  sanitizeVariantImageIndex,
+} from '../utils/variantAndDelivery';
 import { getBankFieldConfig } from '../utils/bankValidation';
 import {
   buildCustomerGmailComposeUrl,
@@ -118,6 +124,7 @@ interface ProductFormState {
   targetMarket: 'india' | 'international' | 'both';
   stockQuantity: string;
   images: string[];
+  variantImageIndex: Record<string, number>;
   videoUrl: string;
   isDigital: boolean;
 }
@@ -135,6 +142,7 @@ const EMPTY_FORM: ProductFormState = {
   targetMarket: 'india',
   stockQuantity: '',
   images: [],
+  variantImageIndex: {},
   videoUrl: '',
   isDigital: false,
 };
@@ -621,6 +629,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       stockQuantity:
         typeof product.stockQuantity === 'number' ? String(product.stockQuantity) : '',
       images: existingImages.slice(0, 5),
+      variantImageIndex:
+        sanitizeVariantImageIndex(
+          product.variantImageIndex as Record<string, unknown> | undefined,
+          product.variants,
+          existingImages.slice(0, 5).length
+        ) || {},
       videoUrl: product.videoUrl || '',
       isDigital: Boolean(product.isDigital),
     });
@@ -766,10 +780,19 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
   };
 
   const handleRemoveImage = (index: number) => {
-    setForm((prev) => ({
-      ...prev,
-      images: prev.images.filter((_, i) => i !== index),
-    }));
+    setForm((prev) => {
+      const nextImages = prev.images.filter((_, i) => i !== index);
+      const nextMap: Record<string, number> = {};
+      for (const [k, v] of Object.entries(prev.variantImageIndex || {})) {
+        if (v === index) continue;
+        nextMap[k] = v > index ? v - 1 : v;
+      }
+      return {
+        ...prev,
+        images: nextImages,
+        variantImageIndex: nextMap,
+      };
+    });
   };
 
   const handleMakePrimary = (index: number) => {
@@ -778,7 +801,13 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       const next = [...prev.images];
       const [chosen] = next.splice(index, 1);
       next.unshift(chosen);
-      return { ...prev, images: next };
+      const nextMap: Record<string, number> = {};
+      for (const [k, v] of Object.entries(prev.variantImageIndex || {})) {
+        if (v === index) nextMap[k] = 0;
+        else if (v < index) nextMap[k] = v + 1;
+        else nextMap[k] = v;
+      }
+      return { ...prev, images: next, variantImageIndex: nextMap };
     });
   };
 
@@ -886,6 +915,11 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         stockQuantity: parsedStock,
         imageUrl: finalImages[0] || undefined,
         images: finalImages,
+        variantImageIndex: sanitizeVariantImageIndex(
+          form.variantImageIndex,
+          variants.length > 0 ? variants : ['Standard'],
+          finalImages.length
+        ),
         videoUrl: (() => {
           const v = form.videoUrl.trim();
           if (!v) return undefined;
@@ -1677,15 +1711,15 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                           <div className="mt-1 flex flex-wrap items-center gap-1">
                             {product.targetMarket === 'india' ? (
                               <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
-                                India Only · COD
+                                India Only · COD · 7d delivery
                               </span>
                             ) : product.targetMarket === 'international' ? (
                               <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
-                                International · Prepaid Only
+                                International · Prepaid · 29d delivery
                               </span>
                             ) : (
                               <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
-                                All Countries · India COD
+                                All Countries · 7d IN / 29d Intl
                               </span>
                             )}
                           </div>
@@ -3184,11 +3218,14 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   onChange={(e) => setForm({ ...form, variantsText: e.target.value })}
                   placeholder={
                     getCategorySizeGroup(form.category)
-                      ? 'Black, White, Navy (or keep Standard)'
-                      : 'Black, Brown, Slate'
+                      ? 'Black, Red, Blue, Green'
+                      : 'Black, Red, Blue, Green'
                   }
                   className="mt-1.5 w-full rounded-lg border border-black/15 bg-white px-3.5 py-2 text-sm text-[#111827] focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#121212] dark:text-white"
                 />
+                <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+                  Write 3–4 colors separated by commas (e.g. Black, Red, Blue, Green), then link each color to its photo below.
+                </p>
               </div>
 
               <div>
@@ -3366,6 +3403,103 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                     ))}
                   </div>
                 )}
+
+                {(() => {
+                  const parsedColors = parseColorVariants(form.variantsText).filter(
+                    (v) => v.toLowerCase() !== 'standard'
+                  );
+                  if (form.images.length === 0 || parsedColors.length === 0) return null;
+                  return (
+                    <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50/60 p-3 dark:border-sky-500/25 dark:bg-sky-500/5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-bold text-[#111827] dark:text-white">
+                            Link Each Color to Its Photo
+                          </p>
+                          <p className="text-[11px] text-neutral-600 dark:text-neutral-400">
+                            When customers tap a color, the matching photo shows automatically.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const autoMap: Record<string, number> = {};
+                            parsedColors.forEach((c, idx) => {
+                              if (idx < form.images.length) autoMap[c] = idx;
+                            });
+                            setForm((prev) => ({ ...prev, variantImageIndex: autoMap }));
+                          }}
+                          className="cursor-pointer rounded-lg bg-[#0284C7] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#0369A1] dark:bg-[#29B6F6] dark:text-black"
+                        >
+                          Auto-Match 1→1
+                        </button>
+                      </div>
+                      <div className="mt-2.5 space-y-2">
+                        {parsedColors.map((colorName) => {
+                          const swatchHex = getColorHex(colorName);
+                          const mappedIdx = form.variantImageIndex[colorName];
+                          return (
+                            <div
+                              key={colorName}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-2 ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/10"
+                            >
+                              <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#111827] dark:text-white">
+                                {swatchHex && (
+                                  <span
+                                    className={`h-3.5 w-3.5 rounded-full ${
+                                      isLightSwatchHex(swatchHex)
+                                        ? 'ring-1 ring-slate-300 dark:ring-white/40'
+                                        : ''
+                                    }`}
+                                    style={{ backgroundColor: swatchHex }}
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span>{colorName}</span>
+                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {form.images.map((imgSrc, imgIdx) => {
+                                  const selected = mappedIdx === imgIdx;
+                                  return (
+                                    <button
+                                      key={`${colorName}-${imgIdx}`}
+                                      type="button"
+                                      onClick={() =>
+                                        setForm((prev) => ({
+                                          ...prev,
+                                          variantImageIndex: {
+                                            ...prev.variantImageIndex,
+                                            [colorName]: imgIdx,
+                                          },
+                                        }))
+                                      }
+                                      title={`Link ${colorName} to Photo ${imgIdx + 1}`}
+                                      className={`relative h-9 w-9 cursor-pointer overflow-hidden rounded-md transition-all ${
+                                        selected
+                                          ? 'ring-2 ring-[#0284C7] dark:ring-[#29B6F6]'
+                                          : 'opacity-55 ring-1 ring-black/10 hover:opacity-100 dark:ring-white/15'
+                                      }`}
+                                    >
+                                      <img
+                                        src={imgSrc}
+                                        alt={`Photo ${imgIdx + 1}`}
+                                        referrerPolicy="no-referrer"
+                                        className="h-full w-full object-cover"
+                                      />
+                                      <span className="absolute bottom-0 right-0 rounded-tl bg-black/75 px-1 text-[8px] font-bold text-white">
+                                        {imgIdx + 1}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Product Video Upload or YouTube / Google Drive / MP4 Link */}

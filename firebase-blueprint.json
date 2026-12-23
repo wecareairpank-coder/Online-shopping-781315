@@ -14,6 +14,7 @@
         "mrpInr": { "type": "number" },
         "variants": { "type": "array" },
         "sizes": { "type": "array" },
+        "variantImageIndex": { "type": "object" },
         "imageUrl": { "type": "string", "maxLength": 400000 },
         "images": { "type": "array" },
         "videoUrl": { "type": "string", "maxLength": 750000 },

@@ -163,12 +163,12 @@ export function PolicyModal({
               </p>
               <ul className="list-disc space-y-1.5 pl-5 text-xs sm:text-sm">
                 <li>
-                  <strong>India (Domestic):</strong> Standard shipping{' '}
+                  <strong>India (Domestic):</strong> Delivered within <strong>7 days</strong>. Standard shipping{' '}
                   {formatInr(settings.flatShippingInr)} — FREE on orders above{' '}
                   {formatInr(settings.freeShippingThresholdInr)}.
                 </li>
                 <li>
-                  <strong>International (Worldwide):</strong> Flat shipping{' '}
+                  <strong>International (Worldwide):</strong> Delivered within <strong>29 days</strong>. Flat shipping{' '}
                   {formatInr(settings.internationalShippingInr)} — FREE on orders above{' '}
                   {formatInr(settings.freeInternationalShippingThresholdInr)}.
                 </li>

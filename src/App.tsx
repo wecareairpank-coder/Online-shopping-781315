@@ -1112,7 +1112,7 @@ export default function App() {
     setToast({ text: `Added ${product.name} to bag`, showBag: true });
   };
 
-  const handleQuickAdd = (product: Product) => {
+  const handleQuickAdd = (product: Product, variant?: string) => {
     if (isOutOfStock(product)) {
       setToast({ text: `"${product.name}" is currently out of stock` });
       return;
@@ -1122,7 +1122,7 @@ export default function App() {
       setToast({ text: 'Please select your size first' });
       return;
     }
-    addToBag(product, product.variants[0], 1);
+    addToBag(product, variant || product.variants[0], 1);
   };
 
   const handleOpenProduct = (product: Product) => {
@@ -1579,6 +1579,7 @@ export default function App() {
             catalog={visibleCatalog}
             storeName={settings.storeName}
             currency={currency}
+            countryCode={country}
             codEnabled={settings.codEnabled && isProductCodEligible(selectedProduct, country)}
             wishlistIds={wishlistIds}
             likedIds={likedIds}
@@ -1839,12 +1840,13 @@ export default function App() {
                       product={product}
                       storeName={settings.storeName}
                       currency={currency}
+                      countryCode={country}
                       isWishlisted={wishlistIds.includes(product.id)}
                       isLiked={likedIds.includes(product.id)}
                       stats={productStatsMap[product.id]}
                       onSelect={handleOpenProduct}
                       onAddToCart={handleQuickAdd}
-                      onBuyNow={(p) => handleBuyNow(p)}
+                      onBuyNow={(p, variant) => handleBuyNow(p, variant)}
                       onShare={handleShareProduct}
                       onToggleWishlist={handleToggleWishlist}
                       onToggleLike={handleToggleLike}
@@ -1874,10 +1876,10 @@ export default function App() {
                 <div className="py-6 md:px-8">
                   <Truck className="h-5 w-5 text-[#0284C7] dark:text-[#29B6F6]" aria-hidden="true" />
                   <h3 className="mt-3 font-display text-base font-semibold text-[#111827] sm:text-lg dark:text-white">
-                    Worldwide Express Dispatch
+                    {country === 'IN' ? '7-Day India Delivery' : '29-Day Global Delivery'}
                   </h3>
                   <p className="mt-1.5 text-xs leading-relaxed text-slate-600 sm:text-sm dark:text-neutral-400">
-                    Shipping to India and international destinations worldwide. Free shipping above {formatMoney(country === 'IN' ? settings.freeShippingThresholdInr : settings.freeInternationalShippingThresholdInr, currency)}.
+                    Indian products deliver within 7 days and international products within 29 days. Free shipping above {formatMoney(country === 'IN' ? settings.freeShippingThresholdInr : settings.freeInternationalShippingThresholdInr, currency)}.
                   </p>
                 </div>
                 <div className="py-6 md:pl-8">

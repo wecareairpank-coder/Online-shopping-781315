@@ -9,6 +9,7 @@ import {
   ShoppingCart,
   Star,
   ThumbsUp,
+  Truck,
   Zap,
 } from 'lucide-react';
 import { formatMoney } from '../catalog/pricing';
@@ -16,18 +17,25 @@ import { getDiscountPercent, getProductGallery } from '../catalog/products';
 import { CurrencyCode, Product, ProductStats } from '../types';
 import { getProductSizes } from '../utils/sizeHelpers';
 import { isLowStock, isOutOfStock } from '../utils/stockHelpers';
+import {
+  getColorHex,
+  getDeliveryEstimate,
+  getVariantImageIndex,
+  isLightSwatchHex,
+} from '../utils/variantAndDelivery';
 import { isSafeVideoUrl } from '../utils/videoHelpers';
 
 interface ProductCardProps {
   product: Product;
   storeName: string;
   currency: CurrencyCode;
+  countryCode?: string;
   isWishlisted?: boolean;
   isLiked?: boolean;
   stats?: ProductStats;
   onSelect: (product: Product) => void;
-  onAddToCart: (product: Product) => void;
-  onBuyNow: (product: Product) => void;
+  onAddToCart: (product: Product, variant?: string) => void;
+  onBuyNow: (product: Product, variant?: string) => void;
   onShare?: (product: Product) => void;
   onToggleWishlist?: (product: Product) => void;
   onToggleLike?: (product: Product) => void;
@@ -37,6 +45,7 @@ export function ProductCard({
   product,
   storeName,
   currency,
+  countryCode = 'IN',
   isWishlisted = false,
   isLiked = false,
   stats,
@@ -49,6 +58,7 @@ export function ProductCard({
 }: ProductCardProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
+  const [selectedColor, setSelectedColor] = useState(product.variants[0] || '');
   const gallery = getProductGallery(product);
   const safeIdx = activeIdx < gallery.length ? activeIdx : 0;
   const primaryImage = gallery[safeIdx] || product.imageUrl;
@@ -63,6 +73,9 @@ export function ProductCard({
   const likeCount = stats?.likeCount || 0;
   const reviewCount = stats?.reviewCount || 0;
   const avgRating = stats?.avgRating || 0;
+  const delivery = getDeliveryEstimate(product, countryCode);
+  const colorVariants =
+    !product.isDigital && product.variants.length > 1 ? product.variants : [];
 
   useEffect(() => {
     setImgFailed(false);
@@ -70,6 +83,7 @@ export function ProductCard({
 
   useEffect(() => {
     setActiveIdx(0);
+    setSelectedColor(product.variants[0] || '');
   }, [product.id]);
 
   return (
@@ -266,6 +280,60 @@ export function ProductCard({
           )}
         </div>
 
+        {/* Interactive Color Swatches */}
+        {colorVariants.length > 0 && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {colorVariants.slice(0, 5).map((variant) => {
+              const hex = getColorHex(variant);
+              const mappedIdx = getVariantImageIndex(product, variant);
+              const active = selectedColor === variant;
+              return (
+                <button
+                  key={variant}
+                  type="button"
+                  title={variant}
+                  aria-label={`Preview color ${variant}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedColor(variant);
+                    if (mappedIdx !== null) {
+                      setImgFailed(false);
+                      setActiveIdx(mappedIdx);
+                    }
+                  }}
+                  className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium transition-all ${
+                    active
+                      ? 'bg-sky-50 text-[#0284C7] ring-1 ring-[#0284C7] dark:bg-sky-500/15 dark:text-[#29B6F6] dark:ring-[#29B6F6]'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-neutral-300 dark:hover:bg-[#2A2A2A]'
+                  }`}
+                >
+                  {hex && (
+                    <span
+                      className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                        isLightSwatchHex(hex) ? 'ring-1 ring-slate-300 dark:ring-white/40' : ''
+                      }`}
+                      style={{ backgroundColor: hex }}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="max-w-[54px] truncate">{variant}</span>
+                </button>
+              );
+            })}
+            {colorVariants.length > 5 && (
+              <span className="text-[10px] font-medium text-slate-500 dark:text-neutral-400">
+                +{colorVariants.length - 5}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Delivery Estimate Line */}
+        <p className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 sm:text-[11px] dark:text-emerald-400">
+          <Truck className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span>{delivery.label}</span>
+        </p>
+
         {/* Price + crossed-out MRP + green Save % badge */}
         <div className="mt-auto pt-2.5 sm:pt-3.5">
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
@@ -293,7 +361,7 @@ export function ProductCard({
             <button
               type="button"
               disabled={soldOut}
-              onClick={() => onAddToCart(product)}
+              onClick={() => onAddToCart(product, selectedColor || product.variants[0])}
               className="inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full bg-[#E51926] px-2 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#C91420] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E51926] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:min-h-[42px] sm:gap-1.5 sm:px-3 sm:text-xs dark:disabled:bg-[#2A2A2A] dark:disabled:text-neutral-500"
             >
               <ShoppingCart className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -303,7 +371,7 @@ export function ProductCard({
             <button
               type="button"
               disabled={soldOut}
-              onClick={() => onBuyNow(product)}
+              onClick={() => onBuyNow(product, selectedColor || product.variants[0])}
               className="inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full bg-[#1B9E00] px-2 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#158000] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B9E00] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:min-h-[42px] sm:gap-1.5 sm:px-3 sm:text-xs dark:disabled:bg-[#2A2A2A] dark:disabled:text-neutral-500"
             >
               <Zap className="h-3.5 w-3.5 shrink-0 fill-current" aria-hidden="true" />

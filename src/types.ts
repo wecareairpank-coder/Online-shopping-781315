@@ -37,6 +37,7 @@ export interface Product {
   variants: string[];
   sizes?: string[];
   variantPrices?: Record<string, number>;
+  variantImageIndex?: Record<string, number>;
   specs: Array<{ label: string; value: string }>;
   imageUrl?: string;
   images?: string[];

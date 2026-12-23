@@ -46,7 +46,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'name', 'category', 'priceInr', 'variants', 'availability', 'ownerId']) &&
         data.keys().hasOnly([
           'id', 'name', 'category', 'subtitle', 'description',
-          'priceInr', 'mrpInr', 'variants', 'sizes', 'variantPrices', 'specs',
+          'priceInr', 'mrpInr', 'variants', 'sizes', 'variantPrices', 'variantImageIndex', 'specs',
           'imageUrl', 'images', 'videoUrl', 'imageAlt', 'availability', 'targetMarket', 'stockQuantity',
           'isDigital', 'ownerId', 'createdAt', 'updatedAt'
         ]) &&
@@ -61,7 +61,8 @@ service cloud.firestore {
         (!('sizes' in data) || (data.sizes is list && data.sizes.size() <= 25 && (data.sizes.size() == 0 || data.sizes[0] is string))) &&
         (!('images' in data) || (data.images is list && data.images.size() <= 10 && (data.images.size() == 0 || data.images[0] is string))) &&
         (!('specs' in data) || (data.specs is list && data.specs.size() <= 20)) &&
-        (!('variantPrices' in data) || data.variantPrices is map) &&
+        (!('variantPrices' in data) || (data.variantPrices is map && data.variantPrices.size() <= 30)) &&
+        (!('variantImageIndex' in data) || (data.variantImageIndex is map && data.variantImageIndex.size() <= 30)) &&
         isValidOptionalString(data, 'imageUrl', 400000) &&
         isValidOptionalString(data, 'videoUrl', 750000) &&
         isValidOptionalString(data, 'imageAlt', 200) &&
@@ -137,6 +138,7 @@ service cloud.firestore {
         isValidOptionalString(data, 'lastEmailedAt', 64) &&
         isValidOptionalString(data, 'lastEmailSubject', 160) &&
         isValidOptionalString(data, 'promoCode', 32) &&
+        (!('shippingZone' in data) || data.shippingZone in ['domestic', 'international', 'digital']) &&
         isValidOptionalString(data, 'shippingZone', 24) &&
         isValidOptionalString(data, 'displayCurrency', 12) &&
         isValidOptionalString(data, 'mode', 16) &&
@@ -299,7 +301,7 @@ service cloud.firestore {
           isValidReview(incoming()) && hasRequiredReviewMedia(incoming()) &&
           incoming().productId == productId && incoming().userId == request.auth.uid;
         allow update: if isValidId(productId) && isValidId(reviewId) && isVerifiedUser() &&
-          isValidReview(incoming()) && (
+          isValidReview(incoming()) && hasRequiredReviewMedia(incoming()) && (
             isAdmin() ||
             (existing().userId == request.auth.uid && incoming().userId == existing().userId && incoming().productId == existing().productId && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'mediaUrl', 'mediaUrls', 'mediaType', 'videoDurationSec']))
           );
@@ -344,7 +346,16 @@ service cloud.firestore {
       allow get: if isValidId(orderId) && isVerifiedUser() && (isAdmin() || existing().userId == request.auth.uid);
       allow list: if isVerifiedUser() && (isAdmin() || resource.data.userId == request.auth.uid);
       allow create: if isValidId(orderId) && isVerifiedUser() && isValidOrder(incoming()) &&
-        incoming().userId == request.auth.uid && incoming().fulfillmentStatus == 'Confirmed';
+        incoming().userId == request.auth.uid &&
+        incoming().fulfillmentStatus == 'Confirmed' &&
+        incoming().totalInr >= 1 &&
+        (
+          (incoming().paymentMethod != 'COD' && incoming().paymentStatus != 'COD Pending') ||
+          (
+            (!('country' in incoming().customer) || incoming().customer.country == 'IN') &&
+            (!('shippingZone' in incoming()) || incoming().shippingZone != 'international')
+          )
+        );
       allow update: if isValidId(orderId) && isVerifiedUser() && isValidOrder(incoming()) && (
         isAdmin() ||
         (
@@ -410,15 +421,25 @@ service cloud.firestore {
     match /wallets/{userId} {
       allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
       allow list: if isAdmin();
-      allow create: if isValidId(userId) && isVerifiedUser() && isValidWallet(incoming()) &&
-        (isAdmin() || (request.auth.uid == userId && incoming().userId == request.auth.uid && incoming().totalWithdrawnInr == 0));
+      allow create: if isValidId(userId) && isVerifiedUser() && isValidWallet(incoming()) && (
+        isAdmin() || (
+          request.auth.uid == userId &&
+          incoming().userId == request.auth.uid &&
+          incoming().totalWithdrawnInr == 0 &&
+          incoming().balanceInr <= 100 &&
+          incoming().totalEarnedInr == incoming().balanceInr
+        )
+      );
       allow update: if isValidId(userId) && isVerifiedUser() && isValidWallet(incoming()) && (
         isAdmin() ||
         (
           request.auth.uid == userId &&
           incoming().userId == existing().userId &&
           incoming().diff(existing()).affectedKeys().hasOnly(['balanceInr', 'totalEarnedInr', 'totalWithdrawnInr', 'displayName', 'email', 'updatedAt']) &&
-          incoming().balanceInr <= existing().balanceInr + 500
+          incoming().balanceInr <= existing().balanceInr + 100 &&
+          incoming().totalEarnedInr >= existing().totalEarnedInr &&
+          incoming().totalEarnedInr <= existing().totalEarnedInr + 100 &&
+          incoming().totalWithdrawnInr >= existing().totalWithdrawnInr
         )
       );
       allow delete: if false;

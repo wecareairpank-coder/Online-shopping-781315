@@ -32,6 +32,7 @@ import type {
   WithdrawalRequest,
   WithdrawalStatus,
 } from '../types';
+import { sanitizeVariantImageIndex } from '../utils/variantAndDelivery';
 
 const SETTINGS_DOC_ID = 'storeConfig';
 
@@ -239,6 +240,13 @@ export async function saveCloudProduct(product: Product): Promise<boolean> {
         ? product.sizes.slice(0, 25)
         : undefined,
     variantPrices: product.variantPrices,
+    variantImageIndex: sanitizeVariantImageIndex(
+      product.variantImageIndex as Record<string, unknown> | undefined,
+      Array.isArray(product.variants) && product.variants.length > 0
+        ? product.variants.slice(0, 20)
+        : ['Standard'],
+      safeImages.length
+    ),
     specs: Array.isArray(product.specs) ? product.specs.slice(0, 20) : [],
     imageUrl: safeImages[0],
     images: safeImages,

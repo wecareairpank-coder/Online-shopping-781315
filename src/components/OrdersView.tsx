@@ -29,6 +29,7 @@ import {
   getReturnEligibility,
   isPaidOrder,
 } from '../utils/orderHelpers';
+import { getDeliveryEstimate } from '../utils/variantAndDelivery';
 
 interface OrdersViewProps {
   orders: OrderRecord[];
@@ -462,6 +463,7 @@ export function OrdersView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          email: order.customer.email,
           reason: cleanReason,
           ...(sanitizedBank
             ? {
@@ -546,6 +548,7 @@ export function OrdersView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          email: order.customer.email,
           reason: returnReason,
           bankAccountHolder: check.sanitized.bankAccountHolder,
           bankName: check.sanitized.bankName,
@@ -869,6 +872,25 @@ export function OrdersView({
                       <span className="mx-1.5" aria-hidden="true">·</span>
                       {order.paymentStatus}
                     </p>
+                    {status !== 'Cancelled' && status !== 'Delivered' && order.shippingZone !== 'digital' && (() => {
+                      const est = getDeliveryEstimate(
+                        {
+                          targetMarket:
+                            order.shippingZone === 'international' ? 'international' : 'india',
+                          isDigital: false,
+                        },
+                        order.customer?.country,
+                        order.createdAt
+                      );
+                      return (
+                        <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/25">
+                          <Truck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>
+                            {est.label} · Est. by {est.estimatedDateLabel}
+                          </span>
+                        </p>
+                      );
+                    })()}
                   </div>
                   <div className="text-right">
                     <p className="font-mono text-lg font-semibold text-[#111827] tabular-nums dark:text-white">

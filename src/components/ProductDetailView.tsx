@@ -21,6 +21,12 @@ import { CurrencyCode, Product, ProductReview, ProductStats, WalletRecord } from
 import { formatVariantWithSize, getProductSizes } from '../utils/sizeHelpers';
 import { getMaxSelectableQuantity, isLowStock, isOutOfStock } from '../utils/stockHelpers';
 import {
+  getColorHex,
+  getDeliveryEstimate,
+  getVariantImageIndex,
+  isLightSwatchHex,
+} from '../utils/variantAndDelivery';
+import {
   getGoogleDriveVideoEmbedUrl,
   getVideoSourceType,
   getYouTubeEmbedUrl,
@@ -34,6 +40,7 @@ interface ProductDetailViewProps {
   catalog: Product[];
   storeName: string;
   currency: CurrencyCode;
+  countryCode?: string;
   freeShippingLabel: string;
   codEnabled?: boolean;
   wishlistIds: string[];
@@ -60,6 +67,7 @@ export function ProductDetailView({
   catalog,
   storeName,
   currency,
+  countryCode = 'IN',
   freeShippingLabel,
   codEnabled = true,
   wishlistIds,
@@ -131,6 +139,7 @@ export function ProductDetailView({
   const isLiked = likedIds.includes(product.id);
   const stats = productStatsMap[product.id];
   const likeCount = stats?.likeCount || 0;
+  const delivery = getDeliveryEstimate(product, countryCode);
 
   useEffect(() => {
     setImgFailed(false);
@@ -458,28 +467,59 @@ export function ProductDetailView({
           {/* Variants / Colors */}
           {showVariantPicker && (
             <div className="mt-5">
-              <span className="text-xs font-semibold text-slate-700 dark:text-neutral-300">
-                {product.category === 'Gift' && product.isDigital
-                  ? 'Select value'
-                  : availableSizes.length > 0
-                    ? 'Select color / option'
-                    : 'Select option'}
-              </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700 dark:text-neutral-300">
+                  {product.category === 'Gift' && product.isDigital
+                    ? 'Select value'
+                    : 'Select color / option'}
+                </span>
+                <span className="text-xs font-bold text-[#0284C7] dark:text-[#29B6F6]">
+                  Selected: {activeVariant}
+                </span>
+              </div>
               <div className="mt-2 flex flex-wrap gap-2">
                 {product.variants.map((variant) => {
                   const active = variant === activeVariant;
+                  const swatchHex = getColorHex(variant);
+                  const mappedImgIdx = getVariantImageIndex(product, variant);
+                  const mappedThumb = mappedImgIdx !== null ? gallery[mappedImgIdx] : undefined;
                   return (
                     <button
                       key={variant}
                       type="button"
-                      onClick={() => setSelectedVariant(variant)}
-                      className={`min-h-[38px] cursor-pointer whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                      onClick={() => {
+                        setSelectedVariant(variant);
+                        if (mappedImgIdx !== null) {
+                          setShowingVideo(false);
+                          setImgFailed(false);
+                          setActiveImgIdx(mappedImgIdx);
+                        }
+                      }}
+                      className={`inline-flex min-h-[42px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
                         active
-                          ? 'bg-[#0284C7] text-white dark:bg-[#29B6F6] dark:text-black'
+                          ? 'bg-sky-50 text-[#0284C7] ring-2 ring-[#0284C7] dark:bg-sky-500/15 dark:text-[#29B6F6] dark:ring-[#29B6F6]'
                           : 'bg-slate-100 text-slate-800 ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-[#1F1F1F] dark:text-neutral-200 dark:ring-white/10 dark:hover:bg-[#2A2A2A]'
                       }`}
                     >
-                      {variant}
+                      {mappedThumb ? (
+                        <img
+                          src={mappedThumb}
+                          alt={variant}
+                          referrerPolicy="no-referrer"
+                          className="h-7 w-7 shrink-0 rounded-md object-cover ring-1 ring-black/10 dark:ring-white/20"
+                        />
+                      ) : swatchHex ? (
+                        <span
+                          className={`h-4 w-4 shrink-0 rounded-full ${
+                            isLightSwatchHex(swatchHex)
+                              ? 'ring-1 ring-slate-300 dark:ring-white/40'
+                              : ''
+                          }`}
+                          style={{ backgroundColor: swatchHex }}
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                      <span>{variant}</span>
                     </button>
                   );
                 })}
@@ -553,11 +593,19 @@ export function ProductDetailView({
             </dl>
           )}
 
-          <div className="mt-6 space-y-2 border-t border-slate-200 pt-4 text-xs text-slate-600 dark:border-white/10 dark:text-neutral-400">
-            <p className="flex items-center gap-2">
-              <Truck className="h-4 w-4 shrink-0 text-[#0284C7] dark:text-[#29B6F6]" aria-hidden="true" />
-              <span>{freeShippingLabel}</span>
-            </p>
+          <div className="mt-6 space-y-2.5 border-t border-slate-200 pt-4 text-xs text-slate-600 dark:border-white/10 dark:text-neutral-400">
+            <div className="flex items-start gap-2.5 rounded-xl bg-emerald-50 px-3.5 py-2.5 text-emerald-900 ring-1 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-200 dark:ring-emerald-500/25">
+              <Truck className="mt-0.5 h-4 w-4 shrink-0 text-[#15803D] dark:text-emerald-400" aria-hidden="true" />
+              <div>
+                <p className="font-bold">
+                  {delivery.label}
+                  {!delivery.isDigital && (
+                    <span className="font-medium opacity-85"> · Est. by {delivery.estimatedDateLabel}</span>
+                  )}
+                </p>
+                <p className="mt-0.5 text-[11px] opacity-85">{freeShippingLabel}</p>
+              </div>
+            </div>
             <p className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 shrink-0 text-[#16A34A] dark:text-[#22C55E]" aria-hidden="true" />
               <span>
@@ -612,19 +660,20 @@ export function ProductDetailView({
                 product={other}
                 storeName={storeName}
                 currency={currency}
+                countryCode={countryCode}
                 isWishlisted={wishlistIds.includes(other.id)}
                 isLiked={likedIds.includes(other.id)}
                 stats={productStatsMap[other.id]}
                 onSelect={onSelectProduct}
-                onAddToCart={(p) =>
+                onAddToCart={(p, variant) =>
                   getProductSizes(p).length > 0
                     ? onSelectProduct(p)
-                    : onAddToBag(p, p.variants[0] || 'Standard', 1)
+                    : onAddToBag(p, variant || p.variants[0] || 'Standard', 1)
                 }
-                onBuyNow={(p) =>
+                onBuyNow={(p, variant) =>
                   getProductSizes(p).length > 0
                     ? onSelectProduct(p)
-                    : onBuyNow(p, p.variants[0] || 'Standard', 1)
+                    : onBuyNow(p, variant || p.variants[0] || 'Standard', 1)
                 }
                 onShare={onShare}
                 onToggleWishlist={onToggleWishlist}

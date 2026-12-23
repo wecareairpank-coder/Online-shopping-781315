@@ -3,6 +3,7 @@ import { Minus, Package, Plus, ShoppingBag, Tag, Trash2, X } from 'lucide-react'
 import { computeOrderTotals, formatMoney, getCountryByCode, isCartCodEligible } from '../catalog/pricing';
 import { getProductById, getUnitPrice } from '../catalog/products';
 import { CartItem, CurrencyCode, Product, StoreSettings } from '../types';
+import { getCartDeliveryEstimate } from '../utils/variantAndDelivery';
 
 interface CartDrawerProps {
   open: boolean;
@@ -269,6 +270,10 @@ export function CartDrawer({
                     <span className="font-mono text-[#111827] tabular-nums dark:text-white">
                       {totals.shippingInr === 0 ? 'Free' : formatMoney(totals.shippingInr, currency)}
                     </span>
+                  </div>
+                  <div className="flex justify-between text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                    <span>Estimated delivery</span>
+                    <span>{getCartDeliveryEstimate(validItems, catalog, country).label}</span>
                   </div>
                   <div className="flex justify-between border-t border-slate-200 pt-2.5 text-base font-bold text-[#111827] dark:border-white/10 dark:text-white">
                     <span>Total</span>

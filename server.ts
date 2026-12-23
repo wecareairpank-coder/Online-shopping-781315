@@ -23,6 +23,7 @@ import type {
   ReturnRequestStatus,
   StoreSettings,
 } from './src/types.ts';
+import { sanitizeVariantImageIndex } from './src/utils/variantAndDelivery.ts';
 import { validateCountryBankDetails } from './src/utils/bankValidation.ts';
 import { sanitizeSizes } from './src/utils/sizeHelpers.ts';
 
@@ -337,6 +338,11 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
     mrpInr,
     variants,
     sizes: sizes.length > 0 ? sizes : undefined,
+    variantImageIndex: sanitizeVariantImageIndex(
+      p.variantImageIndex as Record<string, unknown> | undefined,
+      variants,
+      Array.isArray(images) ? images.length : 0
+    ),
     specs,
     imageUrl,
     images,
@@ -598,8 +604,25 @@ app.post('/api/orders/record', (req: Request, res: Response) => {
       }
     }
 
+    if (order.items.length === 0 || order.items.length > 50) {
+      res.status(400).json({ error: 'Invalid order items count.' });
+      return;
+    }
+    const validZones = new Set(['domestic', 'international', 'digital']);
+    const safeZone =
+      typeof cleanZone === 'string' && validZones.has(cleanZone)
+        ? (cleanZone as OrderRecord['shippingZone'])
+        : custCountry === 'IN'
+          ? 'domestic'
+          : 'international';
+    if (!Number.isFinite(cleanTotal) || cleanTotal < 1 || cleanTotal > 10000000) {
+      res.status(400).json({ error: 'Invalid order total.' });
+      return;
+    }
+
     const clean: OrderRecord = {
       ...order,
+      items: order.items.slice(0, 50),
       orderNumber: order.orderNumber.trim().slice(0, 60),
       paymentMethod: isCod ? 'COD' : order.paymentMethod,
       paymentStatus: isCod ? 'COD Pending' : order.paymentStatus,
@@ -609,7 +632,7 @@ app.post('/api/orders/record', (req: Request, res: Response) => {
       promoCode: cleanPromo,
       discountInr: cleanDiscount,
       shippingInr: cleanShipping,
-      shippingZone: cleanZone,
+      shippingZone: safeZone,
       totalInr: cleanTotal,
       fulfillmentStatus: 'Confirmed',
       cancelBankDetails: undefined,
@@ -701,6 +724,12 @@ app.post('/api/orders/:orderNumber/cancel', (req: Request, res: Response) => {
     res.status(404).json({ error: 'Order not found.' });
     return;
   }
+  const reqEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const orderEmail = (order.customer?.email || '').trim().toLowerCase();
+  if (orderEmail && reqEmail !== orderEmail) {
+    res.status(403).json({ error: 'Email does not match the customer on this order.' });
+    return;
+  }
   const current = order.fulfillmentStatus || 'Confirmed';
   if (current !== 'Confirmed') {
     res.status(400).json({ error: 'Order has already been packed and cannot be cancelled.' });
@@ -761,6 +790,12 @@ app.post('/api/orders/:orderNumber/return', (req: Request, res: Response) => {
   const order = store.orders.find((o) => o.orderNumber.toUpperCase() === orderNumber.toUpperCase());
   if (!order) {
     res.status(404).json({ error: 'Order not found.' });
+    return;
+  }
+  const reqEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const orderEmail = (order.customer?.email || '').trim().toLowerCase();
+  if (orderEmail && reqEmail !== orderEmail) {
+    res.status(403).json({ error: 'Email does not match the customer on this order.' });
     return;
   }
   if (order.returnRequest) {

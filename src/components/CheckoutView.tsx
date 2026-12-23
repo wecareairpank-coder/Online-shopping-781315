@@ -40,6 +40,7 @@ import {
   RazorpayConfigStatus,
   verifyServerRazorpayPayment,
 } from '../utils/razorpay';
+import { getCartDeliveryEstimate } from '../utils/variantAndDelivery';
 
 interface CheckoutViewProps {
   items: CartItem[];
@@ -1022,6 +1023,18 @@ export function CheckoutView({
                   {totals.shippingInr === 0 ? 'Free' : formatMoney(totals.shippingInr, currency)}
                 </dd>
               </div>
+              {(() => {
+                const deliv = getCartDeliveryEstimate(validItems, catalog, customer.country);
+                return (
+                  <div className="flex justify-between text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                    <dt>Estimated delivery</dt>
+                    <dd className="text-right">
+                      {deliv.label}
+                      {!deliv.isDigital && ` (by ${deliv.estimatedDateLabel})`}
+                    </dd>
+                  </div>
+                );
+              })()}
               <div className="flex justify-between text-slate-600 dark:text-neutral-400">
                 <dt>Payment mode</dt>
                 <dd className="font-medium text-[#111827] dark:text-white">
