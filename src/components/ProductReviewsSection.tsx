@@ -1,5 +1,5 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from 'react';
-import { Camera, CheckCircle2, Gift, Play, Star, Trash2, Video, X } from 'lucide-react';
+import { Camera, CheckCircle2, Gift, Lock, Play, Star, Trash2, Truck, Video, X } from 'lucide-react';
 import { formatMoney } from '../catalog/pricing';
 import { auth, isVerifiedAdminEmail } from '../lib/firebase';
 import {
@@ -24,6 +24,7 @@ interface ProductReviewsSectionProps {
   currency?: CurrencyCode;
   reviewMediaRewardInr?: number;
   hasOrderedProduct?: boolean;
+  hasDeliveredProduct?: boolean;
   onWalletUpdated?: (wallet: WalletRecord) => void;
   onSignIn?: () => void;
   onReviewsChange: (productId: string, reviews: ProductReview[], avgRating: number) => void;
@@ -153,6 +154,7 @@ export function ProductReviewsSection({
   currency = 'INR',
   reviewMediaRewardInr = 10,
   hasOrderedProduct = false,
+  hasDeliveredProduct = false,
   onWalletUpdated,
   onSignIn,
   onReviewsChange,
@@ -398,6 +400,16 @@ export function ProductReviewsSection({
       return;
     }
 
+    if (!hasDeliveredProduct) {
+      setFeedback({
+        type: 'err',
+        text: hasOrderedProduct
+          ? 'You can upload photos/video and review this product only after your order is delivered.'
+          : 'Only customers who ordered and received this product can upload photos/videos and review it.',
+      });
+      return;
+    }
+
     setSubmitting(true);
     setFeedback(null);
 
@@ -630,7 +642,57 @@ export function ProductReviewsSection({
             </div>
           )}
 
-          {/* Review Form */}
+          {/* Review Form — unlocked ONLY after customer orders this product and it is delivered */}
+          {!hasDeliveredProduct ? (
+            <div className="mt-6 rounded-xl bg-white p-5 shadow-sm ring-1 ring-slate-200 dark:bg-[#121212] dark:shadow-none dark:ring-white/12">
+              <div className="flex items-start gap-3">
+                <div
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                    hasOrderedProduct
+                      ? 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
+                      : 'bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-neutral-300'
+                  }`}
+                >
+                  {hasOrderedProduct ? (
+                    <Truck className="h-5 w-5" aria-hidden="true" />
+                  ) : (
+                    <Lock className="h-5 w-5" aria-hidden="true" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold text-[#111827] dark:text-white">
+                    {!auth.currentUser
+                      ? 'Verified Buyers Only'
+                      : hasOrderedProduct
+                        ? 'Waiting for Delivery'
+                        : 'Order & Receive to Review'}
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-neutral-300">
+                    {!auth.currentUser
+                      ? 'Only customers who order this product and receive delivery can upload 3–5 photos or a 5–15s video and submit a review.'
+                      : hasOrderedProduct
+                        ? 'Your order is placed! Once your order status is marked Delivered, you can upload 3–5 product photos or a 5–15s video and claim your review reward.'
+                        : 'You can upload 3–5 product photos or a 5–15s video and post a rating & review only after ordering this product and receiving delivery.'}
+                  </p>
+                  {rewardInr > 0 && (
+                    <p className="mt-2 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                      <Gift className="h-3 w-3" aria-hidden="true" />
+                      Earn +{formatMoney(rewardInr, currency)} after delivery review
+                    </p>
+                  )}
+                  {!auth.currentUser && onSignIn && (
+                    <button
+                      type="button"
+                      onClick={onSignIn}
+                      className="mt-3 inline-flex min-h-[38px] cursor-pointer items-center justify-center rounded-full bg-[#1B9E00] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#158000]"
+                    >
+                      Sign in with Google
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
           <form
             onSubmit={handleSubmit}
             className="mt-6 rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200 dark:bg-[#121212] dark:shadow-none dark:ring-white/12"
@@ -885,6 +947,7 @@ export function ProductReviewsSection({
                       : 'Submit Review'}
             </button>
           </form>
+          )}
         </div>
 
         {/* Review list */}

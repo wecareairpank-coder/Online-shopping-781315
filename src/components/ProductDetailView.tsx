@@ -42,6 +42,7 @@ interface ProductDetailViewProps {
   productReviews: ProductReview[];
   reviewMediaRewardInr?: number;
   hasOrderedProduct?: boolean;
+  hasDeliveredProduct?: boolean;
   onWalletUpdated?: (wallet: WalletRecord) => void;
   onSignIn?: () => void;
   onBack: () => void;
@@ -67,6 +68,7 @@ export function ProductDetailView({
   productReviews,
   reviewMediaRewardInr = 10,
   hasOrderedProduct = false,
+  hasDeliveredProduct = false,
   onWalletUpdated,
   onSignIn,
   onBack,
@@ -576,6 +578,7 @@ export function ProductDetailView({
         currency={currency}
         reviewMediaRewardInr={reviewMediaRewardInr}
         hasOrderedProduct={hasOrderedProduct}
+        hasDeliveredProduct={hasDeliveredProduct}
         onWalletUpdated={onWalletUpdated}
         onSignIn={onSignIn}
         onReviewsChange={onReviewsChange}

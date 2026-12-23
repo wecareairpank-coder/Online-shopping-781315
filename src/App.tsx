@@ -1562,8 +1562,25 @@ export default function App() {
             productStatsMap={productStatsMap}
             productReviews={reviewsMap[selectedProduct.id] || []}
             reviewMediaRewardInr={settings.reviewMediaRewardInr ?? 10}
-            hasOrderedProduct={orders.some((o) =>
-              o.items.some((i) => i.productId === selectedProduct.id)
+            hasOrderedProduct={orders.some((o) => {
+              const matchesUser =
+                !firebaseUser || !o.userId || o.userId === firebaseUser.uid;
+              return (
+                matchesUser &&
+                o.fulfillmentStatus !== 'Cancelled' &&
+                o.items.some((i) => i.productId === selectedProduct.id)
+              );
+            })}
+            hasDeliveredProduct={Boolean(
+              firebaseUser?.emailVerified &&
+                orders.some((o) => {
+                  const matchesUser = !o.userId || o.userId === firebaseUser.uid;
+                  return (
+                    matchesUser &&
+                    o.fulfillmentStatus === 'Delivered' &&
+                    o.items.some((i) => i.productId === selectedProduct.id)
+                  );
+                })
             )}
             onWalletUpdated={(nextWallet) => setWallet(nextWallet)}
             onSignIn={handleGoogleSignIn}
