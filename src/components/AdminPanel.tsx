@@ -115,6 +115,7 @@ interface ProductFormState {
   variantsText: string;
   sizes: string[];
   availability: 'In Stock' | 'Limited Run';
+  targetMarket: 'india' | 'international' | 'both';
   stockQuantity: string;
   images: string[];
   videoUrl: string;
@@ -131,6 +132,7 @@ const EMPTY_FORM: ProductFormState = {
   variantsText: 'Standard',
   sizes: [],
   availability: 'In Stock',
+  targetMarket: 'india',
   stockQuantity: '',
   images: [],
   videoUrl: '',
@@ -615,6 +617,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       variantsText: product.variants.join(', '),
       sizes: getProductSizes(product),
       availability: product.availability,
+      targetMarket: product.targetMarket || 'both',
       stockQuantity:
         typeof product.stockQuantity === 'number' ? String(product.stockQuantity) : '',
       images: existingImages.slice(0, 5),
@@ -876,6 +879,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         variants: variants.length > 0 ? variants : ['Standard'],
         sizes: cleanSizes.length > 0 ? cleanSizes : undefined,
         availability: form.availability,
+        targetMarket: form.targetMarket,
         stockQuantity: parsedStock,
         imageUrl: finalImages[0] || undefined,
         images: finalImages,
@@ -1667,6 +1671,21 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                               </p>
                             );
                           })()}
+                          <div className="mt-1 flex flex-wrap items-center gap-1">
+                            {product.targetMarket === 'india' ? (
+                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                                India Only
+                              </span>
+                            ) : product.targetMarket === 'international' ? (
+                              <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
+                                International (Except India)
+                              </span>
+                            ) : (
+                              <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+                                All Countries
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </td>
@@ -3200,6 +3219,56 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   placeholder="Leave blank for unlimited"
                   className="mt-1.5 w-full rounded-lg border border-black/15 bg-white px-3.5 py-2 text-sm text-[#111827] focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#121212] dark:text-white"
                 />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                  Target Region (Where this product shows) <span className="text-red-500">*</span>
+                </label>
+                <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {(
+                    [
+                      {
+                        value: 'india',
+                        label: 'India Only',
+                        desc: 'Shows only in India',
+                        activeClass:
+                          'border-amber-500 bg-amber-50 text-amber-900 ring-1 ring-amber-500 dark:bg-amber-500/15 dark:text-amber-200',
+                      },
+                      {
+                        value: 'international',
+                        label: 'International Only',
+                        desc: 'All countries except India',
+                        activeClass:
+                          'border-sky-500 bg-sky-50 text-sky-900 ring-1 ring-sky-500 dark:bg-sky-500/15 dark:text-sky-200',
+                      },
+                      {
+                        value: 'both',
+                        label: 'Both (All Countries)',
+                        desc: 'India + Worldwide',
+                        activeClass:
+                          'border-emerald-500 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-500 dark:bg-emerald-500/15 dark:text-emerald-200',
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const active = form.targetMarket === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setForm({ ...form, targetMarket: opt.value })}
+                        className={`cursor-pointer rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                          active
+                            ? opt.activeClass
+                            : 'border-black/15 bg-white text-neutral-700 hover:bg-neutral-50 dark:border-white/15 dark:bg-[#121212] dark:text-neutral-300 dark:hover:bg-[#1C1C1C]'
+                        }`}
+                      >
+                        <span className="block text-xs font-bold">{opt.label}</span>
+                        <span className="mt-0.5 block text-[11px] opacity-80">{opt.desc}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="sm:col-span-2">

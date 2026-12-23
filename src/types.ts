@@ -24,6 +24,8 @@ export type CurrencyCode =
   | 'QAR' | 'RUB' | 'SAR' | 'SEK' | 'SGD' | 'THB' | 'TRY' | 'TWD' | 'UAH' | 'USD'
   | 'VND' | 'ZAR';
 
+export type ProductTargetMarket = 'india' | 'international' | 'both';
+
 export interface Product {
   id: string;
   name: string;
@@ -41,6 +43,7 @@ export interface Product {
   videoUrl?: string;
   imageAlt: string;
   availability: 'In Stock' | 'Limited Run';
+  targetMarket?: ProductTargetMarket;
   stockQuantity?: number;
   isDigital?: boolean;
 }

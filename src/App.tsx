@@ -849,9 +849,20 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  const isProductVisibleInCountry = (p: Product, countryCode: string) => {
+    if (p.targetMarket === 'india') return countryCode === 'IN';
+    if (p.targetMarket === 'international') return countryCode !== 'IN';
+    return true;
+  };
+
+  const visibleCatalog = useMemo(
+    () => catalog.filter((p) => isProductVisibleInCountry(p, country)),
+    [catalog, country]
+  );
+
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = catalog.filter((p) => {
+    const list = visibleCatalog.filter((p) => {
       const matchesCat = activeCategory === 'All' || p.category === activeCategory;
       const matchesQuery =
         !q ||
@@ -864,7 +875,7 @@ export default function App() {
     if (sortBy === 'price-asc') return [...list].sort((a, b) => a.priceInr - b.priceInr);
     if (sortBy === 'price-desc') return [...list].sort((a, b) => b.priceInr - a.priceInr);
     return list;
-  }, [catalog, activeCategory, searchQuery, sortBy]);
+  }, [visibleCatalog, activeCategory, searchQuery, sortBy]);
 
   const cartCount = useMemo(() => cart.reduce((sum, item) => sum + item.quantity, 0), [cart]);
 
@@ -1249,6 +1260,17 @@ export default function App() {
     setCountry(nextCode);
     const meta = getCountryByCode(nextCode);
     setCurrency(meta.currency);
+    if (
+      viewRef.current === 'product' &&
+      selectedProductRef.current &&
+      !isProductVisibleInCountry(selectedProductRef.current, nextCode)
+    ) {
+      setToast({
+        text: `This product is not available in ${meta.name}. Showing available products.`,
+      });
+      setView('store');
+      window.history.replaceState({ view: 'store', productId: null, seq: currentSeqRef.current }, '');
+    }
   };
 
   const isAdmin = isVerifiedAdminEmail(firebaseUser);
@@ -1553,7 +1575,7 @@ export default function App() {
         ) : view === 'product' && selectedProduct ? (
           <ProductDetailView
             product={selectedProduct}
-            catalog={catalog}
+            catalog={visibleCatalog}
             storeName={settings.storeName}
             currency={currency}
             codEnabled={settings.codEnabled}

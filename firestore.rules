@@ -47,7 +47,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'name', 'category', 'subtitle', 'description',
           'priceInr', 'mrpInr', 'variants', 'sizes', 'variantPrices', 'specs',
-          'imageUrl', 'images', 'videoUrl', 'imageAlt', 'availability', 'stockQuantity',
+          'imageUrl', 'images', 'videoUrl', 'imageAlt', 'availability', 'targetMarket', 'stockQuantity',
           'isDigital', 'ownerId', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -66,6 +66,7 @@ service cloud.firestore {
         isValidOptionalString(data, 'videoUrl', 750000) &&
         isValidOptionalString(data, 'imageAlt', 200) &&
         data.availability in ['In Stock', 'Limited Run'] &&
+        (!('targetMarket' in data) || data.targetMarket in ['india', 'international', 'both']) &&
         isValidOptionalNumber(data, 'stockQuantity', 0, 1000000) &&
         (!('isDigital' in data) || data.isDigital is bool) &&
         data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&

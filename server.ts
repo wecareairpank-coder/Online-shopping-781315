@@ -319,6 +319,14 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
 
   const sizes = sanitizeSizes(p.sizes, category);
 
+  const rawTargetMarket = p.targetMarket;
+  const targetMarket =
+    rawTargetMarket === 'india' ||
+    rawTargetMarket === 'international' ||
+    rawTargetMarket === 'both'
+      ? rawTargetMarket
+      : undefined;
+
   return {
     id,
     name,
@@ -335,6 +343,7 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
     videoUrl,
     imageAlt: name,
     availability,
+    targetMarket,
     stockQuantity,
     isDigital,
   };

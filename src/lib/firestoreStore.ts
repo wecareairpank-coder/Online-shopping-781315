@@ -245,6 +245,12 @@ export async function saveCloudProduct(product: Product): Promise<boolean> {
     videoUrl: safeVideo,
     imageAlt: (product.imageAlt || product.name).trim().slice(0, 200),
     availability: product.availability === 'Limited Run' ? 'Limited Run' : 'In Stock',
+    targetMarket:
+      product.targetMarket === 'india' ||
+      product.targetMarket === 'international' ||
+      product.targetMarket === 'both'
+        ? product.targetMarket
+        : undefined,
     stockQuantity:
       typeof product.stockQuantity === 'number' && Number.isFinite(product.stockQuantity)
         ? Math.max(0, Math.floor(product.stockQuantity))
