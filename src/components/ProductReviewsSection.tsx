@@ -3,8 +3,8 @@ import { Camera, CheckCircle2, Gift, Lock, Play, Star, Trash2, Truck, Video, X }
 import { formatMoney } from '../catalog/pricing';
 import { auth, isVerifiedAdminEmail } from '../lib/firebase';
 import {
-  creditWallet,
   deleteCloudReview,
+  hasClaimedReviewReward,
   submitCloudReview,
   subscribeCloudReviews,
 } from '../lib/firestoreStore';
@@ -414,15 +414,20 @@ export function ProductReviewsSection({
     setFeedback(null);
 
     const currentUser = auth.currentUser;
-    const alreadyEarnedForProduct = Boolean(
+    const alreadyEarnedLocal = Boolean(
       currentUser && reviews.some((r) => r.userId === currentUser.uid && r.rewardCredited)
     );
+    const alreadyClaimedCloud =
+      currentUser && hasOrderedProduct && rewardInr > 0 && !alreadyEarnedLocal
+        ? await hasClaimedReviewReward(productId)
+        : false;
     const eligibleForReward = Boolean(
       currentUser &&
         currentUser.emailVerified &&
         hasOrderedProduct &&
         rewardInr > 0 &&
-        !alreadyEarnedForProduct
+        !alreadyEarnedLocal &&
+        !alreadyClaimedCloud
     );
 
     const usingVideo = mediaMode === 'video' && hasValidVideo;
@@ -446,14 +451,21 @@ export function ProductReviewsSection({
     const nextList = [newReview, ...reviews];
     const nextAvg = nextList.reduce((acc, r) => acc + r.rating, 0) / nextList.length;
 
-    const synced = await submitCloudReview(
+    const result = await submitCloudReview(
       newReview,
       nextList.length,
       nextAvg,
-      productStats?.likeCount || 0
+      productStats?.likeCount || 0,
+      eligibleForReward
+        ? {
+            amountInr: rewardInr,
+            email: currentUser.email || '',
+            displayName: currentUser.displayName || cleanName,
+          }
+        : undefined
     );
 
-    if (!synced) {
+    if (!result.ok) {
       setFeedback({
         type: 'err',
         text: 'Could not publish review media online. Please try slightly smaller photos or a shorter/smaller clip.',
@@ -462,21 +474,23 @@ export function ProductReviewsSection({
       return;
     }
 
-    setReviews(nextList);
-    onReviewsChange(productId, nextList, Number(nextAvg.toFixed(2)));
+    const savedReview: ProductReview = {
+      ...newReview,
+      rewardCredited: Boolean(result.rewardApplied),
+      rewardAmountInr: result.rewardApplied ? rewardInr : undefined,
+    };
+    const finalList = [savedReview, ...reviews];
+    setReviews(finalList);
+    onReviewsChange(productId, finalList, Number(nextAvg.toFixed(2)));
     setComment('');
     setRating(5);
     setPhotoUrls([]);
     setVideoUrl('');
     setVideoDurationSec(undefined);
 
-    if (eligibleForReward) {
-      const updatedWallet = await creditWallet(currentUser.uid, rewardInr, {
-        email: currentUser.email || '',
-        displayName: currentUser.displayName || cleanName,
-      });
-      if (updatedWallet && onWalletUpdated) {
-        onWalletUpdated(updatedWallet);
+    if (result.rewardApplied) {
+      if (result.wallet && onWalletUpdated) {
+        onWalletUpdated(result.wallet);
       }
       setFeedback({
         type: 'ok',

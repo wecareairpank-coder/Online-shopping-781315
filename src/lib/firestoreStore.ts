@@ -515,17 +515,77 @@ export function subscribeCloudReviews(
   );
 }
 
+export function buildReviewRewardClaimId(userId: string, productId: string): string {
+  return `${sanitizeDocId(userId)}_${sanitizeDocId(productId)}`.slice(0, 160);
+}
+
+export async function hasClaimedReviewReward(productId: string): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+  const claimId = buildReviewRewardClaimId(user.uid, productId);
+  try {
+    const snap = await getDoc(doc(db, 'reviewRewards', claimId));
+    return snap.exists();
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.GET, `reviewRewards/${claimId}`);
+    return false;
+  }
+}
+
 export async function submitCloudReview(
   review: ProductReview,
   nextReviewCount: number,
   nextAvgRating: number,
-  currentLikeCount: number
-): Promise<boolean> {
+  currentLikeCount: number,
+  rewardCredit?: {
+    amountInr: number;
+    email?: string;
+    displayName?: string;
+  }
+): Promise<{ ok: boolean; wallet?: WalletRecord | null; rewardApplied?: boolean }> {
   const user = auth.currentUser;
-  if (!user || !user.emailVerified) return false;
+  if (!user || !user.emailVerified) return { ok: false };
   const pid = sanitizeDocId(review.productId);
   const rid = sanitizeDocId(review.id);
   const nowIso = new Date().toISOString();
+
+  const cleanRewardAmt =
+    rewardCredit && rewardCredit.amountInr > 0 ? Math.round(rewardCredit.amountInr) : 0;
+  let shouldCreditReward = Boolean(review.rewardCredited && cleanRewardAmt > 0);
+  let nextWallet: WalletRecord | null = null;
+  let claimId = '';
+
+  if (shouldCreditReward) {
+    claimId = buildReviewRewardClaimId(user.uid, pid);
+    try {
+      const existingClaim = await getDoc(doc(db, 'reviewRewards', claimId));
+      if (existingClaim.exists()) {
+        shouldCreditReward = false;
+      }
+    } catch {
+      shouldCreditReward = false;
+    }
+  }
+
+  if (shouldCreditReward) {
+    const existingWallet = await fetchWallet(user.uid);
+    nextWallet = {
+      userId: sanitizeDocId(user.uid),
+      email: (rewardCredit?.email || existingWallet?.email || user.email || '').slice(0, 120),
+      displayName: (
+        rewardCredit?.displayName ||
+        existingWallet?.displayName ||
+        user.displayName ||
+        ''
+      ).slice(0, 100),
+      balanceInr: Math.max(0, Math.round((existingWallet?.balanceInr || 0) + cleanRewardAmt)),
+      totalEarnedInr: Math.max(0, Math.round((existingWallet?.totalEarnedInr || 0) + cleanRewardAmt)),
+      totalWithdrawnInr: Math.max(0, Math.round(existingWallet?.totalWithdrawnInr || 0)),
+      lastRewardClaimId: claimId,
+      updatedAt: nowIso,
+    };
+  }
+
   const batch = writeBatch(db);
   const cleanMediaUrls = Array.isArray(review.mediaUrls)
     ? review.mediaUrls.filter((u): u is string => typeof u === 'string' && u.length > 0).slice(0, 5)
@@ -550,9 +610,8 @@ export async function submitCloudReview(
       review.mediaType === 'video' && typeof review.videoDurationSec === 'number'
         ? Number(review.videoDurationSec.toFixed(1))
         : undefined,
-    rewardCredited: Boolean(review.rewardCredited),
-    rewardAmountInr:
-      typeof review.rewardAmountInr === 'number' ? Math.max(0, Math.round(review.rewardAmountInr)) : undefined,
+    rewardCredited: shouldCreditReward,
+    rewardAmountInr: shouldCreditReward ? cleanRewardAmt : undefined,
     createdAt: review.createdAt || nowIso,
   });
   batch.set(doc(db, 'products', pid, 'reviews', rid), reviewPayload);
@@ -566,12 +625,23 @@ export async function submitCloudReview(
     },
     { merge: true }
   );
+  if (shouldCreditReward && nextWallet && claimId) {
+    batch.set(doc(db, 'reviewRewards', claimId), {
+      id: claimId,
+      userId: user.uid,
+      productId: pid,
+      reviewId: rid,
+      rewardAmountInr: cleanRewardAmt,
+      createdAt: nowIso,
+    });
+    batch.set(doc(db, 'wallets', sanitizeDocId(user.uid)), nextWallet, { merge: true });
+  }
   try {
     await batch.commit();
-    return true;
+    return { ok: true, wallet: nextWallet, rewardApplied: shouldCreditReward };
   } catch (err) {
     logFirestoreWarning(err, OperationType.WRITE, `products/${pid}/reviews/${rid}`);
-    return false;
+    return { ok: false };
   }
 }
 
@@ -935,33 +1005,62 @@ export async function createWithdrawalRequest(input: {
   amountInr: number;
   payoutMethod: 'UPI' | 'Bank';
   payoutDetails: string;
+  country?: string;
+  bankDetails?: {
+    country: string;
+    bankAccountHolder: string;
+    bankName: string;
+    accountNumber: string;
+    ifscCode: string;
+    upiId?: string;
+  };
 }): Promise<{ ok: boolean; error?: string; request?: WithdrawalRequest; wallet?: WalletRecord | null }> {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) {
     return { ok: false, error: 'Please sign in with Google first.' };
   }
   const amount = Math.round(Number(input.amountInr) || 0);
+  if (amount < 1) {
+    return { ok: false, error: 'Enter a valid withdrawal amount.' };
+  }
+  const cleanPayoutDetails = input.payoutDetails.trim().slice(0, 400);
+  if (cleanPayoutDetails.length < 3) {
+    return { ok: false, error: 'Enter valid payout details.' };
+  }
   const wallet = await fetchWallet(user.uid);
   if (!wallet || wallet.balanceInr < amount) {
     return { ok: false, error: 'Insufficient wallet balance.' };
   }
   const id = sanitizeDocId(`wd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
   const nowIso = new Date().toISOString();
-  const request: WithdrawalRequest = {
+  const cleanCountry = (input.country || input.bankDetails?.country || '').trim().toUpperCase().slice(0, 12);
+  const cleanBank = input.bankDetails
+    ? stripUndefined({
+        country: input.bankDetails.country.trim().toUpperCase().slice(0, 12),
+        bankAccountHolder: input.bankDetails.bankAccountHolder.trim().slice(0, 100),
+        bankName: input.bankDetails.bankName.trim().slice(0, 100),
+        accountNumber: input.bankDetails.accountNumber.trim().slice(0, 48),
+        ifscCode: input.bankDetails.ifscCode.trim().slice(0, 32),
+        upiId: input.bankDetails.upiId ? input.bankDetails.upiId.trim().slice(0, 120) : undefined,
+      })
+    : undefined;
+  const request: WithdrawalRequest = stripUndefined({
     id,
     userId: user.uid,
     userName: (user.displayName || 'Customer').slice(0, 100),
     userEmail: (user.email || '').slice(0, 120),
     amountInr: amount,
     payoutMethod: input.payoutMethod,
-    payoutDetails: input.payoutDetails.trim().slice(0, 400),
+    payoutDetails: cleanPayoutDetails,
+    country: cleanCountry || undefined,
+    bankDetails: cleanBank,
     status: 'Pending',
     createdAt: nowIso,
     updatedAt: nowIso,
-  };
+  }) as unknown as WithdrawalRequest;
   const nextWallet: WalletRecord = {
     ...wallet,
-    balanceInr: Math.max(0, Math.round(wallet.balanceInr - amount)),
+    balanceInr: wallet.balanceInr - amount,
     updatedAt: nowIso,
   };
   try {
@@ -974,6 +1073,33 @@ export async function createWithdrawalRequest(input: {
     logFirestoreWarning(err, OperationType.CREATE, `withdrawals/${id}`);
     return { ok: false, error: 'Could not submit withdrawal request. Please try again.' };
   }
+}
+
+export async function fetchMyReviews(productIds: string[]): Promise<ProductReview[]> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return [];
+  const uniqueIds = Array.from(new Set(productIds.map((id) => sanitizeDocId(id)).filter(Boolean))).slice(0, 60);
+  if (uniqueIds.length === 0) return [];
+  const results: ProductReview[] = [];
+  await Promise.all(
+    uniqueIds.map(async (pid) => {
+      try {
+        const q = query(
+          collection(db, 'products', pid, 'reviews'),
+          where('userId', '==', user.uid),
+          limit(20)
+        );
+        const snap = await getDocs(q);
+        snap.forEach((d) => {
+          results.push(d.data() as ProductReview);
+        });
+      } catch (err) {
+        logFirestoreWarning(err, OperationType.LIST, `products/${pid}/reviews`);
+      }
+    })
+  );
+  results.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  return results;
 }
 
 export async function fetchMyWithdrawals(): Promise<WithdrawalRequest[]> {

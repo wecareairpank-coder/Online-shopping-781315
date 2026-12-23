@@ -2231,11 +2231,24 @@ export default function App() {
       <ReferralModal
         open={referralOpen}
         currentUser={firebaseUser}
+        isAdmin={isAdmin}
         settings={settings}
+        country={country}
         currency={currency}
         wallet={wallet}
+        catalog={catalog}
+        orders={orders}
+        wishlistCount={wishlistIds.length}
+        reviewsMap={reviewsMap}
         onWalletUpdated={setWallet}
+        onOpenProduct={(p) => handleOpenProduct(p)}
+        onOpenOrders={() => handleNavigate('orders')}
+        onOpenWishlist={() => setWishlistOpen(true)}
+        onOpenPolicies={() => handleNavigate('store', 'guarantees')}
+        onOpenSupport={() => handleNavigate('store', 'support')}
+        onOpenAdmin={() => handleNavigate('admin')}
         onSignIn={handleGoogleSignIn}
+        onSignOut={handleGoogleSignOut}
         onClose={() => setReferralOpen(false)}
       />
 

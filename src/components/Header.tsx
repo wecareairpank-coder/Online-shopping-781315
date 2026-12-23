@@ -1,4 +1,4 @@
-import { Bell, BellOff, Gift, Heart, LogOut, Menu, Moon, ShieldCheck, ShoppingBag, Sparkles, Sun, X } from 'lucide-react';
+import { Bell, BellOff, Heart, LogOut, Menu, Moon, ShieldCheck, ShoppingBag, Sparkles, Sun, User as UserIcon, Wallet, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { formatMoney } from '../catalog/pricing';
 import type { User } from '../lib/firebase';
@@ -209,8 +209,8 @@ export function Header({
             onClick={onOpenReferral}
             className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap font-bold text-[#15803D] underline-offset-4 transition-colors hover:underline dark:text-emerald-400"
           >
-            <Gift className="h-4 w-4" aria-hidden="true" />
-            <span>Refer {formatMoney(referralRewardInr, currency)}</span>
+            <Wallet className="h-4 w-4" aria-hidden="true" />
+            <span>Profile + Earning</span>
           </button>
           {isAdmin && (
             <button
@@ -282,11 +282,11 @@ export function Header({
                         setAccountOpen(false);
                         onOpenReferral();
                       }}
-                      className="flex min-h-[40px] w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-3 text-left font-semibold text-amber-700 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-500/10"
+                      className="flex min-h-[40px] w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-3 text-left font-semibold text-[#15803D] hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-500/10"
                     >
                       <span className="inline-flex items-center gap-2">
-                        <Gift className="h-4 w-4" aria-hidden="true" />
-                        <span>Refer &amp; Earn</span>
+                        <UserIcon className="h-4 w-4" aria-hidden="true" />
+                        <span>Profile + Earning</span>
                       </span>
                       <span className="font-mono text-xs font-bold">{formatMoney(walletBalanceInr, currency)}</span>
                     </button>
@@ -505,6 +505,24 @@ export function Header({
           <div className="flex flex-col gap-1 text-sm font-medium text-slate-800 dark:text-neutral-100">
             <button
               type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                onOpenReferral();
+              }}
+              className="mb-1 flex min-h-[46px] w-full cursor-pointer items-center justify-between gap-2 rounded-xl bg-emerald-50 px-3 text-left font-bold text-[#15803D] ring-1 ring-emerald-200 transition-colors hover:bg-emerald-100 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30 dark:hover:bg-emerald-500/25"
+            >
+              <span className="inline-flex items-center gap-2">
+                <UserIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Your Profile + Earning</span>
+              </span>
+              {currentUser && walletBalanceInr > 0 && (
+                <span className="rounded bg-white px-2 py-0.5 font-mono text-[11px] font-bold text-[#15803D] dark:bg-black/40 dark:text-emerald-300">
+                  {formatMoney(walletBalanceInr, currency)}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => handleLink('store', 'collection')}
               className="flex min-h-[44px] w-full cursor-pointer items-center rounded-lg px-3 text-left hover:bg-slate-100 dark:hover:bg-white/10"
             >
@@ -530,24 +548,6 @@ export function Header({
               className="flex min-h-[44px] w-full cursor-pointer items-center rounded-lg px-3 text-left hover:bg-slate-100 dark:hover:bg-white/10"
             >
               Support
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileOpen(false);
-                onOpenReferral();
-              }}
-              className="flex min-h-[44px] w-full cursor-pointer items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 text-left font-bold text-amber-800 hover:bg-amber-100 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25"
-            >
-              <span className="inline-flex items-center gap-2">
-                <Gift className="h-4 w-4" aria-hidden="true" />
-                <span>Refer &amp; Earn {formatMoney(referralRewardInr, currency)}</span>
-              </span>
-              {walletBalanceInr > 0 && (
-                <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-700 dark:bg-black/40 dark:text-emerald-300">
-                  {formatMoney(walletBalanceInr, currency)}
-                </span>
-              )}
             </button>
             {isAdmin && (
               <button

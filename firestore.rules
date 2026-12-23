@@ -11,6 +11,24 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidClaimId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function configuredReviewReward() {
+      return exists(/databases/$(database)/documents/settings/storeConfig) &&
+        'reviewMediaRewardInr' in get(/databases/$(database)/documents/settings/storeConfig).data
+        ? get(/databases/$(database)/documents/settings/storeConfig).data.reviewMediaRewardInr
+        : 10;
+    }
+
+    function configuredReferralReward() {
+      return exists(/databases/$(database)/documents/settings/storeConfig) &&
+        'referralRewardInr' in get(/databases/$(database)/documents/settings/storeConfig).data
+        ? get(/databases/$(database)/documents/settings/storeConfig).data.referralRewardInr
+        : 50;
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -234,21 +252,46 @@ service cloud.firestore {
 
     function isValidWallet(data) {
       return data.keys().hasAll(['userId', 'balanceInr', 'totalEarnedInr', 'totalWithdrawnInr', 'updatedAt']) &&
-        data.keys().hasOnly(['userId', 'email', 'displayName', 'balanceInr', 'totalEarnedInr', 'totalWithdrawnInr', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'email', 'displayName', 'balanceInr', 'totalEarnedInr', 'totalWithdrawnInr', 'lastRewardClaimId', 'updatedAt']) &&
         data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
         isValidOptionalString(data, 'email', 120) &&
         isValidOptionalString(data, 'displayName', 100) &&
+        isValidOptionalString(data, 'lastRewardClaimId', 160) &&
         data.balanceInr is number && data.balanceInr >= 0 && data.balanceInr <= 1000000 &&
         data.totalEarnedInr is number && data.totalEarnedInr >= 0 && data.totalEarnedInr <= 10000000 &&
         data.totalWithdrawnInr is number && data.totalWithdrawnInr >= 0 && data.totalWithdrawnInr <= 10000000 &&
         data.updatedAt is string && data.updatedAt.size() <= 64;
     }
 
+    function isValidReviewReward(data) {
+      return data.keys().hasAll(['id', 'userId', 'productId', 'reviewId', 'rewardAmountInr', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'productId', 'reviewId', 'rewardAmountInr', 'createdAt']) &&
+        isValidClaimId(data.id) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        isValidId(data.productId) &&
+        isValidId(data.reviewId) &&
+        data.rewardAmountInr is number && data.rewardAmountInr > 0 && data.rewardAmountInr <= 10000 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidAtomicReviewRewardCredit(userId, nextData, prevBalance, prevEarned, prevWithdrawn) {
+      return ('lastRewardClaimId' in nextData) &&
+        isValidClaimId(nextData.lastRewardClaimId) &&
+        !exists(/databases/$(database)/documents/reviewRewards/$(nextData.lastRewardClaimId)) &&
+        existsAfter(/databases/$(database)/documents/reviewRewards/$(nextData.lastRewardClaimId)) &&
+        getAfter(/databases/$(database)/documents/reviewRewards/$(nextData.lastRewardClaimId)).data.userId == userId &&
+        getAfter(/databases/$(database)/documents/reviewRewards/$(nextData.lastRewardClaimId)).data.rewardAmountInr == configuredReviewReward() &&
+        nextData.balanceInr == prevBalance + getAfter(/databases/$(database)/documents/reviewRewards/$(nextData.lastRewardClaimId)).data.rewardAmountInr &&
+        nextData.totalEarnedInr == prevEarned + getAfter(/databases/$(database)/documents/reviewRewards/$(nextData.lastRewardClaimId)).data.rewardAmountInr &&
+        nextData.totalWithdrawnInr == prevWithdrawn;
+    }
+
     function isValidWithdrawal(data) {
       return data.keys().hasAll(['id', 'userId', 'amountInr', 'payoutMethod', 'payoutDetails', 'status', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
           'id', 'userId', 'userName', 'userEmail', 'amountInr',
-          'payoutMethod', 'payoutDetails', 'status', 'adminNote', 'createdAt', 'updatedAt'
+          'payoutMethod', 'payoutDetails', 'country', 'bankDetails',
+          'status', 'adminNote', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
@@ -257,6 +300,18 @@ service cloud.firestore {
         data.amountInr is number && data.amountInr >= 1 && data.amountInr <= 1000000 &&
         data.payoutMethod in ['UPI', 'Bank'] &&
         data.payoutDetails is string && data.payoutDetails.size() >= 3 && data.payoutDetails.size() <= 400 &&
+        isValidOptionalString(data, 'country', 12) &&
+        (!('bankDetails' in data) || (
+          data.bankDetails is map &&
+          data.bankDetails.size() <= 8 &&
+          data.bankDetails.keys().hasOnly(['country', 'bankAccountHolder', 'bankName', 'accountNumber', 'ifscCode', 'upiId']) &&
+          isValidOptionalString(data.bankDetails, 'country', 12) &&
+          isValidOptionalString(data.bankDetails, 'bankAccountHolder', 100) &&
+          isValidOptionalString(data.bankDetails, 'bankName', 100) &&
+          isValidOptionalString(data.bankDetails, 'accountNumber', 48) &&
+          isValidOptionalString(data.bankDetails, 'ifscCode', 32) &&
+          isValidOptionalString(data.bankDetails, 'upiId', 120)
+        )) &&
         data.status in ['Pending', 'Paid', 'Rejected'] &&
         isValidOptionalString(data, 'adminNote', 300) &&
         data.createdAt is string && data.createdAt.size() <= 64 &&
@@ -335,7 +390,12 @@ service cloud.firestore {
         allow list: if true;
         allow create: if isValidId(productId) && isValidId(reviewId) && isVerifiedUser() &&
           isValidReview(incoming()) && hasRequiredReviewMedia(incoming()) &&
-          incoming().productId == productId && incoming().userId == request.auth.uid;
+          incoming().productId == productId && incoming().userId == request.auth.uid &&
+          (
+            !('rewardCredited' in incoming()) ||
+            incoming().rewardCredited == false ||
+            existsAfter(/databases/$(database)/documents/reviewRewards/$(request.auth.uid + '_' + productId))
+          );
         allow update: if isValidId(productId) && isValidId(reviewId) && isVerifiedUser() &&
           isValidReview(incoming()) && hasRequiredReviewMedia(incoming()) && (
             isAdmin() ||
@@ -438,7 +498,8 @@ service cloud.firestore {
       allow create: if isValidId(referralId) && isVerifiedUser() && isValidReferral(incoming()) &&
         incoming().referredUserId == request.auth.uid &&
         incoming().referrerId != request.auth.uid &&
-        incoming().status == 'Pending';
+        incoming().status == 'Pending' &&
+        incoming().rewardAmountInr == configuredReferralReward();
       allow update: if isValidId(referralId) && isVerifiedUser() && isValidReferral(incoming()) && (
         isAdmin() ||
         (
@@ -453,7 +514,27 @@ service cloud.firestore {
       allow delete: if isValidId(referralId) && isAdmin();
     }
 
-    // Customer reward wallets (owner or admin only)
+    // One-time-per-user-per-product review reward claim receipts (immutable proof for atomic wallet credits)
+    match /reviewRewards/{claimId} {
+      allow get: if isValidClaimId(claimId) && isVerifiedUser() && (
+        isAdmin() ||
+        claimId.matches('^' + request.auth.uid + '_.*')
+      );
+      allow list: if isAdmin();
+      allow create: if isValidClaimId(claimId) && isVerifiedUser() &&
+        isValidReviewReward(incoming()) &&
+        incoming().id == claimId &&
+        incoming().userId == request.auth.uid &&
+        claimId == request.auth.uid + '_' + incoming().productId &&
+        incoming().rewardAmountInr == configuredReviewReward() &&
+        incoming().rewardAmountInr > 0 &&
+        exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
+        existsAfter(/databases/$(database)/documents/products/$(incoming().productId)/reviews/$(incoming().reviewId)) &&
+        getAfter(/databases/$(database)/documents/products/$(incoming().productId)/reviews/$(incoming().reviewId)).data.userId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Customer reward wallets (owner or admin only; client can only deduct or claim a verified one-time review reward)
     match /wallets/{userId} {
       allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
       allow list: if isAdmin();
@@ -462,8 +543,10 @@ service cloud.firestore {
           request.auth.uid == userId &&
           incoming().userId == request.auth.uid &&
           incoming().totalWithdrawnInr == 0 &&
-          incoming().balanceInr <= 100 &&
-          incoming().totalEarnedInr == incoming().balanceInr
+          (
+            (incoming().balanceInr == 0 && incoming().totalEarnedInr == 0) ||
+            isValidAtomicReviewRewardCredit(userId, incoming(), 0, 0, 0)
+          )
         )
       );
       allow update: if isValidId(userId) && isVerifiedUser() && isValidWallet(incoming()) && (
@@ -471,24 +554,36 @@ service cloud.firestore {
         (
           request.auth.uid == userId &&
           incoming().userId == existing().userId &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['balanceInr', 'totalEarnedInr', 'totalWithdrawnInr', 'displayName', 'email', 'updatedAt']) &&
-          incoming().balanceInr <= existing().balanceInr + 100 &&
-          incoming().totalEarnedInr >= existing().totalEarnedInr &&
-          incoming().totalEarnedInr <= existing().totalEarnedInr + 100 &&
-          incoming().totalWithdrawnInr >= existing().totalWithdrawnInr
+          incoming().totalWithdrawnInr == existing().totalWithdrawnInr &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['balanceInr', 'totalEarnedInr', 'lastRewardClaimId', 'displayName', 'email', 'updatedAt']) &&
+          (
+            (incoming().balanceInr <= existing().balanceInr && incoming().totalEarnedInr == existing().totalEarnedInr) ||
+            isValidAtomicReviewRewardCredit(userId, incoming(), existing().balanceInr, existing().totalEarnedInr, existing().totalWithdrawnInr)
+          )
         )
       );
       allow delete: if false;
     }
 
-    // Withdrawal requests (requester creates & reads own; admin manages all payouts)
+    // Withdrawal requests (requester creates & reads own with atomic wallet deduction; admin manages all payouts)
     match /withdrawals/{withdrawalId} {
       allow get: if isValidId(withdrawalId) && isVerifiedUser() && (isAdmin() || existing().userId == request.auth.uid);
       allow list: if isVerifiedUser() && (isAdmin() || resource.data.userId == request.auth.uid);
       allow create: if isValidId(withdrawalId) && isVerifiedUser() && isValidWithdrawal(incoming()) &&
-        incoming().userId == request.auth.uid && incoming().status == 'Pending';
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'Pending' &&
+        exists(/databases/$(database)/documents/wallets/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balanceInr >= incoming().amountInr &&
+        getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balanceInr ==
+          get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balanceInr - incoming().amountInr;
       allow update: if isValidId(withdrawalId) && isAdmin() && isValidWithdrawal(incoming()) &&
-        incoming().userId == existing().userId && incoming().amountInr == existing().amountInr;
+        existing().status == 'Pending' &&
+        incoming().status in ['Paid', 'Rejected'] &&
+        incoming().userId == existing().userId &&
+        incoming().amountInr == existing().amountInr &&
+        incoming().payoutMethod == existing().payoutMethod &&
+        incoming().payoutDetails == existing().payoutDetails &&
+        incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(withdrawalId) && isAdmin();
     }
 

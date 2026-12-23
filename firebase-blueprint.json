@@ -166,6 +166,7 @@
         "balanceInr": { "type": "number" },
         "totalEarnedInr": { "type": "number" },
         "totalWithdrawnInr": { "type": "number" },
+        "lastRewardClaimId": { "type": "string", "maxLength": 160 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "balanceInr", "totalEarnedInr", "totalWithdrawnInr", "updatedAt"]
@@ -182,6 +183,8 @@
         "amountInr": { "type": "number" },
         "payoutMethod": { "type": "string", "enum": ["UPI", "Bank"] },
         "payoutDetails": { "type": "string", "maxLength": 400 },
+        "country": { "type": "string", "maxLength": 12 },
+        "bankDetails": { "type": "object" },
         "status": { "type": "string", "enum": ["Pending", "Paid", "Rejected"] },
         "adminNote": { "type": "string", "maxLength": 300 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -204,6 +207,48 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "title", "message", "type", "ownerId", "createdAt"]
+    },
+    "ResellerOrder": {
+      "title": "ResellerOrder",
+      "description": "Tracks reseller margin earned per order item with 7-day post-delivery wallet payout hold.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "resellerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "resellerName": { "type": "string", "maxLength": 100 },
+        "resellerEmail": { "type": "string", "maxLength": 120 },
+        "buyerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "buyerName": { "type": "string", "maxLength": 100 },
+        "orderNumber": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "variant": { "type": "string", "maxLength": 100 },
+        "quantity": { "type": "number" },
+        "baseUnitPriceInr": { "type": "number" },
+        "marginPerUnitInr": { "type": "number" },
+        "totalMarginInr": { "type": "number" },
+        "status": { "type": "string", "enum": ["Pending", "Processing", "Credited", "Cancelled"] },
+        "orderDeliveredAt": { "type": "string", "format": "date-time" },
+        "eligibleAt": { "type": "string", "format": "date-time" },
+        "creditedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "resellerId", "buyerId", "orderNumber", "productId", "productName", "quantity", "baseUnitPriceInr", "marginPerUnitInr", "totalMarginInr", "status", "createdAt", "updatedAt"]
+    },
+    "ReviewReward": {
+      "title": "ReviewReward",
+      "description": "Immutable one-time-per-user-per-product receipt authorizing an atomic review media wallet credit.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reviewId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rewardAmountInr": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "productId", "reviewId", "rewardAmountInr", "createdAt"]
     }
   },
   "firestore": {
@@ -250,6 +295,14 @@
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/StoreNotification" },
       "description": "Public store update broadcasts created by verified admins."
+    },
+    "/resellerOrders/{resellerOrderId}": {
+      "schema": { "$ref": "#/entities/ResellerOrder" },
+      "description": "Reseller margin records visible to reseller, buyer, and verified admin."
+    },
+    "/reviewRewards/{claimId}": {
+      "schema": { "$ref": "#/entities/ReviewReward" },
+      "description": "Immutable one-time review reward receipts used to verify atomic wallet credits."
     }
   }
 }

@@ -3102,13 +3102,30 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                             <span className="font-mono text-emerald-700 dark:text-emerald-400">
                               · ₹{req.amountInr}
                             </span>
+                            {req.country && (
+                              <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#0284C7] dark:bg-sky-500/20 dark:text-[#29B6F6]">
+                                {req.country}
+                              </span>
+                            )}
                           </p>
                           <p className="text-xs text-slate-500 dark:text-neutral-400">
                             {req.userEmail} · {new Date(req.createdAt).toLocaleString()}
                           </p>
-                          <p className="mt-1.5 rounded bg-white px-2.5 py-1 font-mono text-xs text-[#111827] ring-1 ring-slate-200 dark:bg-[#121212] dark:text-white dark:ring-white/10">
-                            {req.payoutMethod}: {req.payoutDetails}
-                          </p>
+                          {req.bankDetails ? (
+                            <div className="mt-1.5 space-y-0.5 rounded bg-white px-2.5 py-1.5 font-mono text-[11px] text-[#111827] ring-1 ring-slate-200 dark:bg-[#121212] dark:text-white dark:ring-white/10">
+                              <p className="font-bold">
+                                {req.payoutMethod} · {req.bankDetails.country} — {req.bankDetails.bankAccountHolder}
+                              </p>
+                              <p>
+                                Bank: {req.bankDetails.bankName} · A/C: {req.bankDetails.accountNumber} · Code: {req.bankDetails.ifscCode}
+                              </p>
+                              {req.bankDetails.upiId && <p>UPI: {req.bankDetails.upiId}</p>}
+                            </div>
+                          ) : (
+                            <p className="mt-1.5 rounded bg-white px-2.5 py-1 font-mono text-xs text-[#111827] ring-1 ring-slate-200 dark:bg-[#121212] dark:text-white dark:ring-white/10">
+                              {req.payoutMethod}: {req.payoutDetails}
+                            </p>
+                          )}
                         </div>
                         <span
                           className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${

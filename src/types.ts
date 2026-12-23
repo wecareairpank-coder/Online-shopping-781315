@@ -202,6 +202,7 @@ export interface WalletRecord {
   balanceInr: number;
   totalEarnedInr: number;
   totalWithdrawnInr: number;
+  lastRewardClaimId?: string;
   updatedAt: string;
 }
 
@@ -215,6 +216,15 @@ export interface WithdrawalRequest {
   amountInr: number;
   payoutMethod: 'UPI' | 'Bank';
   payoutDetails: string;
+  country?: string;
+  bankDetails?: {
+    country: string;
+    bankAccountHolder: string;
+    bankName: string;
+    accountNumber: string;
+    ifscCode: string;
+    upiId?: string;
+  };
   status: WithdrawalStatus;
   adminNote?: string;
   createdAt: string;
