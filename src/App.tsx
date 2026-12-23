@@ -861,10 +861,23 @@ export default function App() {
     [catalog, country]
   );
 
+  const dynamicCategories = useMemo(() => {
+    const out: ProductCategory[] = [...CATEGORIES];
+    const seen = new Set(out.map((c) => c.toLowerCase()));
+    for (const p of visibleCatalog) {
+      const cat = (p.category || '').trim();
+      if (cat && !seen.has(cat.toLowerCase())) {
+        seen.add(cat.toLowerCase());
+        out.push(cat);
+      }
+    }
+    return out;
+  }, [visibleCatalog]);
+
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = visibleCatalog.filter((p) => {
-      const matchesCat = activeCategory === 'All' || p.category === activeCategory;
+      const matchesCat = activeCategory === 'All' || p.category.toLowerCase() === activeCategory.toLowerCase();
       const matchesQuery =
         !q ||
         p.name.toLowerCase().includes(q) ||
@@ -1794,7 +1807,7 @@ export default function App() {
 
                 {filterOpen && (
                   <div className="flex flex-wrap items-center gap-2 pt-1" role="tablist" aria-label="Product categories">
-                    {CATEGORIES.map((category) => {
+                    {dynamicCategories.map((category) => {
                       const active = activeCategory === category;
                       return (
                         <button

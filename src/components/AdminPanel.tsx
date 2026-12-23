@@ -260,10 +260,13 @@ async function encodeHdDataUrl(
  * Browser-mode HD uploader: preserves original untouched bytes for small photos
  * and encodes larger photos at Full HD (1920px, high-quality smoothing, 0.90 quality).
  */
-async function compressImageToDataUrl(file: File): Promise<string> {
+async function compressImageToDataUrl(file: File, compactForMulti = false): Promise<string> {
   const rawUrl = await fileToDataUrl(file);
-  if (file.size <= 420 * 1024) {
+  if (!compactForMulti && file.size <= 420 * 1024) {
     return rawUrl;
+  }
+  if (compactForMulti) {
+    return encodeHdDataUrl(rawUrl, 'image/jpeg', 960, 0.72);
   }
   return encodeHdDataUrl(rawUrl, file.type, 1920, 0.90);
 }
@@ -292,6 +295,9 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
   const [customSizeDraft, setCustomSizeDraft] = useState('');
+  const [colorDraft, setColorDraft] = useState('');
+  const [previewColor, setPreviewColor] = useState('');
+  const [uploadingColorKey, setUploadingColorKey] = useState<string | null>(null);
   const [imageUrlDraft, setImageUrlDraft] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
   const [uploadingVideo, setUploadingVideo] = useState(false);
@@ -601,6 +607,8 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
   const openNewProductForm = () => {
     setForm(EMPTY_FORM);
     setCustomSizeDraft('');
+    setColorDraft('');
+    setPreviewColor('');
     setImageUrlDraft('');
     setFormOpen(true);
   };
@@ -614,6 +622,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
           : []
     ).filter((u) => !u.includes('/assets/'));
 
+    const loadedImages = existingImages.slice(0, 10);
     setForm({
       id: product.id,
       name: product.name,
@@ -628,17 +637,19 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       targetMarket: product.targetMarket || 'both',
       stockQuantity:
         typeof product.stockQuantity === 'number' ? String(product.stockQuantity) : '',
-      images: existingImages.slice(0, 5),
+      images: loadedImages,
       variantImageIndex:
         sanitizeVariantImageIndex(
           product.variantImageIndex as Record<string, unknown> | undefined,
           product.variants,
-          existingImages.slice(0, 5).length
+          loadedImages.length
         ) || {},
       videoUrl: product.videoUrl || '',
       isDigital: Boolean(product.isDigital),
     });
     setCustomSizeDraft('');
+    setColorDraft('');
+    setPreviewColor(product.variants[0] || '');
     setImageUrlDraft('');
     setFormOpen(true);
   };
@@ -690,14 +701,15 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
     const fileList = Array.from(e.target.files ?? []);
     if (fileList.length === 0 || !token) return;
 
-    const remainingSlots = 5 - form.images.length;
+    const remainingSlots = 10 - form.images.length;
     if (remainingSlots <= 0) {
-      setNotice({ type: 'error', text: 'You can upload up to 5 photos per product.' });
+      setNotice({ type: 'error', text: 'You can upload up to 10 photos per product.' });
       e.target.value = '';
       return;
     }
 
     const filesToUpload = fileList.slice(0, remainingSlots);
+    const useCompact = form.images.length + filesToUpload.length > 3;
     setUploadingImage(true);
     const uploadedUrls: string[] = [];
 
@@ -717,7 +729,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         }
 
         if (!authStatus.serverAvailable) {
-          const dataUrl = await compressImageToDataUrl(file);
+          const dataUrl = await compressImageToDataUrl(file, useCompact);
           uploadedUrls.push(dataUrl);
           continue;
         }
@@ -747,7 +759,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       if (uploadedUrls.length > 0) {
         setForm((prev) => ({
           ...prev,
-          images: [...prev.images, ...uploadedUrls].slice(0, 5),
+          images: [...prev.images, ...uploadedUrls].slice(0, 10),
         }));
         setNotice({
           type: 'ok',
@@ -762,6 +774,121 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
     }
   };
 
+  const handleAddColor = (rawName: string) => {
+    const clean = rawName
+      .replace(/[\u0000-\u001F\u007F]/g, '')
+      .replace(/,/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 40);
+    if (!clean) return;
+    setForm((prev) => {
+      const current = parseColorVariants(prev.variantsText).filter(
+        (v) => v.toLowerCase() !== 'standard'
+      );
+      if (current.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+        return prev;
+      }
+      const next = [...current, clean].slice(0, 20);
+      return { ...prev, variantsText: next.join(', ') };
+    });
+    setPreviewColor(clean);
+    setColorDraft('');
+  };
+
+  const handleRemoveColor = (colorToRemove: string) => {
+    const targetLower = colorToRemove.toLowerCase();
+    setForm((prev) => {
+      const current = parseColorVariants(prev.variantsText).filter(
+        (v) => v.toLowerCase() !== targetLower
+      );
+      const nextMap: Record<string, number> = {};
+      for (const [k, v] of Object.entries(prev.variantImageIndex || {})) {
+        if (k.toLowerCase() !== targetLower) {
+          nextMap[k] = v;
+        }
+      }
+      return {
+        ...prev,
+        variantsText: current.length > 0 ? current.join(', ') : 'Standard',
+        variantImageIndex: nextMap,
+      };
+    });
+  };
+
+  const handleUploadColorPhoto = async (
+    colorName: string,
+    e: ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !token) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setNotice({ type: 'error', text: `${file.name}: Use JPG, PNG, or WebP format.` });
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setNotice({ type: 'error', text: `${file.name}: Image must be under 10 MB.` });
+      return;
+    }
+    const existingIdx = form.variantImageIndex[colorName];
+    if (existingIdx === undefined && form.images.length >= 10) {
+      setNotice({ type: 'error', text: 'Maximum 10 photos per product.' });
+      return;
+    }
+    setUploadingColorKey(colorName);
+    try {
+      let imageUrl = '';
+      if (!authStatus.serverAvailable) {
+        imageUrl = await compressImageToDataUrl(file, true);
+      } else {
+        const base64 = await fileToDataUrl(file);
+        const res = await fetch('./api/admin/upload', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ contentType: file.type, base64 }),
+        });
+        const data = (await res.json()) as { imageUrl?: string; error?: string };
+        if (!res.ok || !data.imageUrl) {
+          setNotice({ type: 'error', text: data.error || 'Color photo upload failed.' });
+          return;
+        }
+        imageUrl = data.imageUrl;
+      }
+
+      setForm((prev) => {
+        const nextImages = [...prev.images];
+        let targetIdx = prev.variantImageIndex[colorName];
+        if (typeof targetIdx === 'number' && targetIdx >= 0 && targetIdx < nextImages.length) {
+          nextImages[targetIdx] = imageUrl;
+        } else if (nextImages.length < 10) {
+          nextImages.push(imageUrl);
+          targetIdx = nextImages.length - 1;
+        } else {
+          targetIdx = 0;
+          nextImages[0] = imageUrl;
+        }
+        return {
+          ...prev,
+          images: nextImages,
+          variantImageIndex: {
+            ...prev.variantImageIndex,
+            [colorName]: targetIdx,
+          },
+        };
+      });
+      setPreviewColor(colorName);
+      setNotice({ type: 'ok', text: `Photo linked to "${colorName}" color!` });
+    } catch {
+      setNotice({ type: 'error', text: 'Could not upload color photo.' });
+    } finally {
+      setUploadingColorKey(null);
+    }
+  };
+
   const handleAddImageUrl = () => {
     const trimmed = imageUrlDraft.trim();
     if (!trimmed) return;
@@ -769,8 +896,8 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       setNotice({ type: 'error', text: 'Image link must start with https://' });
       return;
     }
-    if (form.images.length >= 5) {
-      setNotice({ type: 'error', text: 'Maximum 5 photos per product.' });
+    if (form.images.length >= 10) {
+      setNotice({ type: 'error', text: 'Maximum 10 photos per product.' });
       return;
     }
     if (!form.images.includes(trimmed)) {
@@ -854,6 +981,14 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
     const mrpRaw = form.mrpInr.trim();
     const mrpNum = mrpRaw ? Number(mrpRaw) : undefined;
 
+    const cleanCategory = form.category
+      .replace(/[\u0000-\u001F\u007F]/g, '')
+      .trim()
+      .slice(0, 40);
+    if (!cleanCategory || cleanCategory.toLowerCase() === 'all') {
+      setNotice({ type: 'error', text: 'Please select or write a valid category name.' });
+      return;
+    }
     if (form.name.trim().length < 2) {
       setNotice({ type: 'error', text: 'Product name is required.' });
       return;
@@ -867,29 +1002,26 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       return;
     }
 
-    const variants = form.variantsText
-      .split(',')
-      .map((v) => v.trim())
-      .filter(Boolean);
+    const variants = parseColorVariants(form.variantsText);
 
     // Auto-include any pasted https:// image link even if the user skipped clicking "Add URL"
     const pendingUrl = imageUrlDraft.trim();
     let finalImages = [...form.images];
     if (pendingUrl) {
-      if (!pendingUrl.startsWith('https://') && !pendingUrl.startsWith('http://')) {
+      if (!pendingUrl.startsWith('https://')) {
         setNotice({ type: 'error', text: 'Image URL must start with https://' });
         return;
       }
-      if (!finalImages.includes(pendingUrl) && finalImages.length < 5) {
+      if (!finalImages.includes(pendingUrl) && finalImages.length < 10) {
         finalImages.push(pendingUrl);
       }
     }
-    finalImages = finalImages.slice(0, 5);
+    finalImages = finalImages.slice(0, 10);
 
     setSavingProduct(true);
     try {
       const isEdit = Boolean(form.id);
-      const cleanSizes = sanitizeSizes(form.sizes, form.category);
+      const cleanSizes = sanitizeSizes(form.sizes, cleanCategory);
       const rawStock = form.stockQuantity.trim();
       const parsedStock =
         rawStock === ''
@@ -899,8 +1031,8 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
             : undefined;
       const payload = {
         name: form.name.trim(),
-        category: form.category,
-        subtitle: form.subtitle.trim() || `${form.category} collection`,
+        category: cleanCategory,
+        subtitle: form.subtitle.trim() || `${cleanCategory} collection`,
         description:
           form.description.trim() ||
           (form.targetMarket === 'international'
@@ -926,7 +1058,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
           return isSafeVideoUrl(v) ? v : undefined;
         })(),
         imageAlt: form.name.trim(),
-        isDigital: form.category === 'Gift' && form.isDigital,
+        isDigital: cleanCategory === 'Gift' && form.isDigital,
       };
 
       if (form.videoUrl.trim() && !isSafeVideoUrl(form.videoUrl.trim())) {
@@ -3025,22 +3157,51 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
 
               <div>
                 <label htmlFor="p-category" className="block text-xs font-semibold text-neutral-700 dark:text-neutral-200">
-                  Category
+                  Category <span className="font-normal text-neutral-500">(pick or write your own)</span>
                 </label>
-                <select
-                  id="p-category"
-                  value={form.category}
-                  onChange={(e) =>
-                    handleCategoryChange(e.target.value as Exclude<ProductCategory, 'All'>)
-                  }
-                  className="mt-1.5 w-full rounded-lg border border-black/15 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#121212] dark:text-white"
-                >
-                  {PRODUCT_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
+                <div className="mt-1.5 flex gap-2">
+                  <input
+                    id="p-category"
+                    type="text"
+                    required
+                    maxLength={40}
+                    list="admin-category-suggestions"
+                    value={form.category}
+                    onChange={(e) => handleCategoryChange(e.target.value)}
+                    placeholder="e.g. Kurti, Kitchen, Bags, Jewellery"
+                    className="flex-1 rounded-lg border border-black/15 bg-white px-3.5 py-2 text-sm text-[#111827] focus:border-[#29B6F6] focus:outline-none focus:ring-2 focus:ring-[#29B6F6]/25 dark:border-white/20 dark:bg-[#121212] dark:text-white"
+                  />
+                  <select
+                    aria-label="Choose preset category"
+                    value={PRODUCT_CATEGORIES.includes(form.category) ? form.category : ''}
+                    onChange={(e) => {
+                      if (e.target.value) handleCategoryChange(e.target.value);
+                    }}
+                    className="w-32 shrink-0 rounded-lg border border-black/15 bg-white px-2 py-2 text-xs font-semibold text-[#111827] focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#121212] dark:text-white"
+                  >
+                    <option value="">Presets...</option>
+                    {Array.from(
+                      new Set([
+                        ...PRODUCT_CATEGORIES,
+                        ...products.map((p) => p.category).filter(Boolean),
+                      ])
+                    ).map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <datalist id="admin-category-suggestions">
+                  {Array.from(
+                    new Set([
+                      ...PRODUCT_CATEGORIES,
+                      ...products.map((p) => p.category).filter(Boolean),
+                    ])
+                  ).map((c) => (
+                    <option key={c} value={c} />
                   ))}
-                </select>
+                </datalist>
               </div>
 
               <div>
@@ -3205,27 +3366,277 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                 </div>
               )}
 
-              <div>
-                <label htmlFor="p-variants" className="block text-xs font-semibold text-neutral-700 dark:text-neutral-200">
-                  {getCategorySizeGroup(form.category)
-                    ? 'Colors / Options (comma separated)'
-                    : 'Variants (comma separated)'}
-                </label>
-                <input
-                  id="p-variants"
-                  type="text"
-                  value={form.variantsText}
-                  onChange={(e) => setForm({ ...form, variantsText: e.target.value })}
-                  placeholder={
-                    getCategorySizeGroup(form.category)
-                      ? 'Black, Red, Blue, Green'
-                      : 'Black, Red, Blue, Green'
+              <div className="sm:col-span-2 rounded-xl border border-sky-200 bg-sky-50/50 p-3.5 dark:border-sky-500/25 dark:bg-sky-500/5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <label htmlFor="p-color-draft" className="block text-xs font-bold text-[#111827] dark:text-white">
+                      Multiple Colors &amp; Color Photos (Live for Customers)
+                    </label>
+                    <p className="text-[11px] text-neutral-600 dark:text-neutral-400">
+                      Add colors below and upload each color&apos;s photo directly — customers can tap colors and see each photo live!
+                    </p>
+                  </div>
+                  {(() => {
+                    const currentColors = parseColorVariants(form.variantsText).filter(
+                      (v) => v.toLowerCase() !== 'standard'
+                    );
+                    if (form.images.length === 0 || currentColors.length === 0) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const autoMap: Record<string, number> = {};
+                          currentColors.forEach((c, idx) => {
+                            if (idx < form.images.length) autoMap[c] = idx;
+                          });
+                          setForm((prev) => ({ ...prev, variantImageIndex: autoMap }));
+                        }}
+                        className="cursor-pointer rounded-lg bg-[#0284C7] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#0369A1] dark:bg-[#29B6F6] dark:text-black"
+                      >
+                        Auto-Match 1→1
+                      </button>
+                    );
+                  })()}
+                </div>
+
+                {/* Add custom color input */}
+                <div className="mt-2.5 flex gap-2">
+                  <input
+                    id="p-color-draft"
+                    type="text"
+                    maxLength={40}
+                    value={colorDraft}
+                    onChange={(e) => setColorDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddColor(colorDraft);
+                      }
+                    }}
+                    placeholder="Type color name (e.g. Black, Red, Navy Blue)"
+                    className="flex-1 rounded-lg border border-black/15 bg-white px-3 py-2 text-xs text-[#111827] focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#121212] dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleAddColor(colorDraft)}
+                    className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-[#1B9E00] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#158000]"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Add Color</span>
+                  </button>
+                </div>
+
+                {/* Quick 1-tap color presets */}
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {['Black', 'White', 'Red', 'Blue', 'Green', 'Yellow', 'Pink', 'Grey', 'Navy', 'Brown', 'Purple', 'Orange', 'Gold', 'Maroon'].map((preset) => {
+                    const hex = getColorHex(preset);
+                    const alreadyAdded = parseColorVariants(form.variantsText).some(
+                      (c) => c.toLowerCase() === preset.toLowerCase()
+                    );
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() =>
+                          alreadyAdded ? handleRemoveColor(preset) : handleAddColor(preset)
+                        }
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-all ${
+                          alreadyAdded
+                            ? 'bg-[#0284C7] text-white ring-1 ring-[#0284C7] dark:bg-[#29B6F6] dark:text-black'
+                            : 'bg-white text-neutral-700 ring-1 ring-black/15 hover:bg-neutral-100 dark:bg-[#121212] dark:text-neutral-200 dark:ring-white/15'
+                        }`}
+                      >
+                        {hex && (
+                          <span
+                            className={`h-2.5 w-2.5 rounded-full ${
+                              isLightSwatchHex(hex) ? 'ring-1 ring-slate-300' : ''
+                            }`}
+                            style={{ backgroundColor: hex }}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>{preset}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Active Color Cards with Direct Photo Upload */}
+                {(() => {
+                  const activeColors = parseColorVariants(form.variantsText).filter(
+                    (v) => v.toLowerCase() !== 'standard'
+                  );
+                  if (activeColors.length === 0) {
+                    return (
+                      <p className="mt-2.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+                        Optional: Leave empty for a single standard option, or tap/add multiple colors above.
+                      </p>
+                    );
                   }
-                  className="mt-1.5 w-full rounded-lg border border-black/15 bg-white px-3.5 py-2 text-sm text-[#111827] focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#121212] dark:text-white"
-                />
-                <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
-                  Write 3–4 colors separated by commas (e.g. Black, Red, Blue, Green), then link each color to its photo below.
-                </p>
+                  const activePreview =
+                    activeColors.find((c) => c === previewColor) || activeColors[0];
+                  const previewIdx = form.variantImageIndex[activePreview];
+                  const previewImg =
+                    typeof previewIdx === 'number' ? form.images[previewIdx] : form.images[0];
+
+                  return (
+                    <>
+                      <div className="mt-3 space-y-2">
+                        {activeColors.map((colorName) => {
+                          const swatchHex = getColorHex(colorName);
+                          const mappedIdx = form.variantImageIndex[colorName];
+                          const mappedSrc =
+                            typeof mappedIdx === 'number' ? form.images[mappedIdx] : undefined;
+                          const isUploadingThis = uploadingColorKey === colorName;
+                          return (
+                            <div
+                              key={colorName}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12"
+                            >
+                              <div className="flex items-center gap-2">
+                                {mappedSrc ? (
+                                  <img
+                                    src={mappedSrc}
+                                    alt={colorName}
+                                    referrerPolicy="no-referrer"
+                                    className="h-9 w-9 shrink-0 rounded-md object-cover ring-1 ring-black/10 dark:ring-white/20"
+                                  />
+                                ) : swatchHex ? (
+                                  <span
+                                    className={`h-6 w-6 shrink-0 rounded-full ${
+                                      isLightSwatchHex(swatchHex)
+                                        ? 'ring-1 ring-slate-300 dark:ring-white/40'
+                                        : ''
+                                    }`}
+                                    style={{ backgroundColor: swatchHex }}
+                                    aria-hidden="true"
+                                  />
+                                ) : null}
+                                <div>
+                                  <p className="text-xs font-bold text-[#111827] dark:text-white">
+                                    {colorName}
+                                  </p>
+                                  <p className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                                    {mappedSrc
+                                      ? `Linked to Photo ${mappedIdx + 1}`
+                                      : 'No photo linked yet'}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <label className="inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-md bg-sky-100 px-2.5 py-1 text-[11px] font-bold text-[#0284C7] hover:bg-sky-200 dark:bg-sky-500/20 dark:text-[#7DD3FC]">
+                                  <ImagePlus className="h-3 w-3" aria-hidden="true" />
+                                  <span>{isUploadingThis ? 'Uploading...' : 'Upload Photo'}</span>
+                                  <input
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp"
+                                    disabled={isUploadingThis}
+                                    onChange={(e) => handleUploadColorPhoto(colorName, e)}
+                                    className="sr-only"
+                                  />
+                                </label>
+                                {form.images.length > 0 && (
+                                  <div className="flex items-center gap-1">
+                                    {form.images.map((imgSrc, imgIdx) => {
+                                      const selected = mappedIdx === imgIdx;
+                                      return (
+                                        <button
+                                          key={`${colorName}-pick-${imgIdx}`}
+                                          type="button"
+                                          title={`Use Photo ${imgIdx + 1} for ${colorName}`}
+                                          onClick={() => {
+                                            setForm((prev) => ({
+                                              ...prev,
+                                              variantImageIndex: {
+                                                ...prev.variantImageIndex,
+                                                [colorName]: imgIdx,
+                                              },
+                                            }));
+                                            setPreviewColor(colorName);
+                                          }}
+                                          className={`relative h-7 w-7 cursor-pointer overflow-hidden rounded transition-all ${
+                                            selected
+                                              ? 'ring-2 ring-[#0284C7] dark:ring-[#29B6F6]'
+                                              : 'opacity-50 ring-1 ring-black/10 hover:opacity-100'
+                                          }`}
+                                        >
+                                          <img
+                                            src={imgSrc}
+                                            alt={`Photo ${imgIdx + 1}`}
+                                            referrerPolicy="no-referrer"
+                                            className="h-full w-full object-cover"
+                                          />
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveColor(colorName)}
+                                  aria-label={`Remove ${colorName} color`}
+                                  className="cursor-pointer rounded p-1 text-neutral-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Live Customer Preview */}
+                      <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-white p-2.5 ring-1 ring-emerald-200 dark:bg-[#121212] dark:ring-emerald-500/30">
+                        {previewImg ? (
+                          <img
+                            src={previewImg}
+                            alt={activePreview}
+                            referrerPolicy="no-referrer"
+                            className="h-14 w-14 shrink-0 rounded-lg object-cover ring-1 ring-black/10 dark:ring-white/20"
+                          />
+                        ) : (
+                          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-[10px] font-semibold text-neutral-400 dark:bg-[#1E1E1E]">
+                            Photo
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+                            Live Customer Preview · {activePreview}
+                          </p>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {activeColors.map((c) => {
+                              const hex = getColorHex(c);
+                              const active = c === activePreview;
+                              return (
+                                <button
+                                  key={`prev-${c}`}
+                                  type="button"
+                                  onClick={() => setPreviewColor(c)}
+                                  className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                    active
+                                      ? 'bg-sky-50 text-[#0284C7] ring-1 ring-[#0284C7] dark:bg-sky-500/20 dark:text-[#29B6F6] dark:ring-[#29B6F6]'
+                                      : 'bg-neutral-100 text-neutral-700 dark:bg-[#1E1E1E] dark:text-neutral-300'
+                                  }`}
+                                >
+                                  {hex && (
+                                    <span
+                                      className={`h-2.5 w-2.5 rounded-full ${
+                                        isLightSwatchHex(hex) ? 'ring-1 ring-slate-300' : ''
+                                      }`}
+                                      style={{ backgroundColor: hex }}
+                                    />
+                                  )}
+                                  <span>{c}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
 
               <div>
@@ -3314,29 +3725,29 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
               <div className="sm:col-span-2">
                 <div className="flex items-center justify-between">
                   <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-200">
-                    HD Product Photos (up to 5)
+                    All Product Photos (up to 10)
                   </label>
                   <span className="text-xs text-neutral-600 tabular-nums dark:text-neutral-400">
-                    {form.images.length} / 5 added
+                    {form.images.length} / 10 added
                   </span>
                 </div>
 
                 <div className="mt-1.5 flex flex-wrap items-center gap-3">
                   <label
                     className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold ${
-                      form.images.length >= 5
+                      form.images.length >= 10
                         ? 'cursor-not-allowed bg-neutral-100 text-neutral-400 dark:bg-[#1E1E1E] dark:text-neutral-500'
                         : 'cursor-pointer bg-neutral-100 text-[#111827] hover:bg-neutral-200 dark:bg-[#1E1E1E] dark:text-neutral-100 dark:hover:bg-[#262626]'
                     }`}
                   >
                     <ImagePlus className="h-4 w-4" aria-hidden="true" />
                     <span>
-                      {uploadingImage ? 'Uploading HD...' : 'Upload HD Photos (JPG/PNG/WebP · up to 10 MB)'}
+                      {uploadingImage ? 'Uploading HD...' : 'Upload Photos (JPG/PNG/WebP · up to 10 MB)'}
                     </span>
                     <input
                       type="file"
                       multiple
-                      disabled={form.images.length >= 5 || uploadingImage}
+                      disabled={form.images.length >= 10 || uploadingImage}
                       accept="image/jpeg,image/png,image/webp"
                       onChange={handleImageFileChange}
                       className="sr-only"
@@ -3355,7 +3766,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   <button
                     type="button"
                     onClick={handleAddImageUrl}
-                    disabled={form.images.length >= 5}
+                    disabled={form.images.length >= 10}
                     className="cursor-pointer whitespace-nowrap rounded-lg bg-[#1B9E00] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#158000] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     Add URL
@@ -3403,103 +3814,6 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                     ))}
                   </div>
                 )}
-
-                {(() => {
-                  const parsedColors = parseColorVariants(form.variantsText).filter(
-                    (v) => v.toLowerCase() !== 'standard'
-                  );
-                  if (form.images.length === 0 || parsedColors.length === 0) return null;
-                  return (
-                    <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50/60 p-3 dark:border-sky-500/25 dark:bg-sky-500/5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <p className="text-xs font-bold text-[#111827] dark:text-white">
-                            Link Each Color to Its Photo
-                          </p>
-                          <p className="text-[11px] text-neutral-600 dark:text-neutral-400">
-                            When customers tap a color, the matching photo shows automatically.
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const autoMap: Record<string, number> = {};
-                            parsedColors.forEach((c, idx) => {
-                              if (idx < form.images.length) autoMap[c] = idx;
-                            });
-                            setForm((prev) => ({ ...prev, variantImageIndex: autoMap }));
-                          }}
-                          className="cursor-pointer rounded-lg bg-[#0284C7] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#0369A1] dark:bg-[#29B6F6] dark:text-black"
-                        >
-                          Auto-Match 1→1
-                        </button>
-                      </div>
-                      <div className="mt-2.5 space-y-2">
-                        {parsedColors.map((colorName) => {
-                          const swatchHex = getColorHex(colorName);
-                          const mappedIdx = form.variantImageIndex[colorName];
-                          return (
-                            <div
-                              key={colorName}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-2 ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/10"
-                            >
-                              <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#111827] dark:text-white">
-                                {swatchHex && (
-                                  <span
-                                    className={`h-3.5 w-3.5 rounded-full ${
-                                      isLightSwatchHex(swatchHex)
-                                        ? 'ring-1 ring-slate-300 dark:ring-white/40'
-                                        : ''
-                                    }`}
-                                    style={{ backgroundColor: swatchHex }}
-                                    aria-hidden="true"
-                                  />
-                                )}
-                                <span>{colorName}</span>
-                              </span>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {form.images.map((imgSrc, imgIdx) => {
-                                  const selected = mappedIdx === imgIdx;
-                                  return (
-                                    <button
-                                      key={`${colorName}-${imgIdx}`}
-                                      type="button"
-                                      onClick={() =>
-                                        setForm((prev) => ({
-                                          ...prev,
-                                          variantImageIndex: {
-                                            ...prev.variantImageIndex,
-                                            [colorName]: imgIdx,
-                                          },
-                                        }))
-                                      }
-                                      title={`Link ${colorName} to Photo ${imgIdx + 1}`}
-                                      className={`relative h-9 w-9 cursor-pointer overflow-hidden rounded-md transition-all ${
-                                        selected
-                                          ? 'ring-2 ring-[#0284C7] dark:ring-[#29B6F6]'
-                                          : 'opacity-55 ring-1 ring-black/10 hover:opacity-100 dark:ring-white/15'
-                                      }`}
-                                    >
-                                      <img
-                                        src={imgSrc}
-                                        alt={`Photo ${imgIdx + 1}`}
-                                        referrerPolicy="no-referrer"
-                                        className="h-full w-full object-cover"
-                                      />
-                                      <span className="absolute bottom-0 right-0 rounded-tl bg-black/75 px-1 text-[8px] font-bold text-white">
-                                        {imgIdx + 1}
-                                      </span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })()}
               </div>
 
               {/* Product Video Upload or YouTube / Google Drive / MP4 Link */}

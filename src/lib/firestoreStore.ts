@@ -33,6 +33,7 @@ import type {
   WithdrawalStatus,
 } from '../types';
 import { sanitizeVariantImageIndex } from '../utils/variantAndDelivery';
+import { isSafeImageUrl } from '../catalog/pricing';
 
 const SETTINGS_DOC_ID = 'storeConfig';
 
@@ -205,13 +206,17 @@ export async function saveCloudProduct(product: Product): Promise<boolean> {
       : product.imageUrl
         ? [product.imageUrl]
         : [];
+  const validRawImages = rawImages
+    .filter((img): img is string => typeof img === 'string' && isSafeImageUrl(img))
+    .slice(0, 10);
   const safeImages: string[] = [];
   let runningBytes = 0;
-  for (const img of rawImages.slice(0, 6)) {
-    const compressed =
-      videoBytes > 300_000
-        ? await compressDataUrlForFirestore(img, 720, 0.72)
-        : await compressDataUrlForFirestore(img);
+  const maxWidth =
+    videoBytes > 300_000 ? 640 : validRawImages.length > 6 ? 720 : 1080;
+  const quality =
+    videoBytes > 300_000 ? 0.62 : validRawImages.length > 6 ? 0.66 : 0.78;
+  for (const img of validRawImages) {
+    const compressed = await compressDataUrlForFirestore(img, maxWidth, quality);
     if (compressed.startsWith('data:') && runningBytes + compressed.length > maxInlineImageBytes) {
       break;
     }
@@ -219,11 +224,16 @@ export async function saveCloudProduct(product: Product): Promise<boolean> {
     if (compressed.startsWith('data:')) runningBytes += compressed.length;
   }
 
+  const safeCategory = (product.category || '')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .trim()
+    .slice(0, 40) || 'Other';
+
   const nowIso = new Date().toISOString();
   const payload = stripUndefined({
     id,
     name: product.name.trim().slice(0, 160),
-    category: product.category,
+    category: safeCategory,
     subtitle: (product.subtitle || '').trim().slice(0, 240),
     description: (product.description || '').trim().slice(0, 3000),
     priceInr: Math.max(0, Number(product.priceInr) || 0),

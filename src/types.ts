@@ -13,7 +13,8 @@ export type ProductCategory =
   | 'Toys & Kids'
   | 'Sports'
   | 'Gift'
-  | 'Other';
+  | 'Other'
+  | (string & {});
 export type RazorpayMethod = 'UPI' | 'Card' | 'Net Banking' | 'Wallet';
 export type PaymentMethod = RazorpayMethod | 'COD';
 export type CurrencyCode =

@@ -201,23 +201,6 @@ function validateCustomer(raw: unknown): {
   return { fullName, email, phone, country };
 }
 
-const VALID_CATEGORIES = new Set<Exclude<ProductCategory, 'All'>>([
-  'Electronics',
-  'Fashion & Dress',
-  'Audio',
-  'Desk',
-  'Carry',
-  'Home',
-  'Beauty',
-  'Watches',
-  'Shoes',
-  'Accessories',
-  'Toys & Kids',
-  'Sports',
-  'Gift',
-  'Other',
-]);
-
 function validateProductPayload(raw: unknown, existingId?: string): Product {
   if (!raw || typeof raw !== 'object') {
     throw new Error('Invalid product payload.');
@@ -226,7 +209,11 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
   const name = typeof p.name === 'string' ? p.name.trim().slice(0, 90) : '';
   const subtitle = typeof p.subtitle === 'string' ? p.subtitle.trim().slice(0, 120) : '';
   const description = typeof p.description === 'string' ? p.description.trim().slice(0, 1200) : '';
-  const category = (typeof p.category === 'string' ? p.category : '') as Exclude<ProductCategory, 'All'>;
+  const category = (
+    typeof p.category === 'string'
+      ? p.category.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 40)
+      : ''
+  ) as Exclude<ProductCategory, 'All'>;
   const priceInr = Math.round(Number(p.priceInr));
   const rawMrp = p.mrpInr !== undefined && p.mrpInr !== null && p.mrpInr !== '' ? Math.round(Number(p.mrpInr)) : undefined;
   const availability = p.availability === 'Limited Run' ? 'Limited Run' : 'In Stock';
@@ -241,7 +228,9 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
   const isDigital = category === 'Gift' && Boolean(p.isDigital);
 
   if (name.length < 2) throw new Error('Product name must be at least 2 characters.');
-  if (!VALID_CATEGORIES.has(category)) throw new Error('Please choose a valid category.');
+  if (!category || category.toLowerCase() === 'all') {
+    throw new Error('Please choose or type a valid category name.');
+  }
   if (!Number.isFinite(priceInr) || priceInr < 1 || priceInr > 1000000) {
     throw new Error('Price must be between ₹1 and ₹10,00,000.');
   }
@@ -258,9 +247,13 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
 
   const rawVariants = Array.isArray(p.variants) ? p.variants : [];
   const variants = rawVariants
-    .map((v) => (typeof v === 'string' ? v.trim().slice(0, 50) : ''))
+    .map((v) =>
+      typeof v === 'string'
+        ? v.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 50)
+        : ''
+    )
     .filter(Boolean)
-    .slice(0, 8);
+    .slice(0, 20);
   if (variants.length === 0) {
     variants.push('Standard');
   }
@@ -277,7 +270,7 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
     if (!images.includes(trimmed)) {
       images.push(trimmed);
     }
-    if (images.length >= 5) break;
+    if (images.length >= 10) break;
   }
 
   if (images.length === 0 && typeof p.imageUrl === 'string' && p.imageUrl.trim().length > 0) {
