@@ -53,7 +53,9 @@ export interface ProductReview {
   comment: string;
   userId?: string;
   mediaUrl?: string;
+  mediaUrls?: string[];
   mediaType?: 'image' | 'video';
+  videoDurationSec?: number;
   rewardCredited?: boolean;
   rewardAmountInr?: number;
   createdAt: string;

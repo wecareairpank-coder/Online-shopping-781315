@@ -43,6 +43,7 @@ interface ProductDetailViewProps {
   reviewMediaRewardInr?: number;
   hasOrderedProduct?: boolean;
   onWalletUpdated?: (wallet: WalletRecord) => void;
+  onSignIn?: () => void;
   onBack: () => void;
   onSelectProduct: (product: Product) => void;
   onAddToBag: (product: Product, variant: string, quantity: number) => void;
@@ -67,6 +68,7 @@ export function ProductDetailView({
   reviewMediaRewardInr = 10,
   hasOrderedProduct = false,
   onWalletUpdated,
+  onSignIn,
   onBack,
   onSelectProduct,
   onAddToBag,
@@ -94,7 +96,9 @@ export function ProductDetailView({
     setImgFailed(false);
     setShowingVideo(false);
     setLightboxOpen(false);
-  }, [product.id, product.variants, availableSizes]);
+    // Reset only when switching to a different product, not on silent background refreshes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [product.id]);
 
   const activeVariant = selectedVariant || product.variants[0] || 'Standard';
   const activeSize =
@@ -573,6 +577,7 @@ export function ProductDetailView({
         reviewMediaRewardInr={reviewMediaRewardInr}
         hasOrderedProduct={hasOrderedProduct}
         onWalletUpdated={onWalletUpdated}
+        onSignIn={onSignIn}
         onReviewsChange={onReviewsChange}
       />
 

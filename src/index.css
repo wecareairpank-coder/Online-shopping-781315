@@ -9,7 +9,7 @@
 
 @layer base {
   html {
-    scroll-behavior: smooth;
+    scroll-behavior: auto;
     font-family: var(--font-sans);
     background-color: #fafafa;
     color: #111827;
@@ -81,5 +81,18 @@
 
 .brand-marquee-wrap:hover .brand-marquee-track {
   animation-play-state: paused;
+}
+
+@keyframes page-refresh-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.page-refresh-bar {
+  animation: page-refresh-slide 0.9s ease-in-out infinite;
 }
 

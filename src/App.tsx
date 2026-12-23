@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   ArrowUpDown,
@@ -238,9 +238,13 @@ export default function App() {
   const currencyRef = useRef(currency);
   const closingBagFromPopRef = useRef(false);
   const handledDeepLinkRef = useRef(false);
-  const storeScrollYRef = useRef(0);
+  const historySeqRef = useRef(0);
+  const currentSeqRef = useRef(0);
+  const scrollMapRef = useRef<Map<number, number>>(new Map());
+  const pendingScrollRestoreRef = useRef<number | null>(null);
   const askedAlertPermRef = useRef(false);
   const didInitialViewRefreshRef = useRef(false);
+  const [isRefreshingPage, setIsRefreshingPage] = useState(false);
 
   // Sync theme class on <html> and <meta name="theme-color">
   useEffect(() => {
@@ -357,13 +361,19 @@ export default function App() {
     }
   }, []);
 
-  // Sync browser/mobile hardware Back button with app views
+  // Sync browser/mobile hardware Back button with app views & exact per-page scroll restoration
   useEffect(() => {
-    window.history.replaceState({ view: 'store', productId: null }, '');
+    if ('scrollRestoration' in window.history) {
+      window.history.scrollRestoration = 'manual';
+    }
+    window.history.replaceState({ view: 'store', productId: null, seq: 0 }, '');
+    currentSeqRef.current = 0;
+
     const handlePopState = (event: PopStateEvent) => {
       const state = event.state as {
         view?: AppView;
         productId?: string | null;
+        seq?: number;
         lightbox?: boolean;
         drawer?: boolean;
       } | null;
@@ -373,30 +383,35 @@ export default function App() {
         setBagOpen(false);
         return;
       }
+      // Remember current entry's scroll before moving
+      scrollMapRef.current.set(currentSeqRef.current, window.scrollY);
+      const targetSeq = typeof state?.seq === 'number' ? state.seq : 0;
+      currentSeqRef.current = targetSeq;
+      const savedY = scrollMapRef.current.get(targetSeq) ?? 0;
+      pendingScrollRestoreRef.current = savedY;
+
       const nextView = state?.view || 'store';
       if (nextView === 'product' && state?.productId) {
         const found = catalogRef.current.find((p) => p.id === state.productId);
         if (found) {
           setSelectedProduct(found);
           setView('product');
-          window.scrollTo({ top: 0, behavior: 'auto' });
           return;
         }
       }
-      const targetView = nextView === 'product' ? 'store' : nextView;
-      setView(targetView);
-      if (targetView === 'store') {
-        const savedY = storeScrollYRef.current;
-        window.requestAnimationFrame(() => {
-          window.scrollTo({ top: savedY, behavior: 'auto' });
-        });
-      } else {
-        window.scrollTo({ top: 0, behavior: 'auto' });
-      }
+      setView(nextView === 'product' ? 'store' : nextView);
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
+
+  // Apply scroll position BEFORE browser paints the next view (zero visible scroll animation/jump)
+  useLayoutEffect(() => {
+    if (pendingScrollRestoreRef.current === null) return;
+    const targetY = pendingScrollRestoreRef.current;
+    pendingScrollRestoreRef.current = null;
+    window.scrollTo(0, targetY);
+  }, [view, selectedProduct?.id]);
 
   const openBagDrawer = () => {
     if (!bagOpenRef.current) {
@@ -705,7 +720,22 @@ export default function App() {
     };
 
     if (didInitialViewRefreshRef.current) {
+      setIsRefreshingPage(true);
       refreshLatestStoreData();
+      const doneTimer = window.setTimeout(() => {
+        if (active) setIsRefreshingPage(false);
+      }, 450);
+      const onVisibilityChange = () => {
+        if (document.visibilityState === 'visible') {
+          refreshLatestStoreData();
+        }
+      };
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      return () => {
+        active = false;
+        window.clearTimeout(doneTimer);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      };
     } else {
       didInitialViewRefreshRef.current = true;
     }
@@ -1014,13 +1044,31 @@ export default function App() {
     }
   };
 
+  const pushViewState = (nextView: AppView, productId: string | null = null) => {
+    scrollMapRef.current.set(currentSeqRef.current, window.scrollY);
+    const nextSeq = historySeqRef.current + 1;
+    historySeqRef.current = nextSeq;
+    currentSeqRef.current = nextSeq;
+    window.history.pushState({ view: nextView, productId, seq: nextSeq }, '');
+  };
+
+  const handleBackNavigation = () => {
+    if (currentSeqRef.current > 0) {
+      window.history.back();
+      return;
+    }
+    handleNavigate('store');
+  };
+
   const handleNavigate = (nextView: AppView, sectionId?: string) => {
     const prevView = viewRef.current;
-    if (prevView === 'store' && nextView !== 'store') {
-      storeScrollYRef.current = window.scrollY;
+    if (nextView === 'store' && !sectionId && prevView === 'store') {
+      window.scrollTo(0, 0);
+      return;
     }
+    pushViewState(nextView, null);
+    pendingScrollRestoreRef.current = sectionId ? null : 0;
     setView(nextView);
-    window.history.pushState({ view: nextView, productId: null }, '');
     if (nextView === 'orders') {
       refreshOrders();
     }
@@ -1029,13 +1077,6 @@ export default function App() {
         const el = document.getElementById(sectionId);
         if (el) el.scrollIntoView({ behavior: 'auto', block: 'start' });
       });
-    } else if (nextView === 'store' && prevView !== 'store') {
-      const savedY = storeScrollYRef.current;
-      window.requestAnimationFrame(() => {
-        window.scrollTo({ top: savedY, behavior: 'auto' });
-      });
-    } else {
-      window.scrollTo({ top: 0, behavior: 'auto' });
     }
   };
 
@@ -1073,13 +1114,10 @@ export default function App() {
   };
 
   const handleOpenProduct = (product: Product) => {
-    if (viewRef.current === 'store') {
-      storeScrollYRef.current = window.scrollY;
-    }
+    pushViewState('product', product.id);
+    pendingScrollRestoreRef.current = 0;
     setSelectedProduct(product);
     setView('product');
-    window.history.pushState({ view: 'product', productId: product.id }, '');
-    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const completeBuyNow = (product: Product, variant?: string, quantity = 1) => {
@@ -1099,12 +1137,9 @@ export default function App() {
         { productId: product.id, variant: chosenVariant, quantity: Math.min(maxAllowed, quantity) },
       ];
     });
-    if (viewRef.current === 'store') {
-      storeScrollYRef.current = window.scrollY;
-    }
+    pushViewState('checkout', null);
+    pendingScrollRestoreRef.current = 0;
     setView('checkout');
-    window.history.pushState({ view: 'checkout', productId: null }, '');
-    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleBuyNow = (product: Product, variant?: string, quantity = 1) => {
@@ -1197,9 +1232,9 @@ export default function App() {
     }
     setCart([]);
     setHighlightedOrder(orderWithUser.orderNumber);
+    pushViewState('orders', null);
+    pendingScrollRestoreRef.current = 0;
     setView('orders');
-    window.history.pushState({ view: 'orders', productId: null }, '');
-    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const whatsappDigits = (settings.supportWhatsapp || '').replace(/\D/g, '');
@@ -1232,12 +1267,9 @@ export default function App() {
         if (action?.type === 'buyNow') {
           completeBuyNow(action.product, action.variant, action.quantity);
         } else if (action?.type === 'checkout') {
-          if (viewRef.current === 'store') {
-            storeScrollYRef.current = window.scrollY;
-          }
+          pushViewState('checkout', null);
+          pendingScrollRestoreRef.current = 0;
           setView('checkout');
-          window.history.pushState({ view: 'checkout', productId: null }, '');
-          window.scrollTo({ top: 0, behavior: 'auto' });
         }
         setToast({
           text: isVerifiedAdminEmail(user)
@@ -1437,7 +1469,15 @@ export default function App() {
         </div>
       </div>
 
-      <main className="flex-1">
+      <main className="relative flex-1">
+        {isRefreshingPage && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none sticky top-16 z-30 h-0.5 w-full overflow-hidden bg-emerald-100/60 dark:bg-emerald-900/30"
+          >
+            <div className="page-refresh-bar h-full w-1/3 rounded-full bg-[#1B9E00] dark:bg-emerald-400" />
+          </div>
+        )}
         {view === 'admin' ? (
           isAdmin ? (
             <AdminPanel
@@ -1504,7 +1544,7 @@ export default function App() {
             appliedPromo={appliedPromo}
             onApplyPromo={setAppliedPromo}
             onClearPromo={() => setAppliedPromo('')}
-            onBackToStore={() => handleNavigate('store')}
+            onBackToStore={handleBackNavigation}
             onOrderComplete={handleOrderComplete}
             defaultName={firebaseUser?.displayName || ''}
             defaultEmail={firebaseUser?.email || ''}
@@ -1526,8 +1566,9 @@ export default function App() {
               o.items.some((i) => i.productId === selectedProduct.id)
             )}
             onWalletUpdated={(nextWallet) => setWallet(nextWallet)}
+            onSignIn={handleGoogleSignIn}
             freeShippingLabel={`Worldwide shipping · Free ${country === 'IN' ? 'domestic' : 'worldwide'} shipping over ${formatMoney(country === 'IN' ? settings.freeShippingThresholdInr : settings.freeInternationalShippingThresholdInr, currency)}`}
-            onBack={() => handleNavigate('store')}
+            onBack={handleBackNavigation}
             onSelectProduct={handleOpenProduct}
             onAddToBag={addToBag}
             onBuyNow={(p, variant, qty) => handleBuyNow(p, variant, qty)}
@@ -1944,12 +1985,9 @@ export default function App() {
             setAuthPromptOpen(true);
             return;
           }
-          if (viewRef.current === 'store') {
-            storeScrollYRef.current = window.scrollY;
-          }
+          pushViewState('checkout', null);
+          pendingScrollRestoreRef.current = 0;
           setView('checkout');
-          window.history.pushState({ view: 'checkout', productId: null }, '');
-          window.scrollTo({ top: 0, behavior: 'auto' });
         }}
       />
 

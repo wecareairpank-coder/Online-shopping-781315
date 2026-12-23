@@ -88,7 +88,9 @@
         "rating": { "type": "number" },
         "comment": { "type": "string", "minLength": 1, "maxLength": 1000 },
         "mediaUrl": { "type": "string", "maxLength": 650000 },
+        "mediaUrls": { "type": "array", "minItems": 3, "maxItems": 5, "items": { "type": "string", "maxLength": 200000 } },
         "mediaType": { "type": "string", "enum": ["image", "video"] },
+        "videoDurationSec": { "type": "number", "minimum": 4.5, "maximum": 15.5 },
         "rewardCredited": { "type": "boolean" },
         "rewardAmountInr": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" }

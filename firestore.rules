@@ -149,7 +149,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'productId', 'userId', 'authorName', 'rating', 'comment', 'createdAt']) &&
         data.keys().hasOnly([
           'id', 'productId', 'userId', 'authorName', 'rating', 'comment',
-          'mediaUrl', 'mediaType', 'rewardCredited', 'rewardAmountInr', 'createdAt'
+          'mediaUrl', 'mediaUrls', 'mediaType', 'videoDurationSec', 'rewardCredited', 'rewardAmountInr', 'createdAt'
         ]) &&
         isValidId(data.id) &&
         isValidId(data.productId) &&
@@ -157,11 +157,25 @@ service cloud.firestore {
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
         data.rating is number && data.rating >= 1 && data.rating <= 5 &&
         data.comment is string && data.comment.size() >= 1 && data.comment.size() <= 1000 &&
-        isValidOptionalString(data, 'mediaUrl', 650000) &&
+        isValidOptionalString(data, 'mediaUrl', 750000) &&
+        (!('mediaUrls' in data) || (data.mediaUrls is list && data.mediaUrls.size() >= 3 && data.mediaUrls.size() <= 5)) &&
         (!('mediaType' in data) || data.mediaType in ['image', 'video']) &&
+        isValidOptionalNumber(data, 'videoDurationSec', 4.5, 15.5) &&
         (!('rewardCredited' in data) || data.rewardCredited is bool) &&
         isValidOptionalNumber(data, 'rewardAmountInr', 0, 10000) &&
         data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function hasRequiredReviewMedia(data) {
+      return (
+        ('mediaType' in data && data.mediaType == 'image' &&
+          'mediaUrls' in data && data.mediaUrls is list &&
+          data.mediaUrls.size() >= 3 && data.mediaUrls.size() <= 5) ||
+        ('mediaType' in data && data.mediaType == 'video' &&
+          'mediaUrl' in data && data.mediaUrl is string && data.mediaUrl.size() > 0 &&
+          'videoDurationSec' in data && data.videoDurationSec is number &&
+          data.videoDurationSec >= 4.5 && data.videoDurationSec <= 15.5)
+      );
     }
 
     function isValidLike(data) {
@@ -281,11 +295,12 @@ service cloud.firestore {
         allow get: if isValidId(productId) && isValidId(reviewId);
         allow list: if true;
         allow create: if isValidId(productId) && isValidId(reviewId) && isVerifiedUser() &&
-          isValidReview(incoming()) && incoming().productId == productId && incoming().userId == request.auth.uid;
+          isValidReview(incoming()) && hasRequiredReviewMedia(incoming()) &&
+          incoming().productId == productId && incoming().userId == request.auth.uid;
         allow update: if isValidId(productId) && isValidId(reviewId) && isVerifiedUser() &&
           isValidReview(incoming()) && (
             isAdmin() ||
-            (existing().userId == request.auth.uid && incoming().userId == existing().userId && incoming().productId == existing().productId && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'mediaUrl', 'mediaType']))
+            (existing().userId == request.auth.uid && incoming().userId == existing().userId && incoming().productId == existing().productId && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'mediaUrl', 'mediaUrls', 'mediaType', 'videoDurationSec']))
           );
         allow delete: if isValidId(productId) && isValidId(reviewId) && isVerifiedUser() && (isAdmin() || existing().userId == request.auth.uid);
       }

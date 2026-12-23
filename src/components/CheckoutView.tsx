@@ -529,8 +529,12 @@ export function CheckoutView({
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-12" noValidate>
-        <div className="space-y-6 lg:col-span-7">
+      <form
+        onSubmit={handleSubmit}
+        className={`mt-6 ${step === 1 ? 'mx-auto max-w-2xl' : 'grid grid-cols-1 gap-8 lg:grid-cols-12'}`}
+        noValidate
+      >
+        <div className={`space-y-6 ${step === 2 ? 'lg:col-span-7' : ''}`}>
           {step === 1 && (
           <div className="rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200 sm:p-7 dark:bg-[#121212] dark:shadow-none dark:ring-white/12">
             <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
@@ -865,7 +869,8 @@ export function CheckoutView({
           )}
         </div>
 
-        {/* Right: Order Summary with Promo Code */}
+        {/* Right: Order Summary with Promo Code — shown on Step 2 (Next Page) only */}
+        {step === 2 && (
         <aside className="lg:col-span-5">
           <div className="sticky top-24 rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200 sm:p-7 dark:bg-[#121212] dark:shadow-none dark:ring-white/12">
             <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">Order Summary</h2>
@@ -1028,44 +1033,33 @@ export function CheckoutView({
               </p>
             )}
 
-            {step === 1 ? (
+            <div className="mt-5 space-y-2.5">
+              <button
+                type="submit"
+                disabled={submitting}
+                className="flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#1B9E00] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#158000] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isCod ? <Banknote className="h-4 w-4" aria-hidden="true" /> : <ShieldCheck className="h-4 w-4" aria-hidden="true" />}
+                <span>
+                  {submitting
+                    ? 'Please wait...'
+                    : isCod
+                      ? `Confirm COD Order (${formatMoney(finalPayableInr, currency)})`
+                      : `Pay ${formatMoney(finalPayableInr, currency)} with Razorpay`}
+                </span>
+              </button>
               <button
                 type="button"
-                onClick={handleNextStep}
-                className="mt-5 flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#1B9E00] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#158000]"
+                onClick={() => {
+                  setErrorMsg(null);
+                  setStep(1);
+                }}
+                className="flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-full text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-[#111827] dark:text-neutral-300 dark:hover:bg-white/10 dark:hover:text-white"
               >
-                <span>Next: Payment Method</span>
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Back to Address</span>
               </button>
-            ) : (
-              <div className="mt-5 space-y-2.5">
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#1B9E00] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#158000] disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {isCod ? <Banknote className="h-4 w-4" aria-hidden="true" /> : <ShieldCheck className="h-4 w-4" aria-hidden="true" />}
-                  <span>
-                    {submitting
-                      ? 'Please wait...'
-                      : isCod
-                        ? `Confirm COD Order (${formatMoney(finalPayableInr, currency)})`
-                        : `Pay ${formatMoney(finalPayableInr, currency)} with Razorpay`}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setErrorMsg(null);
-                    setStep(1);
-                  }}
-                  className="flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-full text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-[#111827] dark:text-neutral-300 dark:hover:bg-white/10 dark:hover:text-white"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Back to Address</span>
-                </button>
-              </div>
-            )}
+            </div>
 
             <p className="mt-3 text-center text-[11px] text-slate-500 dark:text-neutral-400">
               {isCod
@@ -1074,6 +1068,7 @@ export function CheckoutView({
             </p>
           </div>
         </aside>
+        )}
       </form>
 
       {previewModalOpen && (

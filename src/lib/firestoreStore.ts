@@ -438,6 +438,28 @@ export async function fetchCloudReviews(productId: string): Promise<ProductRevie
   }
 }
 
+export function subscribeCloudReviews(
+  productId: string,
+  onUpdate: (reviews: ProductReview[]) => void
+): () => void {
+  const pid = sanitizeDocId(productId);
+  const q = query(collection(db, 'products', pid, 'reviews'), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: ProductReview[] = [];
+      snap.forEach((docSnap) => {
+        list.push(docSnap.data() as ProductReview);
+      });
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      onUpdate(list);
+    },
+    (err) => {
+      logFirestoreWarning(err, OperationType.LIST, `products/${pid}/reviews`);
+    }
+  );
+}
+
 export async function submitCloudReview(
   review: ProductReview,
   nextReviewCount: number,
@@ -450,6 +472,10 @@ export async function submitCloudReview(
   const rid = sanitizeDocId(review.id);
   const nowIso = new Date().toISOString();
   const batch = writeBatch(db);
+  const cleanMediaUrls = Array.isArray(review.mediaUrls)
+    ? review.mediaUrls.filter((u): u is string => typeof u === 'string' && u.length > 0).slice(0, 5)
+    : undefined;
+  const isMultiPhoto = review.mediaType === 'image' && Boolean(cleanMediaUrls && cleanMediaUrls.length >= 3);
   const reviewPayload = stripUndefined({
     id: rid,
     productId: pid,
@@ -457,8 +483,18 @@ export async function submitCloudReview(
     authorName: review.authorName.trim().slice(0, 80),
     rating: Math.min(5, Math.max(1, Math.round(review.rating))),
     comment: review.comment.trim().slice(0, 1000),
-    mediaUrl: review.mediaUrl ? review.mediaUrl.slice(0, 650_000) : undefined,
-    mediaType: review.mediaUrl ? review.mediaType : undefined,
+    mediaUrl:
+      review.mediaType === 'video' && review.mediaUrl
+        ? review.mediaUrl.slice(0, 740_000)
+        : !isMultiPhoto && review.mediaUrl
+          ? review.mediaUrl.slice(0, 650_000)
+          : undefined,
+    mediaUrls: isMultiPhoto ? cleanMediaUrls!.map((u) => u.slice(0, 165_000)) : undefined,
+    mediaType: review.mediaType || (cleanMediaUrls && cleanMediaUrls.length > 0 ? 'image' : undefined),
+    videoDurationSec:
+      review.mediaType === 'video' && typeof review.videoDurationSec === 'number'
+        ? Number(review.videoDurationSec.toFixed(1))
+        : undefined,
     rewardCredited: Boolean(review.rewardCredited),
     rewardAmountInr:
       typeof review.rewardAmountInr === 'number' ? Math.max(0, Math.round(review.rewardAmountInr)) : undefined,
