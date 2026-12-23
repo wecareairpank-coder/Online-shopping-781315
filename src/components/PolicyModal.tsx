@@ -140,8 +140,9 @@ export function PolicyModal({
                   be ordered until restocked. Orders exceeding remaining stock are prevented.
                 </li>
                 <li>
-                  <strong>Cash on Delivery:</strong> Available on eligible physical products only.
-                  Digital products require prepaid online payment.
+                  <strong>Cash on Delivery:</strong> Available only on eligible Indian physical
+                  products delivered within India. International products and digital items require
+                  prepaid online payment.
                 </li>
                 <li>
                   <strong>Order Confirmation:</strong> Every order receives a unique Order ID for

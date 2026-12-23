@@ -551,3 +551,37 @@ export function computeOrderTotals(
     allDigital,
   };
 }
+
+/**
+ * Cash on Delivery (COD) is available ONLY for Indian physical products
+ * delivered inside India. International products and orders shipped outside
+ * India are strictly prepaid (online payment only).
+ */
+export function isProductCodEligible(
+  product: Pick<Product, 'isDigital' | 'category' | 'targetMarket'>,
+  countryCode?: string
+): boolean {
+  const isIndia = (countryCode || 'IN').trim().toUpperCase() === 'IN';
+  if (!isIndia) return false;
+  if (product.isDigital && product.category === 'Gift') return false;
+  if (product.targetMarket === 'international') return false;
+  return true;
+}
+
+export function isCartCodEligible(
+  items: OrderItemInput[],
+  catalog: Product[],
+  codEnabled: boolean,
+  countryCode?: string
+): boolean {
+  if (!codEnabled) return false;
+  const isIndia = (countryCode || 'IN').trim().toUpperCase() === 'IN';
+  if (!isIndia) return false;
+  if (items.length === 0) return false;
+  return items.every((item) => {
+    const product = catalog.find((p) => p.id === item.productId);
+    if (!product) return false;
+    return isProductCodEligible(product, countryCode);
+  });
+}
+

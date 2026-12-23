@@ -562,8 +562,8 @@ export function ProductDetailView({
               <ShieldCheck className="h-4 w-4 shrink-0 text-[#16A34A] dark:text-[#22C55E]" aria-hidden="true" />
               <span>
                 {codEnabled && !product.isDigital
-                  ? 'Razorpay online payment (promo eligible) or Cash on Delivery (no promo code on COD).'
-                  : 'Secure prepaid online checkout via Razorpay.'}
+                  ? 'Razorpay online payment (promo eligible) or Cash on Delivery in India (no promo code on COD).'
+                  : 'Secure prepaid online checkout via Razorpay (Cash on Delivery unavailable).'}
               </span>
             </p>
           </div>

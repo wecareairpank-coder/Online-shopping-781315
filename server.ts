@@ -551,8 +551,22 @@ app.post('/api/orders/record', (req: Request, res: Response) => {
     let cleanPromo = order.promoCode;
     let cleanZone = order.shippingZone;
 
-    // Server-side rule: Cash on Delivery NEVER allows promo codes
+    // Server-side rule: Cash on Delivery is ONLY for Indian physical products delivered inside India
     if (isCod) {
+      if (custCountry !== 'IN') {
+        res.status(400).json({ error: 'Cash on Delivery is available for orders within India only.' });
+        return;
+      }
+      const hasInternationalProduct = order.items.some((i) => {
+        const matched = store.products.find((p) => p.id === i.productId);
+        return matched?.targetMarket === 'international';
+      });
+      if (hasInternationalProduct) {
+        res.status(400).json({
+          error: 'Cash on Delivery is not available for international products. Please pay online.',
+        });
+        return;
+      }
       cleanPromo = undefined;
       cleanDiscount = 0;
       const canRecompute =

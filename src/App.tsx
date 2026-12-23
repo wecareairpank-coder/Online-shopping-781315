@@ -34,6 +34,7 @@ import {
   fetchLiveExchangeRates,
   formatMoney,
   getCountryByCode,
+  isProductCodEligible,
   SUPPORTED_CURRENCIES,
 } from './catalog/pricing';
 import { HERO_POSTER, hydrateProductImages, PRODUCTS } from './catalog/products';
@@ -891,7 +892,7 @@ export default function App() {
       {
         q: 'Is Cash on Delivery (COD) available?',
         a: settings.codEnabled
-          ? 'Yes, Cash on Delivery is available on all physical items. Digital gift cards require online payment, and promo codes cannot be combined with Cash on Delivery.'
+          ? 'Yes, Cash on Delivery is available on eligible Indian physical products delivered within India. International products and digital gift cards require prepaid online payment, and promo codes cannot be combined with COD.'
           : 'Currently only online prepaid Razorpay payments are enabled.',
       },
       {
@@ -1578,7 +1579,7 @@ export default function App() {
             catalog={visibleCatalog}
             storeName={settings.storeName}
             currency={currency}
-            codEnabled={settings.codEnabled}
+            codEnabled={settings.codEnabled && isProductCodEligible(selectedProduct, country)}
             wishlistIds={wishlistIds}
             likedIds={likedIds}
             productStatsMap={productStatsMap}
@@ -1651,13 +1652,13 @@ export default function App() {
                   <p className="text-xs font-semibold text-[#29B6F6]">
                     Official Storefront
                     <span className="mx-1.5" aria-hidden="true">·</span>
-                    Razorpay Online{settings.codEnabled ? ' & Cash on Delivery' : ''}
+                    Razorpay Online{settings.codEnabled && country === 'IN' ? ' & Cash on Delivery' : ''}
                   </p>
                   <h1 className="mt-2 max-w-xl text-balance font-display text-[clamp(1.9rem,4.4vw,3.5rem)] font-bold leading-[1.05] tracking-tight text-white">
                     Brand Store
                   </h1>
                   <p className="mt-2.5 max-w-md text-xs leading-relaxed text-neutral-200 sm:text-[15px]">
-                    Everyday audio, watches, fashion, lighting &amp; essentials — shipped worldwide with Razorpay{settings.codEnabled ? ' and Cash on Delivery' : ''}.
+                    Everyday audio, watches, fashion, lighting &amp; essentials — shipped worldwide with Razorpay{settings.codEnabled && country === 'IN' ? ' and Cash on Delivery (India)' : ' prepaid checkout'}.
                   </p>
                   <div className="mt-4 flex flex-wrap items-center gap-3 sm:mt-5">
                     <button
@@ -1862,12 +1863,12 @@ export default function App() {
                 <div className="py-6 md:pr-8">
                   <CreditCard className="h-5 w-5 text-[#0284C7] dark:text-[#29B6F6]" aria-hidden="true" />
                   <h3 className="mt-3 font-display text-base font-semibold text-[#111827] sm:text-lg dark:text-white">
-                    Razorpay{settings.codEnabled ? ' & Cash on Delivery' : ' Prepaid'}
+                    Razorpay{settings.codEnabled && country === 'IN' ? ' & Cash on Delivery' : ' Prepaid'}
                   </h3>
                   <p className="mt-1.5 text-xs leading-relaxed text-slate-600 sm:text-sm dark:text-neutral-400">
-                    {settings.codEnabled
-                      ? `Pay online via ${settings.enabledPaymentMethods.join(', ')} (promo eligible) or choose Cash on Delivery on physical items (no promo code on COD).`
-                      : `Secure ${settings.enabledPaymentMethods.join(', ')} payments via Razorpay.`}
+                    {settings.codEnabled && country === 'IN'
+                      ? `Pay online via ${settings.enabledPaymentMethods.join(', ')} (promo eligible) or choose Cash on Delivery on Indian physical items (no promo code on COD).`
+                      : `Secure prepaid ${settings.enabledPaymentMethods.join(', ')} payments via Razorpay. Cash on Delivery is available on Indian products inside India only.`}
                   </p>
                 </div>
                 <div className="py-6 md:px-8">
@@ -1949,9 +1950,9 @@ export default function App() {
             <span className="font-display text-sm font-semibold text-[#111827] dark:text-white">{settings.storeName}</span>
             <span aria-hidden="true">·</span>
             <span>
-              {settings.codEnabled
-                ? 'Razorpay online & Cash on Delivery (no promo on COD)'
-                : 'Secure online checkout via Razorpay'}
+              {settings.codEnabled && country === 'IN'
+                ? 'Razorpay online & Cash on Delivery in India (no promo on COD)'
+                : 'Secure prepaid online checkout via Razorpay'}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

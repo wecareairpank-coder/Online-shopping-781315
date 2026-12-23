@@ -19,6 +19,7 @@ import {
   COUNTRIES,
   formatMoney,
   getCountryByCode,
+  isCartCodEligible,
 } from '../catalog/pricing';
 import { getProductById } from '../catalog/products';
 import {
@@ -156,6 +157,19 @@ export function CheckoutView({
     }
   }, [availableMethods, selectedMethod]);
 
+  const codAvailableForCurrentCart = isCartCodEligible(
+    items.filter((i) => Boolean(getProductById(catalog, i.productId))),
+    catalog,
+    settings.codEnabled,
+    customer.country
+  );
+
+  useEffect(() => {
+    if (!codAvailableForCurrentCart && selectedMethod === 'COD') {
+      setSelectedMethod(availableMethods[0].id);
+    }
+  }, [codAvailableForCurrentCart, selectedMethod, availableMethods]);
+
   useEffect(() => {
     let active = true;
     fetchRazorpayConfig().then((status) => {
@@ -188,7 +202,7 @@ export function CheckoutView({
   const activeCountryMeta = getCountryByCode(customer.country);
   const isIndia = activeCountryMeta.code === 'IN';
   const baseTotals = computeOrderTotals(validItems, catalog, settings, appliedPromo, customer.country, false);
-  const codAllowed = Boolean(settings.codEnabled && !baseTotals.allDigital);
+  const codAllowed = isCartCodEligible(validItems, catalog, settings.codEnabled, customer.country);
   const isCod = selectedMethod === 'COD' && codAllowed;
   const totals = isCod
     ? computeOrderTotals(validItems, catalog, settings, '', customer.country, true)
@@ -471,8 +485,8 @@ export function CheckoutView({
           <h1 className="font-display text-3xl font-bold tracking-tight text-[#111827] dark:text-white">Checkout</h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-neutral-400">
             {codAllowed
-              ? 'Choose Razorpay online payment (promo eligible) or Cash on Delivery (no promo code on COD).'
-              : 'Secure online payment via Razorpay.'}
+              ? 'Choose Razorpay online payment (promo eligible) or Cash on Delivery (India only · no promo code on COD).'
+              : 'Secure prepaid online payment via Razorpay. Cash on Delivery is available for Indian products inside India only.'}
           </p>
         </div>
         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-neutral-400">
@@ -779,7 +793,7 @@ export function CheckoutView({
                     Step 2: Choose Payment Method
                   </h2>
                   <span className="text-xs font-medium text-slate-500 dark:text-neutral-400">
-                    {codAllowed ? 'Online or Cash on Delivery' : 'Razorpay prepaid'}
+                    {codAllowed ? 'Online or Cash on Delivery (India)' : 'Razorpay prepaid only'}
                   </span>
                 </div>
 
@@ -855,6 +869,9 @@ export function CheckoutView({
               ) : (
                 <>
                   <strong className="font-semibold text-[#111827] dark:text-white">Prepaid Razorpay checkout.</strong>{' '}
+                  {!codAllowed && settings.codEnabled && !baseTotals.allDigital && (
+                    <span>Cash on Delivery is unavailable for international orders/products. </span>
+                  )}
                   Use promo code <strong className="font-mono text-[#0284C7] dark:text-[#29B6F6]">{settings.promoCode}</strong> for {settings.promoDiscountPercent}% off.
                   {config.mode === 'preview' && (
                     <span className="mt-1.5 block text-slate-500 dark:text-neutral-400">

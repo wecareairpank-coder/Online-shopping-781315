@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Minus, Package, Plus, ShoppingBag, Tag, Trash2, X } from 'lucide-react';
-import { computeOrderTotals, formatMoney, getCountryByCode } from '../catalog/pricing';
+import { computeOrderTotals, formatMoney, getCountryByCode, isCartCodEligible } from '../catalog/pricing';
 import { getProductById, getUnitPrice } from '../catalog/products';
 import { CartItem, CurrencyCode, Product, StoreSettings } from '../types';
 
@@ -290,9 +290,9 @@ export function CartDrawer({
                 </button>
 
                 <p className="mt-2.5 text-center text-[11px] text-slate-500 dark:text-neutral-400">
-                  {settings.codEnabled && !totals.allDigital
-                    ? 'Razorpay online or Cash on Delivery · Promo codes apply only on prepaid orders'
-                    : 'Secure online payment via Razorpay'}
+                  {isCartCodEligible(validItems, catalog, settings.codEnabled, country)
+                    ? 'Razorpay online or Cash on Delivery (India only) · Promo codes apply on prepaid orders'
+                    : 'Secure prepaid online payment via Razorpay'}
                 </p>
               </div>
             )}

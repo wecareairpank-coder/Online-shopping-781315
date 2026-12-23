@@ -873,7 +873,10 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         category: form.category,
         subtitle: form.subtitle.trim() || `${form.category} collection`,
         description:
-          form.description.trim() || `${form.name.trim()} available for online order via Razorpay or Cash on Delivery.`,
+          form.description.trim() ||
+          (form.targetMarket === 'international'
+            ? `${form.name.trim()} available for prepaid online order via Razorpay (international shipping).`
+            : `${form.name.trim()} available for online order via Razorpay or Cash on Delivery (India).`),
         priceInr: Math.round(priceNum),
         mrpInr: mrpNum !== undefined && mrpNum > priceNum ? Math.round(mrpNum) : undefined,
         variants: variants.length > 0 ? variants : ['Standard'],
@@ -1674,15 +1677,15 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                           <div className="mt-1 flex flex-wrap items-center gap-1">
                             {product.targetMarket === 'india' ? (
                               <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
-                                India Only
+                                India Only · COD
                               </span>
                             ) : product.targetMarket === 'international' ? (
                               <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
-                                International (Except India)
+                                International · Prepaid Only
                               </span>
                             ) : (
                               <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
-                                All Countries
+                                All Countries · India COD
                               </span>
                             )}
                           </div>
@@ -1803,9 +1806,9 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                 }`}
               >
                 <div>
-                  <p className="text-xs font-bold">Cash on Delivery (COD)</p>
+                  <p className="text-xs font-bold">Cash on Delivery (COD — India only)</p>
                   <p className="mt-0.5 text-[11px] opacity-80">
-                    Physical items only · Promo codes are automatically disabled for COD orders.
+                    Indian physical items delivered inside India only · International products are strictly prepaid online.
                   </p>
                 </div>
                 <span
@@ -3231,21 +3234,21 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                       {
                         value: 'india',
                         label: 'India Only',
-                        desc: 'Shows only in India',
+                        desc: 'Shows only in India · COD allowed',
                         activeClass:
                           'border-amber-500 bg-amber-50 text-amber-900 ring-1 ring-amber-500 dark:bg-amber-500/15 dark:text-amber-200',
                       },
                       {
                         value: 'international',
                         label: 'International Only',
-                        desc: 'All countries except India',
+                        desc: 'Except India · Prepaid only (No COD)',
                         activeClass:
                           'border-sky-500 bg-sky-50 text-sky-900 ring-1 ring-sky-500 dark:bg-sky-500/15 dark:text-sky-200',
                       },
                       {
                         value: 'both',
                         label: 'Both (All Countries)',
-                        desc: 'India + Worldwide',
+                        desc: 'India (COD) + Worldwide (Prepaid)',
                         activeClass:
                           'border-emerald-500 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-500 dark:bg-emerald-500/15 dark:text-emerald-200',
                       },
