@@ -20,6 +20,7 @@ import {
   Send,
   ShieldCheck,
   Trash2,
+  TrendingUp,
   Video,
   Wallet,
   X,
@@ -43,9 +44,14 @@ import {
 import {
   approveAndCreditReferral,
   attachDeliveryToReferral,
+  attachDeliveryToResellerOrders,
+  autoCreditEligibleResellerMargins,
   broadcastStoreNotification,
+  cancelResellerOrdersForOrder,
+  creditResellerOrderMargin,
   deleteCloudProduct,
   fetchAllReferrals,
+  fetchAllResellerOrders,
   fetchCloudOrders,
   saveCloudOrder,
   saveCloudProduct,
@@ -63,6 +69,7 @@ import {
   ProductCategory,
   RazorpayMethod,
   ReferralRecord,
+  ResellerOrderRecord,
   ReturnRequestStatus,
   StoreSettings,
   WithdrawalRequest,
@@ -71,13 +78,16 @@ import { playNotificationChime } from '../utils/productAlerts';
 import {
   getGoogleDriveVideoEmbedUrl,
   getYouTubeEmbedUrl,
+  isLikelyUnsupportedMobileVideo,
   isSafeVideoUrl,
+  normalizeDirectVideoUrl,
 } from '../utils/videoHelpers';
 import {
   getColorHex,
   isLightSwatchHex,
   parseColorVariants,
   sanitizeVariantImageIndex,
+  sanitizeVariantImageIndices,
 } from '../utils/variantAndDelivery';
 import { getBankFieldConfig } from '../utils/bankValidation';
 import {
@@ -122,9 +132,11 @@ interface ProductFormState {
   sizes: string[];
   availability: 'In Stock' | 'Limited Run';
   targetMarket: 'india' | 'international' | 'both';
+  codAvailable: boolean;
   stockQuantity: string;
   images: string[];
   variantImageIndex: Record<string, number>;
+  variantImageIndices: Record<string, number[]>;
   videoUrl: string;
   isDigital: boolean;
 }
@@ -139,10 +151,12 @@ const EMPTY_FORM: ProductFormState = {
   variantsText: 'Standard',
   sizes: [],
   availability: 'In Stock',
-  targetMarket: 'india',
+  targetMarket: 'both',
+  codAvailable: true,
   stockQuantity: '',
   images: [],
   variantImageIndex: {},
+  variantImageIndices: {},
   videoUrl: '',
   isDigital: false,
 };
@@ -301,6 +315,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
   const [imageUrlDraft, setImageUrlDraft] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
   const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [videoPreviewError, setVideoPreviewError] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [emailOrder, setEmailOrder] = useState<OrderRecord | null>(null);
@@ -330,11 +345,13 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
   const [orderDateFilter, setOrderDateFilter] = useState<'all' | 'today' | '7d' | '30d'>('all');
   const [invoiceOrder, setInvoiceOrder] = useState<OrderRecord | null>(null);
   const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
+  const [resellerOrders, setResellerOrders] = useState<ResellerOrderRecord[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [rewardsLoading, setRewardsLoading] = useState(false);
   const [payoutNoteMap, setPayoutNoteMap] = useState<Record<string, string>>({});
   const [busyWithdrawalId, setBusyWithdrawalId] = useState<string | null>(null);
   const [busyReferralId, setBusyReferralId] = useState<string | null>(null);
+  const [busyResellerId, setBusyResellerId] = useState<string | null>(null);
   const [announcementTitle, setAnnouncementTitle] = useState('');
   const [announcementMsg, setAnnouncementMsg] = useState('');
   const [sendingAnnouncement, setSendingAnnouncement] = useState(false);
@@ -348,6 +365,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
     if (!cloudUser || !isVerifiedAdminEmail(cloudUser)) {
       setWithdrawals([]);
       setReferrals([]);
+      setResellerOrders([]);
       return;
     }
     let initialLoaded = false;
@@ -371,8 +389,20 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
     });
 
     setRewardsLoading(true);
-    fetchAllReferrals()
-      .then((list) => setReferrals(list))
+    Promise.all([fetchAllReferrals(), fetchAllResellerOrders()])
+      .then(async ([refList, resellerList]) => {
+        setReferrals(refList);
+        setResellerOrders(resellerList);
+        const autoCount = await autoCreditEligibleResellerMargins();
+        if (autoCount > 0) {
+          const refreshed = await fetchAllResellerOrders();
+          setResellerOrders(refreshed);
+          setNotice({
+            type: 'ok',
+            text: `Auto-credited ${autoCount} reseller margin payout(s) after 7 days of delivery!`,
+          });
+        }
+      })
       .finally(() => setRewardsLoading(false));
 
     return () => {
@@ -610,6 +640,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
     setColorDraft('');
     setPreviewColor('');
     setImageUrlDraft('');
+    setVideoPreviewError(false);
     setFormOpen(true);
   };
 
@@ -622,7 +653,26 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
           : []
     ).filter((u) => !u.includes('/assets/'));
 
-    const loadedImages = existingImages.slice(0, 10);
+    const loadedImages = existingImages.slice(0, 15);
+    const legacyMap =
+      sanitizeVariantImageIndex(
+        product.variantImageIndex as Record<string, unknown> | undefined,
+        product.variants,
+        loadedImages.length
+      ) || {};
+    const multiMap =
+      sanitizeVariantImageIndices(
+        product.variantImageIndices as Record<string, unknown> | undefined,
+        product.variants,
+        loadedImages.length
+      ) || {};
+    // Backfill multiMap from legacy single index when not yet stored
+    for (const [k, idx] of Object.entries(legacyMap)) {
+      if (!multiMap[k] || multiMap[k].length === 0) {
+        multiMap[k] = [idx];
+      }
+    }
+    const targetMarket = product.targetMarket || 'both';
     setForm({
       id: product.id,
       name: product.name,
@@ -634,16 +684,14 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       variantsText: product.variants.join(', '),
       sizes: getProductSizes(product),
       availability: product.availability,
-      targetMarket: product.targetMarket || 'both',
+      targetMarket,
+      codAvailable:
+        targetMarket === 'international' ? false : product.codAvailable !== false,
       stockQuantity:
         typeof product.stockQuantity === 'number' ? String(product.stockQuantity) : '',
       images: loadedImages,
-      variantImageIndex:
-        sanitizeVariantImageIndex(
-          product.variantImageIndex as Record<string, unknown> | undefined,
-          product.variants,
-          loadedImages.length
-        ) || {},
+      variantImageIndex: legacyMap,
+      variantImageIndices: multiMap,
       videoUrl: product.videoUrl || '',
       isDigital: Boolean(product.isDigital),
     });
@@ -651,6 +699,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
     setColorDraft('');
     setPreviewColor(product.variants[0] || '');
     setImageUrlDraft('');
+    setVideoPreviewError(false);
     setFormOpen(true);
   };
 
@@ -701,9 +750,9 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
     const fileList = Array.from(e.target.files ?? []);
     if (fileList.length === 0 || !token) return;
 
-    const remainingSlots = 10 - form.images.length;
+    const remainingSlots = 15 - form.images.length;
     if (remainingSlots <= 0) {
-      setNotice({ type: 'error', text: 'You can upload up to 10 photos per product.' });
+      setNotice({ type: 'error', text: 'You can upload up to 15 photos per product.' });
       e.target.value = '';
       return;
     }
@@ -759,7 +808,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       if (uploadedUrls.length > 0) {
         setForm((prev) => ({
           ...prev,
-          images: [...prev.images, ...uploadedUrls].slice(0, 10),
+          images: [...prev.images, ...uploadedUrls].slice(0, 15),
         }));
         setNotice({
           type: 'ok',
@@ -808,10 +857,17 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
           nextMap[k] = v;
         }
       }
+      const nextMultiMap: Record<string, number[]> = {};
+      for (const [k, arr] of Object.entries(prev.variantImageIndices || {})) {
+        if (k.toLowerCase() !== targetLower) {
+          nextMultiMap[k] = arr;
+        }
+      }
       return {
         ...prev,
         variantsText: current.length > 0 ? current.join(', ') : 'Standard',
         variantImageIndex: nextMap,
+        variantImageIndices: nextMultiMap,
       };
     });
   };
@@ -820,73 +876,120 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
     colorName: string,
     e: ChangeEvent<HTMLInputElement>
   ) => {
-    const file = e.target.files?.[0];
+    const fileList = Array.from(e.target.files ?? []);
     e.target.value = '';
-    if (!file || !token) return;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setNotice({ type: 'error', text: `${file.name}: Use JPG, PNG, or WebP format.` });
+    if (fileList.length === 0 || !token) return;
+    const remainingSlots = 15 - form.images.length;
+    if (remainingSlots <= 0) {
+      setNotice({ type: 'error', text: 'Maximum 15 photos per product. Remove a photo first.' });
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      setNotice({ type: 'error', text: `${file.name}: Image must be under 10 MB.` });
-      return;
-    }
-    const existingIdx = form.variantImageIndex[colorName];
-    if (existingIdx === undefined && form.images.length >= 10) {
-      setNotice({ type: 'error', text: 'Maximum 10 photos per product.' });
-      return;
-    }
+    const filesToUpload = fileList.slice(0, remainingSlots);
     setUploadingColorKey(colorName);
+    const uploadedUrls: string[] = [];
     try {
-      let imageUrl = '';
-      if (!authStatus.serverAvailable) {
-        imageUrl = await compressImageToDataUrl(file, true);
-      } else {
-        const base64 = await fileToDataUrl(file);
-        const res = await fetch('./api/admin/upload', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ contentType: file.type, base64 }),
-        });
-        const data = (await res.json()) as { imageUrl?: string; error?: string };
-        if (!res.ok || !data.imageUrl) {
-          setNotice({ type: 'error', text: data.error || 'Color photo upload failed.' });
-          return;
+      for (const file of filesToUpload) {
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+          setNotice({ type: 'error', text: `${file.name}: Use JPG, PNG, or WebP format.` });
+          continue;
         }
-        imageUrl = data.imageUrl;
+        if (file.size > 10 * 1024 * 1024) {
+          setNotice({ type: 'error', text: `${file.name}: Image must be under 10 MB.` });
+          continue;
+        }
+        let imageUrl = '';
+        if (!authStatus.serverAvailable) {
+          imageUrl = await compressImageToDataUrl(file, true);
+        } else {
+          const base64 = await fileToDataUrl(file);
+          const res = await fetch('./api/admin/upload', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ contentType: file.type, base64 }),
+          });
+          const data = (await res.json()) as { imageUrl?: string; error?: string };
+          if (!res.ok || !data.imageUrl) {
+            setNotice({ type: 'error', text: data.error || 'Color photo upload failed.' });
+            continue;
+          }
+          imageUrl = data.imageUrl;
+        }
+        uploadedUrls.push(imageUrl);
       }
 
-      setForm((prev) => {
-        const nextImages = [...prev.images];
-        let targetIdx = prev.variantImageIndex[colorName];
-        if (typeof targetIdx === 'number' && targetIdx >= 0 && targetIdx < nextImages.length) {
-          nextImages[targetIdx] = imageUrl;
-        } else if (nextImages.length < 10) {
-          nextImages.push(imageUrl);
-          targetIdx = nextImages.length - 1;
-        } else {
-          targetIdx = 0;
-          nextImages[0] = imageUrl;
-        }
-        return {
-          ...prev,
-          images: nextImages,
-          variantImageIndex: {
-            ...prev.variantImageIndex,
-            [colorName]: targetIdx,
-          },
-        };
-      });
-      setPreviewColor(colorName);
-      setNotice({ type: 'ok', text: `Photo linked to "${colorName}" color!` });
+      if (uploadedUrls.length > 0) {
+        setForm((prev) => {
+          const nextImages = [...prev.images];
+          const existingMulti =
+            prev.variantImageIndices[colorName] ||
+            (typeof prev.variantImageIndex[colorName] === 'number'
+              ? [prev.variantImageIndex[colorName]]
+              : []);
+          const addedIndices: number[] = [];
+          for (const url of uploadedUrls) {
+            if (nextImages.length >= 15) break;
+            nextImages.push(url);
+            addedIndices.push(nextImages.length - 1);
+          }
+          const combined = Array.from(new Set([...existingMulti, ...addedIndices])).filter(
+            (idx) => idx >= 0 && idx < nextImages.length
+          );
+          return {
+            ...prev,
+            images: nextImages,
+            variantImageIndex: {
+              ...prev.variantImageIndex,
+              ...(combined.length > 0 ? { [colorName]: combined[0] } : {}),
+            },
+            variantImageIndices: {
+              ...prev.variantImageIndices,
+              [colorName]: combined,
+            },
+          };
+        });
+        setPreviewColor(colorName);
+        setNotice({
+          type: 'ok',
+          text: `${uploadedUrls.length} ${uploadedUrls.length === 1 ? 'photo' : 'photos'} linked to "${colorName}" color!`,
+        });
+      }
     } catch {
-      setNotice({ type: 'error', text: 'Could not upload color photo.' });
+      setNotice({ type: 'error', text: 'Could not upload color photos.' });
     } finally {
       setUploadingColorKey(null);
     }
+  };
+
+  const handleToggleColorImageIndex = (colorName: string, imgIdx: number) => {
+    setForm((prev) => {
+      const currentList =
+        prev.variantImageIndices[colorName] ||
+        (typeof prev.variantImageIndex[colorName] === 'number'
+          ? [prev.variantImageIndex[colorName]]
+          : []);
+      const exists = currentList.includes(imgIdx);
+      const nextList = exists
+        ? currentList.filter((idx) => idx !== imgIdx)
+        : [...currentList, imgIdx].sort((a, b) => a - b);
+      const nextSingle = { ...prev.variantImageIndex };
+      const nextMulti = { ...prev.variantImageIndices };
+      if (nextList.length > 0) {
+        nextSingle[colorName] = nextList[0];
+        nextMulti[colorName] = nextList;
+      } else {
+        delete nextSingle[colorName];
+        delete nextMulti[colorName];
+      }
+      return {
+        ...prev,
+        variantImageIndex: nextSingle,
+        variantImageIndices: nextMulti,
+      };
+    });
+    setPreviewColor(colorName);
   };
 
   const handleAddImageUrl = () => {
@@ -896,8 +999,8 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       setNotice({ type: 'error', text: 'Image link must start with https://' });
       return;
     }
-    if (form.images.length >= 10) {
-      setNotice({ type: 'error', text: 'Maximum 10 photos per product.' });
+    if (form.images.length >= 15) {
+      setNotice({ type: 'error', text: 'Maximum 15 photos per product.' });
       return;
     }
     if (!form.images.includes(trimmed)) {
@@ -914,10 +1017,21 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         if (v === index) continue;
         nextMap[k] = v > index ? v - 1 : v;
       }
+      const nextMultiMap: Record<string, number[]> = {};
+      for (const [k, arr] of Object.entries(prev.variantImageIndices || {})) {
+        const updated = arr
+          .filter((v) => v !== index)
+          .map((v) => (v > index ? v - 1 : v));
+        if (updated.length > 0) {
+          nextMultiMap[k] = updated;
+          if (nextMap[k] === undefined) nextMap[k] = updated[0];
+        }
+      }
       return {
         ...prev,
         images: nextImages,
         variantImageIndex: nextMap,
+        variantImageIndices: nextMultiMap,
       };
     });
   };
@@ -928,13 +1042,21 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       const next = [...prev.images];
       const [chosen] = next.splice(index, 1);
       next.unshift(chosen);
+      const remapIdx = (v: number) => (v === index ? 0 : v < index ? v + 1 : v);
       const nextMap: Record<string, number> = {};
       for (const [k, v] of Object.entries(prev.variantImageIndex || {})) {
-        if (v === index) nextMap[k] = 0;
-        else if (v < index) nextMap[k] = v + 1;
-        else nextMap[k] = v;
+        nextMap[k] = remapIdx(v);
       }
-      return { ...prev, images: next, variantImageIndex: nextMap };
+      const nextMultiMap: Record<string, number[]> = {};
+      for (const [k, arr] of Object.entries(prev.variantImageIndices || {})) {
+        nextMultiMap[k] = arr.map(remapIdx);
+      }
+      return {
+        ...prev,
+        images: next,
+        variantImageIndex: nextMap,
+        variantImageIndices: nextMultiMap,
+      };
     });
   };
 
@@ -943,7 +1065,17 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
     e.target.value = '';
     if (!file) return;
     if (!file.type.startsWith('video/')) {
-      setNotice({ type: 'error', text: 'Select a valid video file (MP4, WebM, MOV, or Ogg).' });
+      setNotice({ type: 'error', text: 'Select a valid video file (MP4 H.264 or WebM).' });
+      return;
+    }
+    if (
+      isLikelyUnsupportedMobileVideo(file.name) ||
+      isLikelyUnsupportedMobileVideo(`data:${file.type}`)
+    ) {
+      setNotice({
+        type: 'error',
+        text: 'MOV / AVI / MKV files often fail on Android Chrome. Please convert to MP4 (H.264) or upload to YouTube / Google Drive and paste the link!',
+      });
       return;
     }
     const maxBytes = 500 * 1024;
@@ -964,8 +1096,40 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         });
         return;
       }
+      const canPlay = await new Promise<boolean>((resolve) => {
+        const probe = document.createElement('video');
+        let settled = false;
+        const done = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          probe.removeAttribute('src');
+          probe.load();
+          resolve(ok);
+        };
+        const timer = window.setTimeout(() => done(false), 3000);
+        probe.muted = true;
+        probe.playsInline = true;
+        probe.preload = 'metadata';
+        probe.onloadedmetadata = () => {
+          window.clearTimeout(timer);
+          done(probe.videoWidth > 0 && Number.isFinite(probe.duration) && probe.duration > 0);
+        };
+        probe.onerror = () => {
+          window.clearTimeout(timer);
+          done(false);
+        };
+        probe.src = dataUrl;
+      });
+      if (!canPlay) {
+        setNotice({
+          type: 'error',
+          text: 'This video codec cannot play in mobile browsers. Please upload an MP4 (H.264) clip or paste a YouTube / Google Drive link.',
+        });
+        return;
+      }
+      setVideoPreviewError(false);
       setForm((prev) => ({ ...prev, videoUrl: dataUrl }));
-      setNotice({ type: 'ok', text: 'Product video attached! Click Save to publish for all customers.' });
+      setNotice({ type: 'ok', text: 'Product video attached & verified! Click Save to publish.' });
     } catch {
       setNotice({ type: 'error', text: 'Could not read video file. Please try again.' });
     } finally {
@@ -1012,11 +1176,11 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         setNotice({ type: 'error', text: 'Image URL must start with https://' });
         return;
       }
-      if (!finalImages.includes(pendingUrl) && finalImages.length < 10) {
+      if (!finalImages.includes(pendingUrl) && finalImages.length < 15) {
         finalImages.push(pendingUrl);
       }
     }
-    finalImages = finalImages.slice(0, 10);
+    finalImages = finalImages.slice(0, 15);
 
     setSavingProduct(true);
     try {
@@ -1029,33 +1193,44 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
           : Number.isFinite(Number(rawStock))
             ? Math.max(0, Math.floor(Number(rawStock)))
             : undefined;
+      const effectiveVariants = variants.length > 0 ? variants : ['Standard'];
+      const effectiveCod =
+        form.targetMarket === 'international' ? false : Boolean(form.codAvailable);
+      const cleanMultiMap = sanitizeVariantImageIndices(
+        form.variantImageIndices,
+        effectiveVariants,
+        finalImages.length
+      );
+      const cleanSingleMap = sanitizeVariantImageIndex(
+        form.variantImageIndex,
+        effectiveVariants,
+        finalImages.length
+      );
       const payload = {
         name: form.name.trim(),
         category: cleanCategory,
         subtitle: form.subtitle.trim() || `${cleanCategory} collection`,
         description:
           form.description.trim() ||
-          (form.targetMarket === 'international'
-            ? `${form.name.trim()} available for prepaid online order via Razorpay (international shipping).`
+          (!effectiveCod
+            ? `${form.name.trim()} available for prepaid online order via Razorpay.`
             : `${form.name.trim()} available for online order via Razorpay or Cash on Delivery (India).`),
         priceInr: Math.round(priceNum),
         mrpInr: mrpNum !== undefined && mrpNum > priceNum ? Math.round(mrpNum) : undefined,
-        variants: variants.length > 0 ? variants : ['Standard'],
+        variants: effectiveVariants,
         sizes: cleanSizes.length > 0 ? cleanSizes : undefined,
         availability: form.availability,
         targetMarket: form.targetMarket,
+        codAvailable: effectiveCod,
         stockQuantity: parsedStock,
         imageUrl: finalImages[0] || undefined,
         images: finalImages,
-        variantImageIndex: sanitizeVariantImageIndex(
-          form.variantImageIndex,
-          variants.length > 0 ? variants : ['Standard'],
-          finalImages.length
-        ),
+        variantImageIndex: cleanSingleMap,
+        variantImageIndices: cleanMultiMap,
         videoUrl: (() => {
           const v = form.videoUrl.trim();
           if (!v) return undefined;
-          return isSafeVideoUrl(v) ? v : undefined;
+          return isSafeVideoUrl(v) ? normalizeDirectVideoUrl(v) : undefined;
         })(),
         imageAlt: form.name.trim(),
         isDigital: cleanCategory === 'Gift' && form.isDigital,
@@ -1369,6 +1544,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
             updatedTarget.orderNumber,
             updatedTarget.deliveredAt || updatedAt
           );
+          void attachDeliveryToResellerOrders(
+            updatedTarget.orderNumber,
+            updatedTarget.deliveredAt || updatedAt
+          );
+        } else if (draft.status === 'Cancelled') {
+          void cancelResellerOrdersForOrder(updatedTarget.orderNumber);
         }
       }
       setOrders(nextOrders);
@@ -1411,6 +1592,12 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
             updatedTarget.orderNumber,
             updatedTarget.deliveredAt || updatedAt
           );
+          void attachDeliveryToResellerOrders(
+            updatedTarget.orderNumber,
+            updatedTarget.deliveredAt || updatedAt
+          );
+        } else if (draft.status === 'Cancelled') {
+          void cancelResellerOrdersForOrder(updatedTarget.orderNumber);
         }
       }
       setOrders(data.orders);
@@ -1843,15 +2030,15 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                           <div className="mt-1 flex flex-wrap items-center gap-1">
                             {product.targetMarket === 'india' ? (
                               <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
-                                India Only · COD · 7d delivery
+                                India Only · {product.codAvailable === false ? 'Prepaid Only' : 'COD On'} · 7d
                               </span>
                             ) : product.targetMarket === 'international' ? (
                               <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
-                                International · Prepaid · 29d delivery
+                                International · Prepaid · 29d
                               </span>
                             ) : (
                               <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
-                                All Countries · 7d IN / 29d Intl
+                                All Countries · {product.codAvailable === false ? 'Prepaid Only' : 'COD On (IN)'} · 7d/29d
                               </span>
                             )}
                           </div>
@@ -3108,6 +3295,140 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
               </div>
             )}
           </div>
+
+          {/* Reseller Margin Orders (7 days after delivery -> wallet credit) */}
+          <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-black/10 sm:p-6 dark:bg-[#121212] dark:ring-white/12">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[#111827] dark:text-white">
+                <TrendingUp className="h-5 w-5 text-emerald-600" aria-hidden="true" />
+                <h2 className="font-display text-lg font-bold">
+                  Reseller Margin Orders ({resellerOrders.length})
+                </h2>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={rewardsLoading}
+                  onClick={async () => {
+                    setRewardsLoading(true);
+                    const autoCount = await autoCreditEligibleResellerMargins();
+                    const list = await fetchAllResellerOrders();
+                    setResellerOrders(list);
+                    setRewardsLoading(false);
+                    if (autoCount > 0) {
+                      setNotice({
+                        type: 'ok',
+                        text: `Credited ${autoCount} eligible reseller margin order(s)!`,
+                      });
+                    }
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-[#111827] hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${rewardsLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <span>Sync &amp; Auto-Credit</span>
+                </button>
+              </div>
+            </div>
+            <p className="mt-1 text-xs text-slate-500 dark:text-neutral-400">
+              Customer margins are automatically credited to the reseller&apos;s wallet 7 days after the order is marked Delivered.
+            </p>
+
+            {resellerOrders.length === 0 ? (
+              <p className="mt-4 rounded-lg bg-slate-50 px-4 py-6 text-center text-xs text-slate-500 dark:bg-[#1A1A1A] dark:text-neutral-400">
+                No reseller margin orders yet.
+              </p>
+            ) : (
+              <div className="mt-4 space-y-2.5">
+                {resellerOrders.map((rs) => {
+                  const eligibleMs = rs.eligibleAt ? Date.parse(rs.eligibleAt) : 0;
+                  const daysLeft =
+                    eligibleMs > 0
+                      ? Math.max(0, Math.ceil((eligibleMs - Date.now()) / (24 * 60 * 60 * 1000)))
+                      : null;
+                  const ready = eligibleMs > 0 && Date.now() >= eligibleMs;
+                  return (
+                    <div
+                      key={rs.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs dark:border-white/10 dark:bg-[#181818]"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="font-semibold text-[#111827] dark:text-white">
+                          {rs.productName}{' '}
+                          <span className="font-mono text-emerald-700 dark:text-emerald-400">
+                            · +₹{rs.totalMarginInr}
+                          </span>{' '}
+                          <span className="text-[11px] font-normal text-slate-500 dark:text-neutral-400">
+                            (Qty {rs.quantity} × ₹{rs.marginPerUnitInr} margin)
+                          </span>
+                        </p>
+                        <p className="text-slate-600 dark:text-neutral-300">
+                          Order <span className="font-mono font-semibold">{rs.orderNumber}</span> · Buyer: {rs.buyerName} · Reseller: {rs.resellerName || rs.resellerEmail || rs.resellerId}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-neutral-400">
+                          {rs.status === 'Credited'
+                            ? `Credited to wallet${rs.creditedAt ? ` on ${new Date(rs.creditedAt).toLocaleDateString('en-IN')}` : ''}`
+                            : rs.status === 'Cancelled'
+                              ? 'Order cancelled — margin voided'
+                              : rs.orderDeliveredAt
+                                ? ready
+                                  ? '7 days complete — ready to credit!'
+                                  : `Delivered — credits in ${daysLeft} day(s) (${rs.eligibleAt ? new Date(rs.eligibleAt).toLocaleDateString('en-IN') : ''})`
+                                : 'Awaiting delivery'}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                            rs.status === 'Credited'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                              : rs.status === 'Processing'
+                                ? 'bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300'
+                                : rs.status === 'Cancelled'
+                                  ? 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300'
+                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                          }`}
+                        >
+                          {rs.status}
+                        </span>
+                        {rs.status !== 'Credited' && rs.status !== 'Cancelled' && (
+                          <button
+                            type="button"
+                            disabled={busyResellerId === rs.id}
+                            onClick={async () => {
+                              setBusyResellerId(rs.id);
+                              const ok = await creditResellerOrderMargin(rs);
+                              setBusyResellerId(null);
+                              if (ok) {
+                                setResellerOrders((prev) =>
+                                  prev.map((item) =>
+                                    item.id === rs.id
+                                      ? { ...item, status: 'Credited', creditedAt: new Date().toISOString() }
+                                      : item
+                                  )
+                                );
+                                setNotice({
+                                  type: 'ok',
+                                  text: `Credited ₹${rs.totalMarginInr} reseller margin to wallet!`,
+                                });
+                              } else {
+                                setNotice({
+                                  type: 'error',
+                                  text: 'Could not credit reseller margin.',
+                                });
+                              }
+                            }}
+                            className="cursor-pointer rounded-lg bg-[#1B9E00] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#158000] disabled:opacity-60"
+                          >
+                            Credit ₹{rs.totalMarginInr}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -3385,11 +3706,19 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                       <button
                         type="button"
                         onClick={() => {
-                          const autoMap: Record<string, number> = {};
+                          const autoSingle: Record<string, number> = {};
+                          const autoMulti: Record<string, number[]> = {};
                           currentColors.forEach((c, idx) => {
-                            if (idx < form.images.length) autoMap[c] = idx;
+                            if (idx < form.images.length) {
+                              autoSingle[c] = idx;
+                              autoMulti[c] = [idx];
+                            }
                           });
-                          setForm((prev) => ({ ...prev, variantImageIndex: autoMap }));
+                          setForm((prev) => ({
+                            ...prev,
+                            variantImageIndex: autoSingle,
+                            variantImageIndices: autoMulti,
+                          }));
                         }}
                         className="cursor-pointer rounded-lg bg-[#0284C7] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#0369A1] dark:bg-[#29B6F6] dark:text-black"
                       >
@@ -3475,18 +3804,31 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   }
                   const activePreview =
                     activeColors.find((c) => c === previewColor) || activeColors[0];
-                  const previewIdx = form.variantImageIndex[activePreview];
-                  const previewImg =
-                    typeof previewIdx === 'number' ? form.images[previewIdx] : form.images[0];
+                  const previewIndices =
+                    (form.variantImageIndices[activePreview] || []).filter(
+                      (i) => i >= 0 && i < form.images.length
+                    );
+                  const effectivePreviewIndices =
+                    previewIndices.length > 0
+                      ? previewIndices
+                      : typeof form.variantImageIndex[activePreview] === 'number' &&
+                          form.images[form.variantImageIndex[activePreview]]
+                        ? [form.variantImageIndex[activePreview]]
+                        : [];
 
                   return (
                     <>
                       <div className="mt-3 space-y-2">
                         {activeColors.map((colorName) => {
                           const swatchHex = getColorHex(colorName);
-                          const mappedIdx = form.variantImageIndex[colorName];
-                          const mappedSrc =
-                            typeof mappedIdx === 'number' ? form.images[mappedIdx] : undefined;
+                          const mappedIndices = (
+                            form.variantImageIndices[colorName] ||
+                            (typeof form.variantImageIndex[colorName] === 'number'
+                              ? [form.variantImageIndex[colorName]]
+                              : [])
+                          ).filter((i) => i >= 0 && i < form.images.length);
+                          const primarySrc =
+                            mappedIndices.length > 0 ? form.images[mappedIndices[0]] : undefined;
                           const isUploadingThis = uploadingColorKey === colorName;
                           return (
                             <div
@@ -3494,9 +3836,9 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                               className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12"
                             >
                               <div className="flex items-center gap-2">
-                                {mappedSrc ? (
+                                {primarySrc ? (
                                   <img
-                                    src={mappedSrc}
+                                    src={primarySrc}
                                     alt={colorName}
                                     referrerPolicy="no-referrer"
                                     className="h-9 w-9 shrink-0 rounded-md object-cover ring-1 ring-black/10 dark:ring-white/20"
@@ -3517,9 +3859,9 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                                     {colorName}
                                   </p>
                                   <p className="text-[10px] text-neutral-500 dark:text-neutral-400">
-                                    {mappedSrc
-                                      ? `Linked to Photo ${mappedIdx + 1}`
-                                      : 'No photo linked yet'}
+                                    {mappedIndices.length > 0
+                                      ? `${mappedIndices.length} ${mappedIndices.length === 1 ? 'photo' : 'photos'} linked`
+                                      : 'No photos linked yet'}
                                   </p>
                                 </div>
                               </div>
@@ -3527,9 +3869,10 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <label className="inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-md bg-sky-100 px-2.5 py-1 text-[11px] font-bold text-[#0284C7] hover:bg-sky-200 dark:bg-sky-500/20 dark:text-[#7DD3FC]">
                                   <ImagePlus className="h-3 w-3" aria-hidden="true" />
-                                  <span>{isUploadingThis ? 'Uploading...' : 'Upload Photo'}</span>
+                                  <span>{isUploadingThis ? 'Uploading...' : 'Upload Photos'}</span>
                                   <input
                                     type="file"
+                                    multiple
                                     accept="image/jpeg,image/png,image/webp"
                                     disabled={isUploadingThis}
                                     onChange={(e) => handleUploadColorPhoto(colorName, e)}
@@ -3537,28 +3880,23 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                                   />
                                 </label>
                                 {form.images.length > 0 && (
-                                  <div className="flex items-center gap-1">
+                                  <div className="flex flex-wrap items-center gap-1">
                                     {form.images.map((imgSrc, imgIdx) => {
-                                      const selected = mappedIdx === imgIdx;
+                                      const selected = mappedIndices.includes(imgIdx);
                                       return (
                                         <button
                                           key={`${colorName}-pick-${imgIdx}`}
                                           type="button"
-                                          title={`Use Photo ${imgIdx + 1} for ${colorName}`}
-                                          onClick={() => {
-                                            setForm((prev) => ({
-                                              ...prev,
-                                              variantImageIndex: {
-                                                ...prev.variantImageIndex,
-                                                [colorName]: imgIdx,
-                                              },
-                                            }));
-                                            setPreviewColor(colorName);
-                                          }}
+                                          title={
+                                            selected
+                                              ? `Remove Photo ${imgIdx + 1} from ${colorName}`
+                                              : `Add Photo ${imgIdx + 1} to ${colorName}`
+                                          }
+                                          onClick={() => handleToggleColorImageIndex(colorName, imgIdx)}
                                           className={`relative h-7 w-7 cursor-pointer overflow-hidden rounded transition-all ${
                                             selected
                                               ? 'ring-2 ring-[#0284C7] dark:ring-[#29B6F6]'
-                                              : 'opacity-50 ring-1 ring-black/10 hover:opacity-100'
+                                              : 'opacity-45 ring-1 ring-black/10 hover:opacity-100'
                                           }`}
                                         >
                                           <img
@@ -3587,51 +3925,66 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                       </div>
 
                       {/* Live Customer Preview */}
-                      <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg bg-white p-2.5 ring-1 ring-emerald-200 dark:bg-[#121212] dark:ring-emerald-500/30">
-                        {previewImg ? (
-                          <img
-                            src={previewImg}
-                            alt={activePreview}
-                            referrerPolicy="no-referrer"
-                            className="h-14 w-14 shrink-0 rounded-lg object-cover ring-1 ring-black/10 dark:ring-white/20"
-                          />
-                        ) : (
-                          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-[10px] font-semibold text-neutral-400 dark:bg-[#1E1E1E]">
-                            Photo
-                          </div>
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <p className="text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
-                            Live Customer Preview · {activePreview}
-                          </p>
-                          <div className="mt-1.5 flex flex-wrap gap-1.5">
-                            {activeColors.map((c) => {
-                              const hex = getColorHex(c);
-                              const active = c === activePreview;
-                              return (
-                                <button
-                                  key={`prev-${c}`}
-                                  type="button"
-                                  onClick={() => setPreviewColor(c)}
-                                  className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                                    active
-                                      ? 'bg-sky-50 text-[#0284C7] ring-1 ring-[#0284C7] dark:bg-sky-500/20 dark:text-[#29B6F6] dark:ring-[#29B6F6]'
-                                      : 'bg-neutral-100 text-neutral-700 dark:bg-[#1E1E1E] dark:text-neutral-300'
-                                  }`}
-                                >
-                                  {hex && (
-                                    <span
-                                      className={`h-2.5 w-2.5 rounded-full ${
-                                        isLightSwatchHex(hex) ? 'ring-1 ring-slate-300' : ''
-                                      }`}
-                                      style={{ backgroundColor: hex }}
-                                    />
-                                  )}
-                                  <span>{c}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
+                      <div className="mt-3 rounded-lg bg-white p-2.5 ring-1 ring-emerald-200 dark:bg-[#121212] dark:ring-emerald-500/30">
+                        <p className="text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+                          Live Customer Preview · {activePreview} ({effectivePreviewIndices.length}{' '}
+                          {effectivePreviewIndices.length === 1 ? 'photo' : 'photos'})
+                        </p>
+                        <div className="mt-1.5 flex items-center gap-2 overflow-x-auto pb-1">
+                          {effectivePreviewIndices.length > 0 ? (
+                            effectivePreviewIndices.map((idx) => (
+                              <img
+                                key={`prev-img-${activePreview}-${idx}`}
+                                src={form.images[idx]}
+                                alt={`${activePreview} ${idx + 1}`}
+                                referrerPolicy="no-referrer"
+                                className="h-14 w-14 shrink-0 rounded-lg object-cover ring-1 ring-black/10 dark:ring-white/20"
+                              />
+                            ))
+                          ) : form.images[0] ? (
+                            <img
+                              src={form.images[0]}
+                              alt={activePreview}
+                              referrerPolicy="no-referrer"
+                              className="h-14 w-14 shrink-0 rounded-lg object-cover opacity-60 ring-1 ring-black/10"
+                            />
+                          ) : (
+                            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-[10px] font-semibold text-neutral-400 dark:bg-[#1E1E1E]">
+                              Photo
+                            </div>
+                          )}
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {activeColors.map((c) => {
+                            const hex = getColorHex(c);
+                            const active = c === activePreview;
+                            const count = (form.variantImageIndices[c] || []).length;
+                            return (
+                              <button
+                                key={`prev-${c}`}
+                                type="button"
+                                onClick={() => setPreviewColor(c)}
+                                className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                  active
+                                    ? 'bg-sky-50 text-[#0284C7] ring-1 ring-[#0284C7] dark:bg-sky-500/20 dark:text-[#29B6F6] dark:ring-[#29B6F6]'
+                                    : 'bg-neutral-100 text-neutral-700 dark:bg-[#1E1E1E] dark:text-neutral-300'
+                                }`}
+                              >
+                                {hex && (
+                                  <span
+                                    className={`h-2.5 w-2.5 rounded-full ${
+                                      isLightSwatchHex(hex) ? 'ring-1 ring-slate-300' : ''
+                                    }`}
+                                    style={{ backgroundColor: hex }}
+                                  />
+                                )}
+                                <span>
+                                  {c}
+                                  {count > 0 ? ` (${count})` : ''}
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     </>
@@ -3672,70 +4025,119 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                 />
               </div>
 
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-200">
-                  Target Region (Where this product shows) <span className="text-red-500">*</span>
-                </label>
-                <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  {(
-                    [
-                      {
-                        value: 'india',
-                        label: 'India Only',
-                        desc: 'Shows only in India · COD allowed',
-                        activeClass:
-                          'border-amber-500 bg-amber-50 text-amber-900 ring-1 ring-amber-500 dark:bg-amber-500/15 dark:text-amber-200',
-                      },
-                      {
-                        value: 'international',
-                        label: 'International Only',
-                        desc: 'Except India · Prepaid only (No COD)',
-                        activeClass:
-                          'border-sky-500 bg-sky-50 text-sky-900 ring-1 ring-sky-500 dark:bg-sky-500/15 dark:text-sky-200',
-                      },
-                      {
-                        value: 'both',
-                        label: 'Both (All Countries)',
-                        desc: 'India (COD) + Worldwide (Prepaid)',
-                        activeClass:
-                          'border-emerald-500 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-500 dark:bg-emerald-500/15 dark:text-emerald-200',
-                      },
-                    ] as const
-                  ).map((opt) => {
-                    const active = form.targetMarket === opt.value;
-                    return (
+              <div className="sm:col-span-2 space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                    Target Region (Where this product shows) <span className="text-red-500">*</span>
+                  </label>
+                  <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {(
+                      [
+                        {
+                          value: 'india',
+                          label: 'India Only',
+                          desc: 'Shows only in India · 7d delivery',
+                          activeClass:
+                            'border-amber-500 bg-amber-50 text-amber-900 ring-1 ring-amber-500 dark:bg-amber-500/15 dark:text-amber-200',
+                        },
+                        {
+                          value: 'international',
+                          label: 'International Only',
+                          desc: 'Except India · Prepaid only · 29d',
+                          activeClass:
+                            'border-sky-500 bg-sky-50 text-sky-900 ring-1 ring-sky-500 dark:bg-sky-500/15 dark:text-sky-200',
+                        },
+                        {
+                          value: 'both',
+                          label: 'Both (All Countries)',
+                          desc: 'India (7d) + Worldwide (29d)',
+                          activeClass:
+                            'border-emerald-500 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-500 dark:bg-emerald-500/15 dark:text-emerald-200',
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const active = form.targetMarket === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() =>
+                            setForm((prev) => ({
+                              ...prev,
+                              targetMarket: opt.value,
+                              codAvailable:
+                                opt.value === 'international' ? false : prev.codAvailable,
+                            }))
+                          }
+                          className={`cursor-pointer rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                            active
+                              ? opt.activeClass
+                              : 'border-black/15 bg-white text-neutral-700 hover:bg-neutral-50 dark:border-white/15 dark:bg-[#121212] dark:text-neutral-300 dark:hover:bg-[#1C1C1C]'
+                          }`}
+                        >
+                          <span className="block text-xs font-bold">{opt.label}</span>
+                          <span className="mt-0.5 block text-[11px] opacity-80">{opt.desc}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Per-Product Cash on Delivery (COD) Availability Toggle */}
+                {form.targetMarket !== 'international' ? (
+                  <div className="rounded-xl border border-black/10 bg-neutral-50/70 p-3 dark:border-white/12 dark:bg-[#181818]">
+                    <p className="text-xs font-semibold text-neutral-800 dark:text-neutral-100">
+                      Cash on Delivery (India)
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+                      Choose whether Indian customers can order this product with Cash on Delivery.
+                    </p>
+                    <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <button
-                        key={opt.value}
                         type="button"
-                        onClick={() => setForm({ ...form, targetMarket: opt.value })}
-                        className={`cursor-pointer rounded-xl border px-3 py-2.5 text-left transition-colors ${
-                          active
-                            ? opt.activeClass
-                            : 'border-black/15 bg-white text-neutral-700 hover:bg-neutral-50 dark:border-white/15 dark:bg-[#121212] dark:text-neutral-300 dark:hover:bg-[#1C1C1C]'
+                        onClick={() => setForm((prev) => ({ ...prev, codAvailable: true }))}
+                        className={`cursor-pointer rounded-lg border px-3 py-2 text-left text-xs font-bold transition-colors ${
+                          form.codAvailable
+                            ? 'border-emerald-500 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-500 dark:bg-emerald-500/15 dark:text-emerald-200'
+                            : 'border-black/15 bg-white text-neutral-600 hover:bg-neutral-100 dark:border-white/15 dark:bg-[#121212] dark:text-neutral-300'
                         }`}
                       >
-                        <span className="block text-xs font-bold">{opt.label}</span>
-                        <span className="mt-0.5 block text-[11px] opacity-80">{opt.desc}</span>
+                        COD Available (India)
                       </button>
-                    );
-                  })}
-                </div>
+                      <button
+                        type="button"
+                        onClick={() => setForm((prev) => ({ ...prev, codAvailable: false }))}
+                        className={`cursor-pointer rounded-lg border px-3 py-2 text-left text-xs font-bold transition-colors ${
+                          !form.codAvailable
+                            ? 'border-red-500 bg-red-50 text-red-900 ring-1 ring-red-500 dark:bg-red-500/15 dark:text-red-200'
+                            : 'border-black/15 bg-white text-neutral-600 hover:bg-neutral-100 dark:border-white/15 dark:bg-[#121212] dark:text-neutral-300'
+                        }`}
+                      >
+                        COD Not Available (Prepaid Only)
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="rounded-lg bg-sky-50 px-3 py-2 text-[11px] font-medium text-sky-900 ring-1 ring-sky-200 dark:bg-sky-500/10 dark:text-sky-200 dark:ring-sky-500/25">
+                    International-only products are always Prepaid Online (No Cash on Delivery).
+                  </p>
+                )}
               </div>
 
               <div className="sm:col-span-2">
                 <div className="flex items-center justify-between">
                   <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-200">
-                    All Product Photos (up to 10)
+                    All Product Photos (up to 15)
                   </label>
                   <span className="text-xs text-neutral-600 tabular-nums dark:text-neutral-400">
-                    {form.images.length} / 10 added
+                    {form.images.length} / 15 added
                   </span>
                 </div>
 
                 <div className="mt-1.5 flex flex-wrap items-center gap-3">
                   <label
                     className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold ${
-                      form.images.length >= 10
+                      form.images.length >= 15
                         ? 'cursor-not-allowed bg-neutral-100 text-neutral-400 dark:bg-[#1E1E1E] dark:text-neutral-500'
                         : 'cursor-pointer bg-neutral-100 text-[#111827] hover:bg-neutral-200 dark:bg-[#1E1E1E] dark:text-neutral-100 dark:hover:bg-[#262626]'
                     }`}
@@ -3747,7 +4149,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                     <input
                       type="file"
                       multiple
-                      disabled={form.images.length >= 10 || uploadingImage}
+                      disabled={form.images.length >= 15 || uploadingImage}
                       accept="image/jpeg,image/png,image/webp"
                       onChange={handleImageFileChange}
                       className="sr-only"
@@ -3766,7 +4168,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   <button
                     type="button"
                     onClick={handleAddImageUrl}
-                    disabled={form.images.length >= 10}
+                    disabled={form.images.length >= 15}
                     className="cursor-pointer whitespace-nowrap rounded-lg bg-[#1B9E00] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#158000] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     Add URL
@@ -3832,7 +4234,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                     <span>{uploadingVideo ? 'Loading...' : 'Upload Video'}</span>
                     <input
                       type="file"
-                      accept="video/mp4,video/webm,video/quicktime,video/ogg"
+                      accept="video/mp4,video/webm,video/ogg"
                       onChange={handleVideoFileChange}
                       disabled={uploadingVideo}
                       className="sr-only"
@@ -3844,7 +4246,10 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   <input
                     type="url"
                     value={form.videoUrl.startsWith('data:video/') ? '' : form.videoUrl}
-                    onChange={(e) => setForm({ ...form, videoUrl: e.target.value })}
+                    onChange={(e) => {
+                      setVideoPreviewError(false);
+                      setForm({ ...form, videoUrl: e.target.value });
+                    }}
                     placeholder={
                       form.videoUrl.startsWith('data:video/')
                         ? 'Uploaded video clip attached'
@@ -3855,7 +4260,10 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                   {form.videoUrl && (
                     <button
                       type="button"
-                      onClick={() => setForm({ ...form, videoUrl: '' })}
+                      onClick={() => {
+                        setVideoPreviewError(false);
+                        setForm({ ...form, videoUrl: '' });
+                      }}
                       className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg bg-red-100 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-200 dark:bg-red-500/20 dark:text-red-300"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -3865,12 +4273,14 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                 </div>
 
                 {form.videoUrl && isSafeVideoUrl(form.videoUrl) && (() => {
-                  const yt = getYouTubeEmbedUrl(form.videoUrl);
-                  const gd = getGoogleDriveVideoEmbedUrl(form.videoUrl);
+                  const normalizedUrl = normalizeDirectVideoUrl(form.videoUrl);
+                  const yt = getYouTubeEmbedUrl(normalizedUrl);
+                  const gd = getGoogleDriveVideoEmbedUrl(normalizedUrl);
                   return (
                     <div className="mt-3 overflow-hidden rounded-lg bg-black ring-1 ring-black/15 dark:ring-white/15">
                       {yt ? (
                         <iframe
+                          key={yt}
                           src={yt}
                           title="Product video preview"
                           className="aspect-video w-full"
@@ -3879,18 +4289,38 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                         />
                       ) : gd ? (
                         <iframe
+                          key={gd}
                           src={gd}
                           title="Product video preview"
                           className="aspect-video w-full"
                           allow="autoplay; fullscreen"
                           allowFullScreen
                         />
+                      ) : videoPreviewError ? (
+                        <div className="flex flex-col items-center justify-center gap-2 p-5 text-center text-xs text-neutral-300">
+                          <p>
+                            This browser could not play the video preview. Use an MP4 (H.264) clip or a YouTube / Google Drive link for best compatibility.
+                          </p>
+                          {!normalizedUrl.startsWith('data:') && (
+                            <a
+                              href={normalizedUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="rounded-lg bg-white/15 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/25"
+                            >
+                              Open Video Link
+                            </a>
+                          )}
+                        </div>
                       ) : (
                         <video
-                          src={form.videoUrl}
+                          key={normalizedUrl}
+                          src={normalizedUrl}
+                          poster={form.images[0] || undefined}
                           controls
                           playsInline
-                          preload="metadata"
+                          preload="auto"
+                          onError={() => setVideoPreviewError(true)}
                           className="max-h-52 w-full object-contain"
                         />
                       )}

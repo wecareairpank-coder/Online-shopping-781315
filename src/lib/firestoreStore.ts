@@ -25,6 +25,7 @@ import type {
   ProductReview,
   ProductStats,
   ReferralRecord,
+  ResellerOrderRecord,
   StoreNotification,
   StoreNotificationType,
   StoreSettings,
@@ -32,7 +33,10 @@ import type {
   WithdrawalRequest,
   WithdrawalStatus,
 } from '../types';
-import { sanitizeVariantImageIndex } from '../utils/variantAndDelivery';
+import {
+  sanitizeVariantImageIndex,
+  sanitizeVariantImageIndices,
+} from '../utils/variantAndDelivery';
 import { isSafeImageUrl } from '../catalog/pricing';
 
 const SETTINGS_DOC_ID = 'storeConfig';
@@ -193,6 +197,8 @@ export async function saveCloudProduct(product: Product): Promise<boolean> {
   const safeVideo =
     rawVideo &&
     ((rawVideo.startsWith('data:video/') && rawVideo.length <= 750_000) ||
+      rawVideo.startsWith('./assets/') ||
+      rawVideo.startsWith('/assets/') ||
       rawVideo.startsWith('https://') ||
       rawVideo.startsWith('http://'))
       ? rawVideo
@@ -208,13 +214,25 @@ export async function saveCloudProduct(product: Product): Promise<boolean> {
         : [];
   const validRawImages = rawImages
     .filter((img): img is string => typeof img === 'string' && isSafeImageUrl(img))
-    .slice(0, 10);
+    .slice(0, 15);
   const safeImages: string[] = [];
   let runningBytes = 0;
   const maxWidth =
-    videoBytes > 300_000 ? 640 : validRawImages.length > 6 ? 720 : 1080;
+    videoBytes > 300_000
+      ? 600
+      : validRawImages.length > 10
+        ? 600
+        : validRawImages.length > 6
+          ? 720
+          : 1080;
   const quality =
-    videoBytes > 300_000 ? 0.62 : validRawImages.length > 6 ? 0.66 : 0.78;
+    videoBytes > 300_000
+      ? 0.58
+      : validRawImages.length > 10
+        ? 0.58
+        : validRawImages.length > 6
+          ? 0.66
+          : 0.78;
   for (const img of validRawImages) {
     const compressed = await compressDataUrlForFirestore(img, maxWidth, quality);
     if (compressed.startsWith('data:') && runningBytes + compressed.length > maxInlineImageBytes) {
@@ -257,6 +275,13 @@ export async function saveCloudProduct(product: Product): Promise<boolean> {
         : ['Standard'],
       safeImages.length
     ),
+    variantImageIndices: sanitizeVariantImageIndices(
+      product.variantImageIndices as Record<string, unknown> | undefined,
+      Array.isArray(product.variants) && product.variants.length > 0
+        ? product.variants.slice(0, 20)
+        : ['Standard'],
+      safeImages.length
+    ),
     specs: Array.isArray(product.specs) ? product.specs.slice(0, 20) : [],
     imageUrl: safeImages[0],
     images: safeImages,
@@ -269,6 +294,12 @@ export async function saveCloudProduct(product: Product): Promise<boolean> {
       product.targetMarket === 'both'
         ? product.targetMarket
         : undefined,
+    codAvailable:
+      product.targetMarket === 'international'
+        ? false
+        : typeof product.codAvailable === 'boolean'
+          ? product.codAvailable
+          : undefined,
     stockQuantity:
       typeof product.stockQuantity === 'number' && Number.isFinite(product.stockQuantity)
         ? Math.max(0, Math.floor(product.stockQuantity))
@@ -1051,5 +1082,216 @@ export async function updateWithdrawalStatus(
     logFirestoreWarning(err, OperationType.UPDATE, `withdrawals/${req.id}`);
     return false;
   }
+}
+
+/* ==================== RESELLER MARGIN ORDERS (7-DAY POST-DELIVERY WALLET CREDIT) ==================== */
+
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+export async function createResellerOrdersForOrder(
+  orderNumber: string,
+  buyerName: string,
+  entries: Array<{
+    resellerId: string;
+    resellerName?: string;
+    resellerEmail?: string;
+    productId: string;
+    productName: string;
+    variant?: string;
+    quantity: number;
+    baseUnitPriceInr: number;
+    marginPerUnitInr: number;
+  }>
+): Promise<number> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified || entries.length === 0) return 0;
+  const nowIso = new Date().toISOString();
+  const cleanOrderNum = sanitizeDocId(orderNumber);
+  let created = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    const resellerId = sanitizeDocId(e.resellerId);
+    const marginPerUnit = Math.min(50000, Math.max(1, Math.round(e.marginPerUnitInr)));
+    const qty = Math.min(50, Math.max(1, Math.floor(e.quantity)));
+    const totalMargin = Math.min(100000, marginPerUnit * qty);
+    if (!resellerId || totalMargin < 1) continue;
+    const id = sanitizeDocId(`rs-${cleanOrderNum}-${i}-${Math.random().toString(36).slice(2, 6)}`);
+    const record: ResellerOrderRecord = {
+      id,
+      resellerId,
+      resellerName: (e.resellerName || 'Brand Store Reseller').slice(0, 100),
+      resellerEmail: (e.resellerEmail || '').slice(0, 120),
+      buyerId: user.uid,
+      buyerName: (buyerName || user.displayName || 'Customer').slice(0, 100),
+      orderNumber: cleanOrderNum,
+      productId: sanitizeDocId(e.productId),
+      productName: (e.productName || 'Product').slice(0, 160),
+      variant: e.variant ? e.variant.slice(0, 100) : undefined,
+      quantity: qty,
+      baseUnitPriceInr: Math.max(0, Math.round(e.baseUnitPriceInr)),
+      marginPerUnitInr: marginPerUnit,
+      totalMarginInr: totalMargin,
+      status: 'Pending',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    try {
+      await setDoc(doc(db, 'resellerOrders', id), stripUndefined(record as unknown as Record<string, unknown>));
+      created++;
+    } catch (err) {
+      logFirestoreWarning(err, OperationType.CREATE, `resellerOrders/${id}`);
+    }
+  }
+  return created;
+}
+
+export async function fetchMyResellerOrders(): Promise<ResellerOrderRecord[]> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return [];
+  try {
+    const q = query(
+      collection(db, 'resellerOrders'),
+      where('resellerId', '==', user.uid),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    const list: ResellerOrderRecord[] = [];
+    snap.forEach((d) => list.push(d.data() as ResellerOrderRecord));
+    list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    return list;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.LIST, 'resellerOrders');
+    return [];
+  }
+}
+
+export async function fetchAllResellerOrders(): Promise<ResellerOrderRecord[]> {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedAdminEmail(user)) return [];
+  try {
+    const snap = await getDocs(query(collection(db, 'resellerOrders'), limit(200)));
+    const list: ResellerOrderRecord[] = [];
+    snap.forEach((d) => list.push(d.data() as ResellerOrderRecord));
+    list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    return list;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.LIST, 'resellerOrders');
+    return [];
+  }
+}
+
+export async function attachDeliveryToResellerOrders(
+  orderNumber: string,
+  deliveredAtIso: string
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedAdminEmail(user)) return;
+  try {
+    const q = query(
+      collection(db, 'resellerOrders'),
+      where('orderNumber', '==', sanitizeDocId(orderNumber)),
+      limit(20)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return;
+    const deliveredMs = Date.parse(deliveredAtIso);
+    const eligibleAtIso = new Date(
+      (Number.isFinite(deliveredMs) ? deliveredMs : Date.now()) + SEVEN_DAYS_MS
+    ).toISOString();
+    const nowIso = new Date().toISOString();
+    for (const d of snap.docs) {
+      const data = d.data() as ResellerOrderRecord;
+      if (data.status === 'Credited' || data.status === 'Cancelled' || data.orderDeliveredAt) continue;
+      await setDoc(
+        doc(db, 'resellerOrders', d.id),
+        stripUndefined({
+          ...data,
+          status: 'Processing',
+          orderDeliveredAt: deliveredAtIso,
+          eligibleAt: eligibleAtIso,
+          updatedAt: nowIso,
+        }),
+        { merge: true }
+      );
+    }
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.UPDATE, 'resellerOrders');
+  }
+}
+
+export async function cancelResellerOrdersForOrder(orderNumber: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedAdminEmail(user)) return;
+  try {
+    const q = query(
+      collection(db, 'resellerOrders'),
+      where('orderNumber', '==', sanitizeDocId(orderNumber)),
+      limit(20)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return;
+    const nowIso = new Date().toISOString();
+    for (const d of snap.docs) {
+      const data = d.data() as ResellerOrderRecord;
+      if (data.status === 'Credited' || data.status === 'Cancelled') continue;
+      await setDoc(
+        doc(db, 'resellerOrders', d.id),
+        stripUndefined({
+          ...data,
+          status: 'Cancelled',
+          updatedAt: nowIso,
+        }),
+        { merge: true }
+      );
+    }
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.UPDATE, 'resellerOrders');
+  }
+}
+
+export async function creditResellerOrderMargin(rec: ResellerOrderRecord): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedAdminEmail(user) || rec.status === 'Credited' || rec.status === 'Cancelled') {
+    return false;
+  }
+  const nowIso = new Date().toISOString();
+  const credited = await creditWallet(rec.resellerId, rec.totalMarginInr, {
+    email: rec.resellerEmail,
+    displayName: rec.resellerName,
+  });
+  if (!credited) return false;
+  try {
+    await setDoc(
+      doc(db, 'resellerOrders', sanitizeDocId(rec.id)),
+      stripUndefined({
+        ...rec,
+        status: 'Credited',
+        creditedAt: nowIso,
+        updatedAt: nowIso,
+      }),
+      { merge: true }
+    );
+    return true;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.UPDATE, `resellerOrders/${rec.id}`);
+    return false;
+  }
+}
+
+export async function autoCreditEligibleResellerMargins(): Promise<number> {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedAdminEmail(user)) return 0;
+  const all = await fetchAllResellerOrders();
+  const now = Date.now();
+  let count = 0;
+  for (const rec of all) {
+    if (rec.status !== 'Processing' || !rec.eligibleAt) continue;
+    const eligibleMs = Date.parse(rec.eligibleAt);
+    if (Number.isFinite(eligibleMs) && now >= eligibleMs) {
+      const ok = await creditResellerOrderMargin(rec);
+      if (ok) count++;
+    }
+  }
+  return count;
 }
 

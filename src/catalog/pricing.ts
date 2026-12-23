@@ -270,6 +270,7 @@ export interface OrderItemInput {
   productId: string;
   variant: string;
   quantity: number;
+  resellerMarginInr?: number;
 }
 
 export const SEED_PRODUCTS: Product[] = [
@@ -473,10 +474,16 @@ export function computeOrderTotals(
         ? availableSizes.find((s) => s.toUpperCase() === parsed.size!.toUpperCase())
         : undefined;
     const variant = formatVariantWithSize(baseVariant, chosenSize);
-    const unitPriceInr =
+    const baseUnitPriceInr =
       product.variantPrices?.[variant] ??
       product.variantPrices?.[baseVariant] ??
       product.priceInr;
+    const rawMargin = Number((item as { resellerMarginInr?: number }).resellerMarginInr);
+    const marginInr =
+      Number.isFinite(rawMargin) && rawMargin > 0
+        ? Math.min(Math.round(rawMargin), 50000)
+        : 0;
+    const unitPriceInr = baseUnitPriceInr + marginInr;
     const lineTotalInr = Math.round(unitPriceInr * qty);
     subtotalInr += lineTotalInr;
     lineItems.push({
@@ -558,13 +565,14 @@ export function computeOrderTotals(
  * India are strictly prepaid (online payment only).
  */
 export function isProductCodEligible(
-  product: Pick<Product, 'isDigital' | 'category' | 'targetMarket'>,
+  product: Pick<Product, 'isDigital' | 'category' | 'targetMarket' | 'codAvailable'>,
   countryCode?: string
 ): boolean {
   const isIndia = (countryCode || 'IN').trim().toUpperCase() === 'IN';
   if (!isIndia) return false;
   if (product.isDigital && product.category === 'Gift') return false;
   if (product.targetMarket === 'international') return false;
+  if (product.codAvailable === false) return false;
   return true;
 }
 

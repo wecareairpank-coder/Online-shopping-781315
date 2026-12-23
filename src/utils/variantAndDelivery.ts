@@ -136,14 +136,89 @@ export function sanitizeVariantImageIndex(
 }
 
 /**
- * Resolves the photo gallery index linked to a product color/variant.
+ * Cleans variantImageIndices so each color holds unique valid indices pointing into the images array.
+ */
+export function sanitizeVariantImageIndices(
+  raw: Record<string, unknown> | undefined,
+  variants: string[],
+  imagesLength: number
+): Record<string, number[]> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || imagesLength <= 0) {
+    return undefined;
+  }
+  const variantSet = new Set(variants);
+  const out: Record<string, number[]> = {};
+  for (const [key, val] of Object.entries(raw)) {
+    if (!variantSet.has(key)) continue;
+    const arr = Array.isArray(val) ? val : typeof val === 'number' ? [val] : [];
+    const seen = new Set<number>();
+    const clean: number[] = [];
+    for (const item of arr) {
+      const idx = typeof item === 'number' ? Math.floor(item) : Number.NaN;
+      if (Number.isFinite(idx) && idx >= 0 && idx < imagesLength && !seen.has(idx)) {
+        seen.add(idx);
+        clean.push(idx);
+      }
+      if (clean.length >= 15) break;
+    }
+    if (clean.length > 0) {
+      out[key] = clean;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Resolves ALL photo gallery indices linked to a product color/variant.
+ * Falls back cleanly to legacy single `variantImageIndex` when `variantImageIndices` is absent.
+ */
+export function getVariantImageIndices(
+  product: Pick<Product, 'variantImageIndices' | 'variantImageIndex' | 'images' | 'imageUrl'>,
+  variant: string
+): number[] {
+  const maxLen =
+    Array.isArray(product.images) && product.images.length > 0
+      ? product.images.length
+      : product.imageUrl
+        ? 1
+        : 0;
+  if (maxLen <= 0) return [];
+
+  const targetLower = variant.trim().toLowerCase();
+  const multiMap = product.variantImageIndices;
+  if (multiMap && typeof multiMap === 'object') {
+    let raw = multiMap[variant];
+    if (!Array.isArray(raw)) {
+      const matchedKey = Object.keys(multiMap).find((k) => k.trim().toLowerCase() === targetLower);
+      if (matchedKey) raw = multiMap[matchedKey];
+    }
+    if (Array.isArray(raw)) {
+      const seen = new Set<number>();
+      const valid: number[] = [];
+      for (const item of raw) {
+        if (typeof item === 'number' && Number.isFinite(item)) {
+          const idx = Math.floor(item);
+          if (idx >= 0 && idx < maxLen && !seen.has(idx)) {
+            seen.add(idx);
+            valid.push(idx);
+          }
+        }
+      }
+      if (valid.length > 0) return valid;
+    }
+  }
+
+  const singleIdx = getVariantImageIndex(product, variant);
+  return singleIdx !== null ? [singleIdx] : [];
+}
+
+/**
+ * Resolves the primary photo gallery index linked to a product color/variant.
  */
 export function getVariantImageIndex(
-  product: Pick<Product, 'variantImageIndex' | 'images' | 'imageUrl'>,
+  product: Pick<Product, 'variantImageIndex' | 'variantImageIndices' | 'images' | 'imageUrl'>,
   variant: string
 ): number | null {
-  const map = product.variantImageIndex;
-  if (!map || typeof map !== 'object') return null;
   const maxLen =
     Array.isArray(product.images) && product.images.length > 0
       ? product.images.length
@@ -152,9 +227,24 @@ export function getVariantImageIndex(
         : 0;
   if (maxLen <= 0) return null;
 
+  const targetLower = variant.trim().toLowerCase();
+  const multiMap = product.variantImageIndices;
+  if (multiMap && typeof multiMap === 'object') {
+    let arr = multiMap[variant];
+    if (!Array.isArray(arr)) {
+      const matchedKey = Object.keys(multiMap).find((k) => k.trim().toLowerCase() === targetLower);
+      if (matchedKey) arr = multiMap[matchedKey];
+    }
+    if (Array.isArray(arr) && arr.length > 0) {
+      const idx = Math.floor(Number(arr[0]));
+      if (Number.isFinite(idx) && idx >= 0 && idx < maxLen) return idx;
+    }
+  }
+
+  const map = product.variantImageIndex;
+  if (!map || typeof map !== 'object') return null;
   let raw = map[variant];
   if (typeof raw !== 'number') {
-    const targetLower = variant.trim().toLowerCase();
     const matchedKey = Object.keys(map).find((k) => k.trim().toLowerCase() === targetLower);
     if (matchedKey) raw = map[matchedKey];
   }

@@ -6,6 +6,7 @@ import {
   Gift,
   MessageCircle,
   RefreshCw,
+  TrendingUp,
   Wallet,
   X,
 } from 'lucide-react';
@@ -14,12 +15,14 @@ import type { User } from '../lib/firebase';
 import {
   createWithdrawalRequest,
   fetchMyReferrals,
+  fetchMyResellerOrders,
   fetchMyWithdrawals,
   fetchWallet,
 } from '../lib/firestoreStore';
 import type {
   CurrencyCode,
   ReferralRecord,
+  ResellerOrderRecord,
   StoreSettings,
   WalletRecord,
   WithdrawalRequest,
@@ -59,6 +62,7 @@ export function ReferralModal({
   onClose,
 }: ReferralModalProps) {
   const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
+  const [resellerOrders, setResellerOrders] = useState<ResellerOrderRecord[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -77,13 +81,15 @@ export function ReferralModal({
     if (!currentUser) return;
     setLoading(true);
     try {
-      const [w, refs, wds] = await Promise.all([
+      const [w, refs, resellers, wds] = await Promise.all([
         fetchWallet(currentUser.uid),
         fetchMyReferrals(),
+        fetchMyResellerOrders(),
         fetchMyWithdrawals(),
       ]);
       onWalletUpdated(w);
       setReferrals(refs);
+      setResellerOrders(resellers);
       setWithdrawals(wds);
     } finally {
       setLoading(false);
@@ -411,6 +417,73 @@ export function ReferralModal({
                           }`}
                         >
                           {r.status} · {formatMoney(r.rewardAmountInr, currency)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+
+            {/* Reseller Margin Orders (7-Day Post-Delivery Wallet Credit) */}
+            <div>
+              <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-neutral-400">
+                <TrendingUp className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                <span>Reseller Margin Orders ({resellerOrders.length})</span>
+              </h3>
+              {resellerOrders.length === 0 ? (
+                <p className="mt-2 rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500 dark:border-white/15 dark:text-neutral-400">
+                  No reseller orders yet. Open any product, add your margin, and share the link or order for a customer — profit unlocks in your wallet 7 days after delivery!
+                </p>
+              ) : (
+                <ul className="mt-2 space-y-2">
+                  {resellerOrders.map((rs) => {
+                    const eligibleDateStr = rs.eligibleAt
+                      ? new Date(rs.eligibleAt).toLocaleDateString('en-IN', {
+                          day: 'numeric',
+                          month: 'short',
+                        })
+                      : '';
+                    const eligibleMs = rs.eligibleAt ? Date.parse(rs.eligibleAt) : 0;
+                    const daysLeft =
+                      eligibleMs > 0
+                        ? Math.max(0, Math.ceil((eligibleMs - Date.now()) / 86400_000))
+                        : null;
+                    const statusLabel =
+                      rs.status === 'Credited'
+                        ? 'Credited to Wallet'
+                        : rs.status === 'Cancelled'
+                          ? 'Cancelled'
+                          : rs.status === 'Processing'
+                            ? daysLeft === 0
+                              ? 'Ready to Credit'
+                              : `7-Day Hold · ${eligibleDateStr}`
+                            : 'Pending Delivery';
+                    return (
+                      <li
+                        key={rs.id}
+                        className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs ring-1 ring-slate-200 dark:bg-white/5 dark:ring-white/10"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-[#111827] dark:text-white">
+                            {rs.productName}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-neutral-400">
+                            Qty {rs.quantity} · Order {rs.orderNumber} · {statusLabel}
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ${
+                            rs.status === 'Credited'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                              : rs.status === 'Processing'
+                                ? 'bg-sky-100 text-[#0284C7] dark:bg-sky-500/20 dark:text-[#29B6F6]'
+                                : rs.status === 'Cancelled'
+                                  ? 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300'
+                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                          }`}
+                        >
+                          +{formatMoney(rs.totalMarginInr, currency)}
                         </span>
                       </li>
                     );

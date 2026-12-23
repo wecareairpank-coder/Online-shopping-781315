@@ -39,6 +39,7 @@ export interface Product {
   sizes?: string[];
   variantPrices?: Record<string, number>;
   variantImageIndex?: Record<string, number>;
+  variantImageIndices?: Record<string, number[]>;
   specs: Array<{ label: string; value: string }>;
   imageUrl?: string;
   images?: string[];
@@ -46,6 +47,7 @@ export interface Product {
   imageAlt: string;
   availability: 'In Stock' | 'Limited Run';
   targetMarket?: ProductTargetMarket;
+  codAvailable?: boolean;
   stockQuantity?: number;
   isDigital?: boolean;
 }
@@ -96,6 +98,10 @@ export interface CartItem {
   productId: string;
   variant: string;
   quantity: number;
+  resellerId?: string;
+  resellerName?: string;
+  resellerEmail?: string;
+  resellerMarginInr?: number;
 }
 
 export interface CustomerDetails {
@@ -232,5 +238,30 @@ export interface StoreNotification {
   imageUrl?: string;
   ownerId: string;
   createdAt: string;
+}
+
+export type ResellerOrderStatus = 'Pending' | 'Processing' | 'Credited' | 'Cancelled';
+
+export interface ResellerOrderRecord {
+  id: string;
+  resellerId: string;
+  resellerName?: string;
+  resellerEmail?: string;
+  buyerId: string;
+  buyerName?: string;
+  orderNumber: string;
+  productId: string;
+  productName: string;
+  variant?: string;
+  quantity: number;
+  baseUnitPriceInr: number;
+  marginPerUnitInr: number;
+  totalMarginInr: number;
+  status: ResellerOrderStatus;
+  orderDeliveredAt?: string;
+  eligibleAt?: string;
+  creditedAt?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 

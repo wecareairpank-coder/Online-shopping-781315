@@ -1,9 +1,14 @@
 import { TouchEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  ExternalLink,
   Heart,
   Maximize2,
+  MessageCircle,
   Minus,
   Package,
   Play,
@@ -12,6 +17,7 @@ import {
   ShieldCheck,
   ShoppingCart,
   ThumbsUp,
+  TrendingUp,
   Truck,
   Zap,
 } from 'lucide-react';
@@ -23,17 +29,24 @@ import { getMaxSelectableQuantity, isLowStock, isOutOfStock } from '../utils/sto
 import {
   getColorHex,
   getDeliveryEstimate,
-  getVariantImageIndex,
+  getVariantImageIndices,
   isLightSwatchHex,
 } from '../utils/variantAndDelivery';
 import {
   getGoogleDriveVideoEmbedUrl,
   getVideoSourceType,
   getYouTubeEmbedUrl,
+  normalizeDirectVideoUrl,
 } from '../utils/videoHelpers';
 import { PhotoLightbox } from './PhotoLightbox';
 import { ProductCard } from './ProductCard';
 import { ProductReviewsSection } from './ProductReviewsSection';
+
+export interface ResellerContext {
+  resellerId: string;
+  marginInr: number;
+  resellerName?: string;
+}
 
 interface ProductDetailViewProps {
   product: Product;
@@ -50,12 +63,26 @@ interface ProductDetailViewProps {
   reviewMediaRewardInr?: number;
   hasOrderedProduct?: boolean;
   hasDeliveredProduct?: boolean;
+  currentUserId?: string;
+  currentUserName?: string;
+  currentUserEmail?: string;
+  incomingReseller?: ResellerContext | null;
   onWalletUpdated?: (wallet: WalletRecord) => void;
   onSignIn?: () => void;
   onBack: () => void;
   onSelectProduct: (product: Product) => void;
-  onAddToBag: (product: Product, variant: string, quantity: number) => void;
-  onBuyNow: (product: Product, variant: string, quantity: number) => void;
+  onAddToBag: (
+    product: Product,
+    variant: string,
+    quantity: number,
+    resellerMeta?: { resellerId: string; resellerName?: string; resellerEmail?: string; resellerMarginInr: number }
+  ) => void;
+  onBuyNow: (
+    product: Product,
+    variant: string,
+    quantity: number,
+    resellerMeta?: { resellerId: string; resellerName?: string; resellerEmail?: string; resellerMarginInr: number }
+  ) => void;
   onShare?: (product: Product) => void;
   onToggleWishlist: (product: Product) => void;
   onToggleLike: (product: Product) => void;
@@ -77,6 +104,10 @@ export function ProductDetailView({
   reviewMediaRewardInr = 10,
   hasOrderedProduct = false,
   hasDeliveredProduct = false,
+  currentUserId,
+  currentUserName,
+  currentUserEmail,
+  incomingReseller,
   onWalletUpdated,
   onSignIn,
   onBack,
@@ -93,9 +124,14 @@ export function ProductDetailView({
   const [selectedSize, setSelectedSize] = useState(availableSizes[0] || '');
   const [quantity, setQuantity] = useState(1);
   const [activeImgIdx, setActiveImgIdx] = useState(0);
+  const [showAllPhotos, setShowAllPhotos] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
   const [showingVideo, setShowingVideo] = useState(false);
+  const [videoError, setVideoError] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [resellOpen, setResellOpen] = useState(false);
+  const [marginDraft, setMarginDraft] = useState('');
+  const [resellCopied, setResellCopied] = useState(false);
   const touchStartX = useRef<number | null>(null);
 
   useEffect(() => {
@@ -103,12 +139,20 @@ export function ProductDetailView({
     setSelectedSize(availableSizes[0] || '');
     setQuantity(1);
     setActiveImgIdx(0);
+    setShowAllPhotos(false);
     setImgFailed(false);
     setShowingVideo(false);
+    setVideoError(false);
     setLightboxOpen(false);
+    setResellOpen(false);
+    setMarginDraft('');
     // Reset only when switching to a different product, not on silent background refreshes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [product.id]);
+
+  useEffect(() => {
+    setVideoError(false);
+  }, [product.videoUrl]);
 
   const activeVariant = selectedVariant || product.variants[0] || 'Standard';
   const activeSize =
@@ -122,16 +166,49 @@ export function ProductDetailView({
     availableSizes.length === 0 ||
     product.variants.length > 1 ||
     (product.variants[0] || 'Standard').toLowerCase() !== 'standard';
-  const unitPrice = getUnitPrice(product, activeVariant);
-  const gallery = getProductGallery(product);
-  const videoType = getVideoSourceType(product.videoUrl);
-  const youtubeEmbed = videoType === 'youtube' ? getYouTubeEmbedUrl(product.videoUrl) : null;
-  const driveEmbed = videoType === 'drive' ? getGoogleDriveVideoEmbedUrl(product.videoUrl) : null;
-  const hasVideo = Boolean(videoType && product.videoUrl);
+  const baseUnitPrice = getUnitPrice(product, activeVariant);
+  const activeIncomingReseller =
+    incomingReseller && incomingReseller.marginInr > 0 && incomingReseller.resellerId
+      ? incomingReseller
+      : null;
+  const parsedDraftMargin = Math.min(50000, Math.max(0, Math.round(Number(marginDraft) || 0)));
+  const unitPrice = activeIncomingReseller ? baseUnitPrice + activeIncomingReseller.marginInr : baseUnitPrice;
+  const resellerMetaForCart = activeIncomingReseller
+    ? {
+        resellerId: activeIncomingReseller.resellerId,
+        resellerName: activeIncomingReseller.resellerName,
+        resellerMarginInr: activeIncomingReseller.marginInr,
+      }
+    : resellOpen && parsedDraftMargin > 0 && currentUserId
+      ? {
+          resellerId: currentUserId,
+          resellerName: currentUserName || 'Reseller',
+          resellerEmail: currentUserEmail || '',
+          resellerMarginInr: parsedDraftMargin,
+        }
+      : undefined;
+
+  const fullGallery = getProductGallery(product);
+  const colorPhotoIndices = useMemo(
+    () => getVariantImageIndices(product, activeVariant),
+    [product, activeVariant]
+  );
+  const isFilteredByColor = !showAllPhotos && colorPhotoIndices.length > 0;
+  const gallery = useMemo(() => {
+    if (!isFilteredByColor) return fullGallery;
+    const filtered = colorPhotoIndices.map((idx) => fullGallery[idx]).filter(Boolean);
+    return filtered.length > 0 ? filtered : fullGallery;
+  }, [isFilteredByColor, colorPhotoIndices, fullGallery]);
+
+  const rawVideoUrl = normalizeDirectVideoUrl(product.videoUrl);
+  const videoType = getVideoSourceType(rawVideoUrl);
+  const youtubeEmbed = videoType === 'youtube' ? getYouTubeEmbedUrl(rawVideoUrl) : null;
+  const driveEmbed = videoType === 'drive' ? getGoogleDriveVideoEmbedUrl(rawVideoUrl) : null;
+  const hasVideo = Boolean(videoType && rawVideoUrl);
   const safeIdx = activeImgIdx < gallery.length ? activeImgIdx : 0;
   const activeImage = gallery[safeIdx];
   const showGiftCardGraphic = Boolean(product.isDigital && (!activeImage || imgFailed));
-  const discountPct = showGiftCardGraphic ? 0 : getDiscountPercent(product.mrpInr, unitPrice);
+  const discountPct = showGiftCardGraphic || activeIncomingReseller ? 0 : getDiscountPercent(product.mrpInr, unitPrice);
   const soldOut = isOutOfStock(product);
   const lowStock = isLowStock(product);
   const maxQty = getMaxSelectableQuantity(product);
@@ -144,6 +221,40 @@ export function ProductDetailView({
   useEffect(() => {
     setImgFailed(false);
   }, [activeImage]);
+
+  const handleSelectColor = (variant: string) => {
+    setSelectedVariant(variant);
+    setShowAllPhotos(false);
+    setShowingVideo(false);
+    setImgFailed(false);
+    setActiveImgIdx(0);
+  };
+
+  const resellShareLink = useMemo(() => {
+    if (!currentUserId || parsedDraftMargin <= 0) return '';
+    try {
+      const url = new URL(window.location.href);
+      url.search = '';
+      url.hash = '';
+      url.searchParams.set('product', product.id);
+      url.searchParams.set('reseller', currentUserId);
+      url.searchParams.set('margin', String(parsedDraftMargin));
+      return url.toString();
+    } catch {
+      return '';
+    }
+  }, [currentUserId, parsedDraftMargin, product.id]);
+
+  const handleCopyResellLink = async () => {
+    if (!resellShareLink) return;
+    try {
+      await navigator.clipboard.writeText(resellShareLink);
+    } catch {
+      // ignore clipboard errors
+    }
+    setResellCopied(true);
+    window.setTimeout(() => setResellCopied(false), 2000);
+  };
 
   const moreProducts = useMemo(() => {
     const others = catalog.filter((p) => p.id !== product.id);
@@ -185,7 +296,7 @@ export function ProductDetailView({
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
           >
-            {showingVideo && hasVideo && product.videoUrl ? (
+            {showingVideo && hasVideo && rawVideoUrl ? (
               <div className="relative flex aspect-square max-h-[480px] w-full items-center justify-center bg-black sm:aspect-[4/3]">
                 {youtubeEmbed ? (
                   <iframe
@@ -203,12 +314,43 @@ export function ProductDetailView({
                     allow="autoplay; fullscreen"
                     allowFullScreen
                   />
+                ) : videoError ? (
+                  <div className="flex flex-col items-center justify-center gap-3 px-6 text-center text-white">
+                    <AlertCircle className="h-10 w-10 text-amber-400" aria-hidden="true" />
+                    <p className="text-sm font-bold">This video format could not play here</p>
+                    <p className="max-w-xs text-xs text-neutral-300">
+                      Try uploading an MP4 (H.264) clip or pasting a YouTube / Google Drive link.
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {rawVideoUrl.startsWith('https://') && (
+                        <a
+                          href={rawVideoUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[#29B6F6] px-4 py-2 text-xs font-bold text-black hover:bg-[#7DD3FC]"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Open Video</span>
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowingVideo(false)}
+                        className="cursor-pointer rounded-full bg-white/15 px-4 py-2 text-xs font-semibold text-white hover:bg-white/25"
+                      >
+                        Back to Photos
+                      </button>
+                    </div>
+                  </div>
                 ) : (
                   <video
-                    src={product.videoUrl}
+                    key={rawVideoUrl}
+                    src={rawVideoUrl}
+                    poster={activeImage || fullGallery[0]}
                     controls
                     playsInline
-                    preload="metadata"
+                    preload="auto"
+                    onError={() => setVideoError(true)}
                     className="h-full w-full object-contain"
                   />
                 )}
@@ -324,7 +466,10 @@ export function ProductDetailView({
               {hasVideo && (
                 <button
                   type="button"
-                  onClick={() => setShowingVideo(true)}
+                  onClick={() => {
+                    setVideoError(false);
+                    setShowingVideo(true);
+                  }}
                   aria-label="Play product video"
                   className={`flex h-16 w-20 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg bg-slate-900 text-white transition-all ${
                     showingVideo
@@ -336,6 +481,95 @@ export function ProductDetailView({
                   <span className="text-[10px] font-bold uppercase tracking-wide">Video</span>
                 </button>
               )}
+            </div>
+          )}
+
+          {/* Color Selector Strip right below product photos/thumbnails (filters photos per selected color) */}
+          {showVariantPicker && (
+            <div className="border-t border-slate-200 bg-white px-4 py-3 dark:border-white/10 dark:bg-[#121212]">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wide text-slate-600 dark:text-neutral-300">
+                  {product.category === 'Gift' && product.isDigital
+                    ? 'Values'
+                    : `Colors (${product.variants.length})`}
+                  <span className="ml-1.5 font-semibold normal-case text-[#0284C7] dark:text-[#29B6F6]">
+                    · {activeVariant}
+                    {isFilteredByColor ? ` (${gallery.length} ${gallery.length === 1 ? 'photo' : 'photos'})` : ''}
+                  </span>
+                </span>
+                {colorPhotoIndices.length > 0 && fullGallery.length > colorPhotoIndices.length && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAllPhotos((prev) => !prev);
+                      setActiveImgIdx(0);
+                      setShowingVideo(false);
+                    }}
+                    className="cursor-pointer text-[11px] font-semibold text-[#0284C7] underline underline-offset-2 dark:text-[#29B6F6]"
+                  >
+                    {showAllPhotos ? `Only ${activeVariant}` : `All ${fullGallery.length} photos`}
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {product.variants.map((variant) => {
+                  const active = variant === activeVariant && !showAllPhotos;
+                  const swatchHex = getColorHex(variant);
+                  const indices = getVariantImageIndices(product, variant);
+                  const thumb = indices.length > 0 ? fullGallery[indices[0]] : undefined;
+                  return (
+                    <button
+                      key={`under-${variant}`}
+                      type="button"
+                      onClick={() => handleSelectColor(variant)}
+                      className={`flex shrink-0 cursor-pointer flex-col items-center gap-1 rounded-xl border p-1.5 transition-all ${
+                        active
+                          ? 'border-[#0284C7] bg-sky-50 ring-2 ring-[#0284C7]/40 dark:border-[#29B6F6] dark:bg-sky-500/15 dark:ring-[#29B6F6]/40'
+                          : 'border-slate-200 bg-slate-50 hover:border-slate-300 dark:border-white/15 dark:bg-[#1B1B1B] dark:hover:border-white/30'
+                      }`}
+                    >
+                      <div className="relative h-11 w-11 overflow-hidden rounded-lg bg-white dark:bg-[#111]">
+                        {thumb ? (
+                          <img
+                            src={thumb}
+                            alt={variant}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : swatchHex ? (
+                          <span
+                            className={`block h-full w-full ${
+                              isLightSwatchHex(swatchHex) ? 'ring-1 ring-inset ring-slate-200' : ''
+                            }`}
+                            style={{ backgroundColor: swatchHex }}
+                          />
+                        ) : (
+                          <span className="flex h-full w-full items-center justify-center text-[10px] font-bold text-slate-500">
+                            {variant.slice(0, 2).toUpperCase()}
+                          </span>
+                        )}
+                        {indices.length > 1 && (
+                          <span className="absolute bottom-0.5 right-0.5 rounded bg-black/80 px-1 text-[9px] font-bold text-white tabular-nums">
+                            {indices.length}
+                          </span>
+                        )}
+                      </div>
+                      <span className="flex max-w-[64px] items-center gap-1 truncate text-[10px] font-bold text-slate-800 dark:text-neutral-200">
+                        {swatchHex && thumb && (
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${
+                              isLightSwatchHex(swatchHex) ? 'ring-1 ring-slate-300' : ''
+                            }`}
+                            style={{ backgroundColor: swatchHex }}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="truncate">{variant}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -481,20 +715,13 @@ export function ProductDetailView({
                 {product.variants.map((variant) => {
                   const active = variant === activeVariant;
                   const swatchHex = getColorHex(variant);
-                  const mappedImgIdx = getVariantImageIndex(product, variant);
-                  const mappedThumb = mappedImgIdx !== null ? gallery[mappedImgIdx] : undefined;
+                  const indices = getVariantImageIndices(product, variant);
+                  const mappedThumb = indices.length > 0 ? fullGallery[indices[0]] : undefined;
                   return (
                     <button
                       key={variant}
                       type="button"
-                      onClick={() => {
-                        setSelectedVariant(variant);
-                        if (mappedImgIdx !== null) {
-                          setShowingVideo(false);
-                          setImgFailed(false);
-                          setActiveImgIdx(mappedImgIdx);
-                        }
-                      }}
+                      onClick={() => handleSelectColor(variant)}
                       className={`inline-flex min-h-[42px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
                         active
                           ? 'bg-sky-50 text-[#0284C7] ring-2 ring-[#0284C7] dark:bg-sky-500/15 dark:text-[#29B6F6] dark:ring-[#29B6F6]'
@@ -520,6 +747,11 @@ export function ProductDetailView({
                         />
                       ) : null}
                       <span>{variant}</span>
+                      {indices.length > 1 && (
+                        <span className="rounded bg-black/10 px-1.5 py-0.5 text-[10px] font-bold tabular-nums dark:bg-white/15">
+                          {indices.length}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -565,7 +797,7 @@ export function ProductDetailView({
             <button
               type="button"
               disabled={soldOut}
-              onClick={() => onAddToBag(product, combinedVariant, Math.min(quantity, maxQty))}
+              onClick={() => onAddToBag(product, combinedVariant, Math.min(quantity, maxQty), resellerMetaForCart)}
               className="inline-flex min-h-[46px] cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#E51926] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#C91420] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 dark:disabled:bg-[#2A2A2A] dark:disabled:text-neutral-500"
             >
               <ShoppingCart className="h-4 w-4" aria-hidden="true" />
@@ -574,13 +806,104 @@ export function ProductDetailView({
             <button
               type="button"
               disabled={soldOut}
-              onClick={() => onBuyNow(product, combinedVariant, Math.min(quantity, maxQty))}
+              onClick={() => onBuyNow(product, combinedVariant, Math.min(quantity, maxQty), resellerMetaForCart)}
               className="inline-flex min-h-[46px] cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#1B9E00] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#158000] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 dark:disabled:bg-[#2A2A2A] dark:disabled:text-neutral-500"
             >
               <Zap className="h-4 w-4 fill-current" aria-hidden="true" />
               <span>{soldOut ? 'Unavailable' : 'Buy Now'}</span>
             </button>
           </div>
+
+          {/* Resell & Earn Margin (hidden when viewing someone else's resell link) */}
+          {!activeIncomingReseller && !product.isDigital && (
+            <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 dark:border-emerald-500/30 dark:bg-emerald-500/10">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <TrendingUp className="h-4 w-4 shrink-0 text-[#15803D] dark:text-emerald-400" aria-hidden="true" />
+                  <div>
+                    <p className="text-xs font-bold text-emerald-950 dark:text-emerald-200">
+                      Resell &amp; Earn Margin
+                    </p>
+                    <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
+                      Add your margin — credited to your wallet 7 days after delivery!
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!currentUserId && onSignIn) {
+                      onSignIn();
+                      return;
+                    }
+                    setResellOpen((v) => !v);
+                  }}
+                  className="cursor-pointer rounded-full bg-[#15803D] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#166534]"
+                >
+                  {resellOpen ? 'Close' : currentUserId ? 'Add Margin' : 'Sign in to Resell'}
+                </button>
+              </div>
+
+              {resellOpen && currentUserId && (
+                <div className="mt-3 space-y-2.5 border-t border-emerald-200 pt-3 dark:border-emerald-500/25">
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="resell-margin" className="text-[11px] font-bold text-emerald-950 dark:text-emerald-100">
+                      Your Margin (INR / item)
+                    </label>
+                    <input
+                      id="resell-margin"
+                      type="number"
+                      min={1}
+                      max={50000}
+                      value={marginDraft}
+                      onChange={(e) => setMarginDraft(e.target.value)}
+                      placeholder="e.g. 150"
+                      className="w-28 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-[#111827] focus:border-[#15803D] focus:outline-none dark:border-emerald-500/40 dark:bg-[#121212] dark:text-white"
+                    />
+                  </div>
+                  {parsedDraftMargin > 0 && (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 text-xs ring-1 ring-emerald-200 dark:bg-[#121212] dark:ring-emerald-500/30">
+                        <span className="text-slate-600 dark:text-neutral-300">
+                          Base: <strong className="font-mono text-[#111827] dark:text-white">{formatMoney(baseUnitPrice, currency)}</strong>
+                        </span>
+                        <span className="text-[#15803D] dark:text-emerald-400">
+                          Profit: <strong className="font-mono">+{formatMoney(parsedDraftMargin, currency)}</strong>
+                        </span>
+                        <span className="font-bold text-[#111827] dark:text-white">
+                          Customer pays: <span className="font-mono">{formatMoney(baseUnitPrice + parsedDraftMargin, currency)}</span>
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={handleCopyResellLink}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11px] font-bold text-[#111827] ring-1 ring-emerald-300 hover:bg-emerald-50 dark:bg-[#121212] dark:text-white dark:ring-emerald-500/40"
+                        >
+                          {resellCopied ? <Check className="h-3.5 w-3.5 text-[#15803D]" /> : <Copy className="h-3.5 w-3.5" />}
+                          <span>{resellCopied ? 'Link Copied!' : 'Copy Resell Link'}</span>
+                        </button>
+                        <a
+                          href={`https://wa.me/?text=${encodeURIComponent(
+                            `Check out ${product.name} (${activeVariant}) for ${formatMoney(baseUnitPrice + parsedDraftMargin, currency)}: ${resellShareLink}`
+                          )}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#25D366] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#1FAD54]"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Share on WhatsApp</span>
+                        </a>
+                      </div>
+                      <p className="text-[10px] text-emerald-800/80 dark:text-emerald-300/80">
+                        Tip: Share the link so your customer sees only {formatMoney(baseUnitPrice + parsedDraftMargin, currency)}, or tap <strong>Buy Now</strong> above to order directly for their address!
+                      </p>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {product.specs.length > 0 && (
             <dl className="mt-6 space-y-2 border-t border-slate-200 pt-4 text-xs dark:border-white/10">

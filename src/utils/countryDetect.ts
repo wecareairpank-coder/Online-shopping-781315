@@ -108,23 +108,55 @@ export function guessInitialCountryCode(): string {
   return 'IN';
 }
 
-/**
- * Automatically detects the visitor's country via free no-key HTTPS geo lookup.
- * Returns null safely if blocked/offline so timezone fallback remains active.
- */
-export async function detectVisitorCountryCode(): Promise<string | null> {
+async function fetchGeoJsonWithTimeout(
+  url: string,
+  timeoutMs = 4000
+): Promise<Record<string, unknown> | null> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch('https://api.country.is/', {
+    const res = await fetch(url, {
       headers: { Accept: 'application/json' },
+      signal: controller.signal,
     });
     if (!res.ok) return null;
-    const data = (await res.json()) as { country?: string };
-    const code = data?.country?.trim().toUpperCase();
+    return (await res.json()) as Record<string, unknown>;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/**
+ * Automatically detects the visitor's country via multiple free no-key HTTPS geo APIs.
+ * Returns null safely if all providers are blocked/offline so timezone fallback remains active.
+ */
+export async function detectVisitorCountryCode(): Promise<string | null> {
+  const providers: Array<{ url: string; extract: (d: Record<string, unknown>) => string | null }> = [
+    {
+      url: 'https://api.country.is/',
+      extract: (d) => (typeof d.country === 'string' ? d.country : null),
+    },
+    {
+      url: 'https://ipwho.is/',
+      extract: (d) =>
+        d.success !== false && typeof d.country_code === 'string' ? d.country_code : null,
+    },
+    {
+      url: 'https://get.geojs.io/v1/ip/country.json',
+      extract: (d) => (typeof d.country === 'string' ? d.country : null),
+    },
+  ];
+
+  for (const provider of providers) {
+    const data = await fetchGeoJsonWithTimeout(provider.url);
+    if (!data) continue;
+    const raw = provider.extract(data);
+    const code = raw?.trim().toUpperCase();
     if (code && VALID_COUNTRY_CODES.has(code)) {
       return code;
     }
-  } catch {
-    // ignore network/CORS errors and keep timezone/locale guess
   }
   return null;
 }

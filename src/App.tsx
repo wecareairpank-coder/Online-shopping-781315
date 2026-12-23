@@ -25,7 +25,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { OrdersView } from './components/OrdersView';
 import { PolicyModal } from './components/PolicyModal';
 import { ProductCard } from './components/ProductCard';
-import { ProductDetailView } from './components/ProductDetailView';
+import { ProductDetailView, type ResellerContext } from './components/ProductDetailView';
 import { ReferralModal } from './components/ReferralModal';
 import { WishlistDrawer } from './components/WishlistDrawer';
 import {
@@ -48,6 +48,7 @@ import {
   type User,
 } from './lib/firebase';
 import {
+  createResellerOrdersForOrder,
   deductWalletForOrder,
   fetchCloudCatalog,
   fetchCloudOrders,
@@ -186,6 +187,7 @@ export default function App() {
   );
   const [filterOpen, setFilterOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [incomingReseller, setIncomingReseller] = useState<ResellerContext | null>(null);
   const [activeCategory, setActiveCategory] = useState<ProductCategory>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc'>('featured');
@@ -197,7 +199,18 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(false);
   const [authPromptOpen, setAuthPromptOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<
-    | { type: 'buyNow'; product: Product; variant?: string; quantity: number }
+    | {
+        type: 'buyNow';
+        product: Product;
+        variant?: string;
+        quantity: number;
+        resellerMeta?: {
+          resellerId: string;
+          resellerName?: string;
+          resellerEmail?: string;
+          resellerMarginInr: number;
+        };
+      }
     | { type: 'checkout' }
     | null
   >(null);
@@ -753,7 +766,7 @@ export default function App() {
     };
   }, [view, selectedProduct?.id]);
 
-  // Open product automatically when arriving via shared ?product=<id> link
+  // Open product automatically when arriving via shared ?product=<id> or reseller link
   useEffect(() => {
     if (handledDeepLinkRef.current) return;
     const params = new URLSearchParams(window.location.search);
@@ -765,6 +778,24 @@ export default function App() {
     const found = catalog.find((p) => p.id === sharedId);
     if (found) {
       handledDeepLinkRef.current = true;
+      const resellerUid = params.get('reseller')?.trim();
+      const rawMargin = Number(params.get('margin'));
+      const resellerName = params.get('rname')?.trim() || undefined;
+      if (
+        resellerUid &&
+        resellerUid.length >= 4 &&
+        resellerUid.length <= 128 &&
+        Number.isFinite(rawMargin) &&
+        rawMargin > 0
+      ) {
+        setIncomingReseller({
+          resellerId: resellerUid,
+          marginInr: Math.min(50000, Math.round(rawMargin)),
+          resellerName,
+        });
+      } else {
+        setIncomingReseller(null);
+      }
       setSelectedProduct(found);
       setView('product');
       window.history.replaceState({ view: 'product', productId: found.id }, '');
@@ -1105,24 +1136,60 @@ export default function App() {
     }
   };
 
-  const addToBag = (product: Product, variant: string, quantity: number) => {
+  const addToBag = (
+    product: Product,
+    variant: string,
+    quantity: number,
+    resellerMeta?: {
+      resellerId: string;
+      resellerName?: string;
+      resellerEmail?: string;
+      resellerMarginInr: number;
+    }
+  ) => {
     if (isOutOfStock(product)) {
       setToast({ text: `"${product.name}" is currently out of stock` });
       return;
     }
     const maxAllowed = getMaxSelectableQuantity(product);
+    const cleanReseller =
+      resellerMeta && resellerMeta.resellerId && resellerMeta.resellerMarginInr > 0
+        ? {
+            resellerId: resellerMeta.resellerId,
+            resellerName: resellerMeta.resellerName,
+            resellerEmail: resellerMeta.resellerEmail,
+            resellerMarginInr: Math.min(50000, Math.round(resellerMeta.resellerMarginInr)),
+          }
+        : null;
     setCart((prev) => {
       const idx = prev.findIndex((i) => i.productId === product.id && i.variant === variant);
       if (idx >= 0) {
         return prev.map((item, i) =>
           i === idx
-            ? { ...item, quantity: Math.min(maxAllowed, item.quantity + quantity) }
+            ? {
+                ...item,
+                quantity: Math.min(maxAllowed, item.quantity + quantity),
+                ...(cleanReseller || {}),
+              }
             : item
         );
       }
-      return [...prev, { productId: product.id, variant, quantity: Math.min(maxAllowed, quantity) }];
+      return [
+        ...prev,
+        {
+          productId: product.id,
+          variant,
+          quantity: Math.min(maxAllowed, quantity),
+          ...(cleanReseller || {}),
+        },
+      ];
     });
-    setToast({ text: `Added ${product.name} to bag`, showBag: true });
+    setToast({
+      text: cleanReseller
+        ? `Added ${product.name} with reseller price to bag`
+        : `Added ${product.name} to bag`,
+      showBag: true,
+    });
   };
 
   const handleQuickAdd = (product: Product, variant?: string) => {
@@ -1139,27 +1206,56 @@ export default function App() {
   };
 
   const handleOpenProduct = (product: Product) => {
+    setIncomingReseller(null);
     pushViewState('product', product.id);
     pendingScrollRestoreRef.current = 0;
     setSelectedProduct(product);
     setView('product');
   };
 
-  const completeBuyNow = (product: Product, variant?: string, quantity = 1) => {
+  const completeBuyNow = (
+    product: Product,
+    variant?: string,
+    quantity = 1,
+    resellerMeta?: {
+      resellerId: string;
+      resellerName?: string;
+      resellerEmail?: string;
+      resellerMarginInr: number;
+    }
+  ) => {
     const maxAllowed = getMaxSelectableQuantity(product);
     const chosenVariant = variant || product.variants[0];
+    const cleanReseller =
+      resellerMeta && resellerMeta.resellerId && resellerMeta.resellerMarginInr > 0
+        ? {
+            resellerId: resellerMeta.resellerId,
+            resellerName: resellerMeta.resellerName,
+            resellerEmail: resellerMeta.resellerEmail,
+            resellerMarginInr: Math.min(50000, Math.round(resellerMeta.resellerMarginInr)),
+          }
+        : null;
     setCart((prev) => {
       const idx = prev.findIndex((i) => i.productId === product.id && i.variant === chosenVariant);
       if (idx >= 0) {
         return prev.map((item, i) =>
           i === idx
-            ? { ...item, quantity: Math.min(maxAllowed, item.quantity + quantity) }
+            ? {
+                ...item,
+                quantity: Math.min(maxAllowed, item.quantity + quantity),
+                ...(cleanReseller || {}),
+              }
             : item
         );
       }
       return [
         ...prev,
-        { productId: product.id, variant: chosenVariant, quantity: Math.min(maxAllowed, quantity) },
+        {
+          productId: product.id,
+          variant: chosenVariant,
+          quantity: Math.min(maxAllowed, quantity),
+          ...(cleanReseller || {}),
+        },
       ];
     });
     pushViewState('checkout', null);
@@ -1167,7 +1263,17 @@ export default function App() {
     setView('checkout');
   };
 
-  const handleBuyNow = (product: Product, variant?: string, quantity = 1) => {
+  const handleBuyNow = (
+    product: Product,
+    variant?: string,
+    quantity = 1,
+    resellerMeta?: {
+      resellerId: string;
+      resellerName?: string;
+      resellerEmail?: string;
+      resellerMarginInr: number;
+    }
+  ) => {
     if (isOutOfStock(product)) {
       setToast({ text: `"${product.name}" is currently out of stock` });
       return;
@@ -1179,11 +1285,11 @@ export default function App() {
     }
     // Customers can browse freely, and sign in with Google when clicking Buy Now
     if (!firebaseUser) {
-      setPendingAction({ type: 'buyNow', product, variant, quantity });
+      setPendingAction({ type: 'buyNow', product, variant, quantity, resellerMeta });
       setAuthPromptOpen(true);
       return;
     }
-    completeBuyNow(product, variant, quantity);
+    completeBuyNow(product, variant, quantity, resellerMeta);
   };
 
   const handleOrderUpdated = (updated: OrderRecord) => {
@@ -1254,7 +1360,31 @@ export default function App() {
     }
     if (auth.currentUser) {
       void markReferralProcessingOnOrder(orderWithUser.orderNumber);
+      const resellerEntries = cart
+        .filter((ci) => ci.resellerId && (ci.resellerMarginInr || 0) > 0)
+        .map((ci) => {
+          const prod = catalog.find((p) => p.id === ci.productId);
+          return {
+            resellerId: ci.resellerId!,
+            resellerName: ci.resellerName,
+            resellerEmail: ci.resellerEmail,
+            productId: ci.productId,
+            productName: prod?.name || 'Product',
+            variant: ci.variant,
+            quantity: ci.quantity,
+            baseUnitPriceInr: prod?.priceInr || 0,
+            marginPerUnitInr: ci.resellerMarginInr!,
+          };
+        });
+      if (resellerEntries.length > 0) {
+        void createResellerOrdersForOrder(
+          orderWithUser.orderNumber,
+          orderWithUser.customer.fullName,
+          resellerEntries
+        );
+      }
     }
+    setIncomingReseller(null);
     setCart([]);
     setHighlightedOrder(orderWithUser.orderNumber);
     pushViewState('orders', null);
@@ -1301,7 +1431,7 @@ export default function App() {
         const action = pendingAction;
         setPendingAction(null);
         if (action?.type === 'buyNow') {
-          completeBuyNow(action.product, action.variant, action.quantity);
+          completeBuyNow(action.product, action.variant, action.quantity, action.resellerMeta);
         } else if (action?.type === 'checkout') {
           pushViewState('checkout', null);
           pendingScrollRestoreRef.current = 0;
@@ -1471,7 +1601,7 @@ export default function App() {
               id="global-country"
               value={country}
               onChange={(e) => handleCountryChange(e.target.value)}
-              className="h-8 max-w-[155px] cursor-pointer rounded-md border border-slate-300 bg-slate-50 px-2 text-xs font-medium text-[#111827] focus:border-[#0284C7] focus:outline-none dark:border-white/15 dark:bg-[#161616] dark:text-white dark:focus:border-[#29B6F6]"
+              className="h-8 max-w-[145px] cursor-pointer rounded-md border border-slate-300 bg-slate-50 px-2 text-xs font-medium text-[#111827] focus:border-[#0284C7] focus:outline-none dark:border-white/15 dark:bg-[#161616] dark:text-white dark:focus:border-[#29B6F6]"
             >
               {COUNTRIES.map((c) => (
                 <option key={c.code} value={c.code}>
@@ -1479,6 +1609,31 @@ export default function App() {
                 </option>
               ))}
             </select>
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  localStorage.removeItem(COUNTRY_MANUAL_KEY);
+                } catch {
+                  // ignore storage errors
+                }
+                const guessed = guessInitialCountryCode();
+                const guessedMeta = getCountryByCode(guessed);
+                setCountry(guessedMeta.code);
+                setCurrency(guessedMeta.currency);
+                void detectVisitorCountryCode().then((detectedCode) => {
+                  const code = detectedCode || guessedMeta.code;
+                  const meta = getCountryByCode(code);
+                  setCountry(meta.code);
+                  setCurrency(meta.currency);
+                  setToast({ text: `Auto-detected: ${meta.name} (${meta.currency})` });
+                });
+              }}
+              title="Auto-detect my country & currency"
+              className="h-8 shrink-0 cursor-pointer rounded-md border border-slate-300 bg-slate-50 px-2 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50 dark:border-white/15 dark:bg-[#161616] dark:text-[#29B6F6] dark:hover:bg-[#1f2a30]"
+            >
+              Auto
+            </button>
             <label htmlFor="global-currency" className="sr-only">
               Display currency
             </label>
@@ -1619,13 +1774,17 @@ export default function App() {
                   );
                 })
             )}
+            currentUserId={firebaseUser?.uid}
+            currentUserName={firebaseUser?.displayName || undefined}
+            currentUserEmail={firebaseUser?.email || undefined}
+            incomingReseller={incomingReseller}
             onWalletUpdated={(nextWallet) => setWallet(nextWallet)}
             onSignIn={handleGoogleSignIn}
             freeShippingLabel={`Worldwide shipping · Free ${country === 'IN' ? 'domestic' : 'worldwide'} shipping over ${formatMoney(country === 'IN' ? settings.freeShippingThresholdInr : settings.freeInternationalShippingThresholdInr, currency)}`}
             onBack={handleBackNavigation}
             onSelectProduct={handleOpenProduct}
             onAddToBag={addToBag}
-            onBuyNow={(p, variant, qty) => handleBuyNow(p, variant, qty)}
+            onBuyNow={(p, variant, qty, resellerMeta) => handleBuyNow(p, variant, qty, resellerMeta)}
             onShare={handleShareProduct}
             onToggleWishlist={handleToggleWishlist}
             onToggleLike={handleToggleLike}

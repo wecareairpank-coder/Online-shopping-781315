@@ -134,7 +134,11 @@ export function CartDrawer({
               {validItems.map((item) => {
                 const product = getProductById(catalog, item.productId);
                 if (!product) return null;
-                const unitPrice = getUnitPrice(product, item.variant);
+                const unitPrice =
+                  getUnitPrice(product, item.variant) +
+                  (item.resellerMarginInr && item.resellerMarginInr > 0
+                    ? Math.round(item.resellerMarginInr)
+                    : 0);
 
                 return (
                   <li key={`${item.productId}-${item.variant}`} className="flex gap-4 py-4">

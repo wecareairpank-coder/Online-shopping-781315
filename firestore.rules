@@ -46,8 +46,8 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'name', 'category', 'priceInr', 'variants', 'availability', 'ownerId']) &&
         data.keys().hasOnly([
           'id', 'name', 'category', 'subtitle', 'description',
-          'priceInr', 'mrpInr', 'variants', 'sizes', 'variantPrices', 'variantImageIndex', 'specs',
-          'imageUrl', 'images', 'videoUrl', 'imageAlt', 'availability', 'targetMarket', 'stockQuantity',
+          'priceInr', 'mrpInr', 'variants', 'sizes', 'variantPrices', 'variantImageIndex', 'variantImageIndices', 'specs',
+          'imageUrl', 'images', 'videoUrl', 'imageAlt', 'availability', 'targetMarket', 'codAvailable', 'stockQuantity',
           'isDigital', 'ownerId', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -59,15 +59,17 @@ service cloud.firestore {
         isValidOptionalNumber(data, 'mrpInr', 0, 10000000) &&
         data.variants is list && data.variants.size() >= 1 && data.variants.size() <= 20 && data.variants[0] is string &&
         (!('sizes' in data) || (data.sizes is list && data.sizes.size() <= 25 && (data.sizes.size() == 0 || data.sizes[0] is string))) &&
-        (!('images' in data) || (data.images is list && data.images.size() <= 10 && (data.images.size() == 0 || data.images[0] is string))) &&
+        (!('images' in data) || (data.images is list && data.images.size() <= 15 && (data.images.size() == 0 || data.images[0] is string))) &&
         (!('specs' in data) || (data.specs is list && data.specs.size() <= 20)) &&
         (!('variantPrices' in data) || (data.variantPrices is map && data.variantPrices.size() <= 30)) &&
         (!('variantImageIndex' in data) || (data.variantImageIndex is map && data.variantImageIndex.size() <= 30)) &&
+        (!('variantImageIndices' in data) || (data.variantImageIndices is map && data.variantImageIndices.size() <= 30)) &&
         isValidOptionalString(data, 'imageUrl', 400000) &&
         isValidOptionalString(data, 'videoUrl', 750000) &&
         isValidOptionalString(data, 'imageAlt', 200) &&
         data.availability in ['In Stock', 'Limited Run'] &&
         (!('targetMarket' in data) || data.targetMarket in ['india', 'international', 'both']) &&
+        (!('codAvailable' in data) || data.codAvailable is bool) &&
         isValidOptionalNumber(data, 'stockQuantity', 0, 1000000) &&
         (!('isDigital' in data) || data.isDigital is bool) &&
         data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
@@ -274,6 +276,40 @@ service cloud.firestore {
         data.createdAt is string && data.createdAt.size() <= 64;
     }
 
+    function isValidResellerOrder(data) {
+      return data.keys().hasAll([
+          'id', 'resellerId', 'buyerId', 'orderNumber', 'productId', 'productName',
+          'quantity', 'baseUnitPriceInr', 'marginPerUnitInr', 'totalMarginInr',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'resellerId', 'resellerName', 'resellerEmail', 'buyerId', 'buyerName',
+          'orderNumber', 'productId', 'productName', 'variant', 'quantity',
+          'baseUnitPriceInr', 'marginPerUnitInr', 'totalMarginInr',
+          'status', 'orderDeliveredAt', 'eligibleAt', 'creditedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.resellerId is string && data.resellerId.size() >= 1 && data.resellerId.size() <= 128 &&
+        isValidOptionalString(data, 'resellerName', 100) &&
+        isValidOptionalString(data, 'resellerEmail', 120) &&
+        data.buyerId is string && data.buyerId.size() >= 1 && data.buyerId.size() <= 128 &&
+        isValidOptionalString(data, 'buyerName', 100) &&
+        isValidId(data.orderNumber) &&
+        isValidId(data.productId) &&
+        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160 &&
+        isValidOptionalString(data, 'variant', 100) &&
+        data.quantity is number && data.quantity >= 1 && data.quantity <= 50 &&
+        data.baseUnitPriceInr is number && data.baseUnitPriceInr >= 0 && data.baseUnitPriceInr <= 10000000 &&
+        data.marginPerUnitInr is number && data.marginPerUnitInr >= 1 && data.marginPerUnitInr <= 50000 &&
+        data.totalMarginInr is number && data.totalMarginInr >= 1 && data.totalMarginInr <= 100000 &&
+        data.status in ['Pending', 'Processing', 'Credited', 'Cancelled'] &&
+        isValidOptionalString(data, 'orderDeliveredAt', 64) &&
+        isValidOptionalString(data, 'eligibleAt', 64) &&
+        isValidOptionalString(data, 'creditedAt', 64) &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
     // Health check document (read-only)
     match /test/connection {
       allow get: if false;
@@ -464,6 +500,30 @@ service cloud.firestore {
         incoming().ownerId == request.auth.uid;
       allow update: if isValidId(notificationId) && isAdmin() && isValidNotification(incoming());
       allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    // Reseller margin orders (readable by reseller, buyer, or admin; status & wallet payout managed by admin)
+    match /resellerOrders/{resellerOrderId} {
+      allow get: if isValidId(resellerOrderId) && isVerifiedUser() && (
+        isAdmin() ||
+        existing().resellerId == request.auth.uid ||
+        existing().buyerId == request.auth.uid
+      );
+      allow list: if isVerifiedUser() && (
+        isAdmin() ||
+        resource.data.resellerId == request.auth.uid ||
+        resource.data.buyerId == request.auth.uid
+      );
+      allow create: if isValidId(resellerOrderId) && isVerifiedUser() &&
+        isValidResellerOrder(incoming()) &&
+        incoming().status == 'Pending' &&
+        incoming().buyerId == request.auth.uid &&
+        incoming().totalMarginInr == incoming().marginPerUnitInr * incoming().quantity;
+      allow update: if isValidId(resellerOrderId) && isAdmin() &&
+        isValidResellerOrder(incoming()) &&
+        incoming().resellerId == existing().resellerId &&
+        incoming().totalMarginInr == existing().totalMarginInr;
+      allow delete: if isValidId(resellerOrderId) && isAdmin();
     }
   }
 }

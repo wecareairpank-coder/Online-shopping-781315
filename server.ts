@@ -23,7 +23,10 @@ import type {
   ReturnRequestStatus,
   StoreSettings,
 } from './src/types.ts';
-import { sanitizeVariantImageIndex } from './src/utils/variantAndDelivery.ts';
+import {
+  sanitizeVariantImageIndex,
+  sanitizeVariantImageIndices,
+} from './src/utils/variantAndDelivery.ts';
 import { validateCountryBankDetails } from './src/utils/bankValidation.ts';
 import { sanitizeSizes } from './src/utils/sizeHelpers.ts';
 
@@ -167,10 +170,15 @@ function validateItems(raw: unknown): OrderItemInput[] {
     const productId = typeof candidate.productId === 'string' ? candidate.productId.trim() : '';
     const variant = typeof candidate.variant === 'string' ? candidate.variant.trim().slice(0, 80) : '';
     const quantity = Number(candidate.quantity);
+    const rawMargin = Number(candidate.resellerMarginInr);
+    const resellerMarginInr =
+      Number.isFinite(rawMargin) && rawMargin > 0
+        ? Math.min(Math.round(rawMargin), 50000)
+        : undefined;
     if (!productId || !variant || !Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
       throw new Error('Invalid item details.');
     }
-    return { productId, variant, quantity };
+    return { productId, variant, quantity, resellerMarginInr };
   });
 }
 
@@ -270,7 +278,7 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
     if (!images.includes(trimmed)) {
       images.push(trimmed);
     }
-    if (images.length >= 10) break;
+    if (images.length >= 15) break;
   }
 
   if (images.length === 0 && typeof p.imageUrl === 'string' && p.imageUrl.trim().length > 0) {
@@ -288,6 +296,8 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
   if (rawVideoUrl) {
     if (
       (rawVideoUrl.startsWith('data:video/') && rawVideoUrl.length <= 750_000) ||
+      rawVideoUrl.startsWith('./assets/') ||
+      rawVideoUrl.startsWith('/assets/') ||
       rawVideoUrl.startsWith('https://') ||
       rawVideoUrl.startsWith('http://')
     ) {
@@ -336,6 +346,11 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
       variants,
       Array.isArray(images) ? images.length : 0
     ),
+    variantImageIndices: sanitizeVariantImageIndices(
+      p.variantImageIndices as Record<string, unknown> | undefined,
+      variants,
+      Array.isArray(images) ? images.length : 0
+    ),
     specs,
     imageUrl,
     images,
@@ -343,6 +358,12 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
     imageAlt: name,
     availability,
     targetMarket,
+    codAvailable:
+      targetMarket === 'international'
+        ? false
+        : typeof p.codAvailable === 'boolean'
+          ? p.codAvailable
+          : undefined,
     stockQuantity,
     isDigital,
   };
