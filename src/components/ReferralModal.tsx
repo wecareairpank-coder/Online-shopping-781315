@@ -114,7 +114,7 @@ export function ReferralModal({
 
   const whatsappShareUrl = referralLink
     ? `https://wa.me/?text=${encodeURIComponent(
-        `Shop at ${settings.storeName} using my referral link and sign in! I earn ${formatMoney(rewardInr, 'INR')} after your first delivered order: ${referralLink}`
+        `Shop at ${settings.storeName} using my referral link and sign in! I earn ${formatMoney(rewardInr, currency)} after your first delivered order: ${referralLink}`
       )}`
     : '';
 
@@ -123,11 +123,11 @@ export function ReferralModal({
     setWdMsg(null);
     const amt = Math.round(Number(wdAmount) || 0);
     if (amt < minWithdrawInr) {
-      setWdMsg({ type: 'err', text: `Minimum withdrawal is ₹${minWithdrawInr}.` });
+      setWdMsg({ type: 'err', text: `Minimum withdrawal is ${formatMoney(minWithdrawInr, currency)} (₹${minWithdrawInr}).` });
       return;
     }
     if (amt > balance) {
-      setWdMsg({ type: 'err', text: `You only have ₹${balance} available in your wallet.` });
+      setWdMsg({ type: 'err', text: `You only have ${formatMoney(balance, currency)} (₹${balance}) available in your wallet.` });
       return;
     }
     if (wdDetails.trim().length < 5) {
@@ -177,10 +177,10 @@ export function ReferralModal({
             </div>
             <div>
               <h2 className="font-display text-xl font-bold text-[#111827] dark:text-white">
-                Refer &amp; Earn ₹{rewardInr}
+                Refer &amp; Earn {formatMoney(rewardInr, currency)}
               </h2>
               <p className="text-xs text-slate-600 dark:text-neutral-400">
-                Earn ₹{rewardInr} per referral + ₹{reviewRewardInr} per photo/video review!
+                Earn {formatMoney(rewardInr, currency)} per referral + {formatMoney(reviewRewardInr, currency)} per photo/video review!
               </p>
             </div>
           </div>
@@ -205,7 +205,7 @@ export function ReferralModal({
             <p className="mt-0.5 text-slate-600 dark:text-neutral-300">Places 1st order</p>
           </div>
           <div className="rounded-xl bg-emerald-50 p-2.5 ring-1 ring-emerald-200 dark:bg-emerald-500/10 dark:ring-emerald-500/30">
-            <p className="font-bold text-[#15803D] dark:text-emerald-300">3. +₹{rewardInr}</p>
+            <p className="font-bold text-[#15803D] dark:text-emerald-300">3. +{formatMoney(rewardInr, currency)}</p>
             <p className="mt-0.5 text-slate-600 dark:text-neutral-300">7 days after delivery</p>
           </div>
         </div>
@@ -239,7 +239,7 @@ export function ReferralModal({
                   {formatMoney(balance, currency)}
                 </p>
                 <p className="mt-0.5 text-[11px] text-white/85">
-                  Earned: ₹{wallet?.totalEarnedInr || 0} · Withdrawn: ₹{wallet?.totalWithdrawnInr || 0}
+                  Earned: {formatMoney(wallet?.totalEarnedInr || 0, currency)} · Withdrawn: {formatMoney(wallet?.totalWithdrawnInr || 0, currency)}
                 </p>
               </div>
               <button
@@ -281,7 +281,7 @@ export function ReferralModal({
                 className="mt-2.5 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full bg-[#1B9E00] px-4 py-2 text-xs font-bold text-white hover:bg-[#158000]"
               >
                 <MessageCircle className="h-4 w-4" aria-hidden="true" />
-                <span>Share on WhatsApp &amp; Earn ₹{rewardInr}</span>
+                <span>Share on WhatsApp &amp; Earn {formatMoney(rewardInr, currency)}</span>
               </a>
             </div>
 
@@ -300,7 +300,7 @@ export function ReferralModal({
                 </span>
               </div>
               <p className="mt-0.5 text-[11px] text-slate-500 dark:text-neutral-400">
-                Minimum withdrawal: ₹{minWithdrawInr}. You can also spend wallet rupees directly at Checkout.
+                Minimum withdrawal: {formatMoney(minWithdrawInr, currency)}{currency !== 'INR' ? ` (₹${minWithdrawInr} INR)` : ''}. You can also spend wallet balance directly at Checkout.
               </p>
 
               <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -310,7 +310,7 @@ export function ReferralModal({
                   max={Math.max(minWithdrawInr, balance)}
                   value={wdAmount}
                   onChange={(e) => setWdAmount(e.target.value)}
-                  placeholder={`Amount (min ₹${minWithdrawInr})`}
+                  placeholder={`Amount in INR (min ₹${minWithdrawInr})`}
                   className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#111827] tabular-nums dark:border-white/15 dark:bg-[#121212] dark:text-white"
                 />
                 <div className="grid grid-cols-2 gap-1.5">
@@ -359,7 +359,7 @@ export function ReferralModal({
                 disabled={wdSubmitting || balance < minWithdrawInr}
                 className="mt-3 flex min-h-[40px] w-full cursor-pointer items-center justify-center rounded-full bg-[#111827] px-4 py-2 text-xs font-bold text-white hover:bg-black disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white dark:text-black"
               >
-                {wdSubmitting ? 'Submitting...' : `Request Withdraw (Min ₹${minWithdrawInr})`}
+                {wdSubmitting ? 'Submitting...' : `Request Withdraw (Min ${formatMoney(minWithdrawInr, currency)})`}
               </button>
             </form>
 
@@ -370,7 +370,7 @@ export function ReferralModal({
               </h3>
               {referrals.length === 0 ? (
                 <p className="mt-2 rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500 dark:border-white/15 dark:text-neutral-400">
-                  No referrals yet. Share your link to start earning ₹{rewardInr} per friend!
+                  No referrals yet. Share your link to start earning {formatMoney(rewardInr, currency)} per friend!
                 </p>
               ) : (
                 <ul className="mt-2 space-y-2">
@@ -410,7 +410,7 @@ export function ReferralModal({
                                 : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
                           }`}
                         >
-                          {r.status} · ₹{r.rewardAmountInr}
+                          {r.status} · {formatMoney(r.rewardAmountInr, currency)}
                         </span>
                       </li>
                     );
@@ -433,7 +433,7 @@ export function ReferralModal({
                     >
                       <div className="min-w-0">
                         <p className="font-mono font-bold text-[#111827] dark:text-white">
-                          ₹{w.amountInr} · {w.payoutMethod}
+                          {formatMoney(w.amountInr, currency)} · {w.payoutMethod}
                         </p>
                         <p className="truncate text-[11px] text-slate-500 dark:text-neutral-400">
                           {w.payoutDetails}

@@ -569,6 +569,7 @@ export function ProductDetailView({
         productId={product.id}
         productStats={stats}
         localReviews={productReviews}
+        currency={currency}
         reviewMediaRewardInr={reviewMediaRewardInr}
         hasOrderedProduct={hasOrderedProduct}
         onWalletUpdated={onWalletUpdated}

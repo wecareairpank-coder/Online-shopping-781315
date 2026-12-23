@@ -21,16 +21,58 @@ export interface CurrencyMeta {
 }
 
 export const SUPPORTED_CURRENCIES: CurrencyMeta[] = [
-  { code: 'INR', label: 'INR (₹)', symbol: '₹', locale: 'en-IN', rateFromInr: 1, decimals: 0 },
-  { code: 'USD', label: 'USD ($)', symbol: '$', locale: 'en-US', rateFromInr: 0.0119, decimals: 2 },
-  { code: 'BDT', label: 'BDT (৳)', symbol: '৳', locale: 'en-BD', rateFromInr: 1.43, decimals: 0 },
-  { code: 'GBP', label: 'GBP (£)', symbol: '£', locale: 'en-GB', rateFromInr: 0.0094, decimals: 2 },
-  { code: 'EUR', label: 'EUR (€)', symbol: '€', locale: 'en-IE', rateFromInr: 0.011, decimals: 2 },
-  { code: 'AED', label: 'AED', symbol: 'AED', locale: 'en-AE', rateFromInr: 0.0437, decimals: 2 },
-  { code: 'SAR', label: 'SAR', symbol: 'SAR', locale: 'en-SA', rateFromInr: 0.0447, decimals: 2 },
-  { code: 'CAD', label: 'CAD ($)', symbol: 'CA$', locale: 'en-CA', rateFromInr: 0.0165, decimals: 2 },
+  { code: 'AED', label: 'AED (د.إ)', symbol: 'AED', locale: 'en-AE', rateFromInr: 0.0437, decimals: 2 },
+  { code: 'AFN', label: 'AFN (؋)', symbol: 'AFN', locale: 'en-AF', rateFromInr: 0.84, decimals: 0 },
+  { code: 'ARS', label: 'ARS ($)', symbol: 'ARS', locale: 'es-AR', rateFromInr: 12.1, decimals: 0 },
   { code: 'AUD', label: 'AUD ($)', symbol: 'A$', locale: 'en-AU', rateFromInr: 0.0182, decimals: 2 },
+  { code: 'BDT', label: 'BDT (৳)', symbol: '৳', locale: 'en-BD', rateFromInr: 1.43, decimals: 0 },
+  { code: 'BHD', label: 'BHD (.د.ب)', symbol: 'BHD', locale: 'en-BH', rateFromInr: 0.00449, decimals: 3 },
+  { code: 'BRL', label: 'BRL (R$)', symbol: 'R$', locale: 'pt-BR', rateFromInr: 0.071, decimals: 2 },
+  { code: 'BTN', label: 'BTN (Nu.)', symbol: 'Nu.', locale: 'en-BT', rateFromInr: 1, decimals: 0 },
+  { code: 'CAD', label: 'CAD ($)', symbol: 'CA$', locale: 'en-CA', rateFromInr: 0.0165, decimals: 2 },
+  { code: 'CHF', label: 'CHF', symbol: 'CHF', locale: 'de-CH', rateFromInr: 0.0105, decimals: 2 },
+  { code: 'CNY', label: 'CNY (¥)', symbol: '¥', locale: 'zh-CN', rateFromInr: 0.086, decimals: 2 },
+  { code: 'DKK', label: 'DKK (kr)', symbol: 'kr', locale: 'da-DK', rateFromInr: 0.082, decimals: 2 },
+  { code: 'DZD', label: 'DZD (د.ج)', symbol: 'DZD', locale: 'fr-DZ', rateFromInr: 1.59, decimals: 0 },
+  { code: 'EGP', label: 'EGP (E£)', symbol: 'E£', locale: 'en-EG', rateFromInr: 0.59, decimals: 2 },
+  { code: 'EUR', label: 'EUR (€)', symbol: '€', locale: 'en-IE', rateFromInr: 0.011, decimals: 2 },
+  { code: 'GBP', label: 'GBP (£)', symbol: '£', locale: 'en-GB', rateFromInr: 0.0094, decimals: 2 },
+  { code: 'GHS', label: 'GHS (₵)', symbol: 'GH₵', locale: 'en-GH', rateFromInr: 0.18, decimals: 2 },
+  { code: 'HKD', label: 'HKD ($)', symbol: 'HK$', locale: 'en-HK', rateFromInr: 0.0925, decimals: 2 },
+  { code: 'IDR', label: 'IDR (Rp)', symbol: 'Rp', locale: 'id-ID', rateFromInr: 189, decimals: 0 },
+  { code: 'ILS', label: 'ILS (₪)', symbol: '₪', locale: 'he-IL', rateFromInr: 0.044, decimals: 2 },
+  { code: 'INR', label: 'INR (₹)', symbol: '₹', locale: 'en-IN', rateFromInr: 1, decimals: 0 },
+  { code: 'IQD', label: 'IQD', symbol: 'IQD', locale: 'ar-IQ', rateFromInr: 15.6, decimals: 0 },
+  { code: 'JOD', label: 'JOD', symbol: 'JOD', locale: 'en-JO', rateFromInr: 0.00844, decimals: 3 },
+  { code: 'JPY', label: 'JPY (¥)', symbol: '¥', locale: 'ja-JP', rateFromInr: 1.84, decimals: 0 },
+  { code: 'KES', label: 'KES (KSh)', symbol: 'KSh', locale: 'en-KE', rateFromInr: 1.54, decimals: 0 },
+  { code: 'KRW', label: 'KRW (₩)', symbol: '₩', locale: 'ko-KR', rateFromInr: 16.5, decimals: 0 },
+  { code: 'KWD', label: 'KWD (د.ك)', symbol: 'KWD', locale: 'en-KW', rateFromInr: 0.00366, decimals: 3 },
+  { code: 'LKR', label: 'LKR (Rs)', symbol: 'Rs', locale: 'en-LK', rateFromInr: 3.55, decimals: 0 },
+  { code: 'MAD', label: 'MAD', symbol: 'MAD', locale: 'fr-MA', rateFromInr: 0.119, decimals: 2 },
+  { code: 'MVR', label: 'MVR (Rf)', symbol: 'Rf', locale: 'en-MV', rateFromInr: 0.183, decimals: 2 },
+  { code: 'MXN', label: 'MXN ($)', symbol: 'MX$', locale: 'es-MX', rateFromInr: 0.24, decimals: 2 },
+  { code: 'MYR', label: 'MYR (RM)', symbol: 'RM', locale: 'en-MY', rateFromInr: 0.053, decimals: 2 },
+  { code: 'NGN', label: 'NGN (₦)', symbol: '₦', locale: 'en-NG', rateFromInr: 19.6, decimals: 0 },
+  { code: 'NOK', label: 'NOK (kr)', symbol: 'kr', locale: 'nb-NO', rateFromInr: 0.131, decimals: 2 },
+  { code: 'NPR', label: 'NPR (रु)', symbol: 'NPR', locale: 'en-NP', rateFromInr: 1.6, decimals: 0 },
+  { code: 'NZD', label: 'NZD ($)', symbol: 'NZ$', locale: 'en-NZ', rateFromInr: 0.0203, decimals: 2 },
+  { code: 'OMR', label: 'OMR (ر.ع.)', symbol: 'OMR', locale: 'en-OM', rateFromInr: 0.00458, decimals: 3 },
+  { code: 'PHP', label: 'PHP (₱)', symbol: '₱', locale: 'en-PH', rateFromInr: 0.695, decimals: 2 },
+  { code: 'PKR', label: 'PKR (Rs)', symbol: 'PKR', locale: 'en-PK', rateFromInr: 3.31, decimals: 0 },
+  { code: 'PLN', label: 'PLN (zł)', symbol: 'zł', locale: 'pl-PL', rateFromInr: 0.048, decimals: 2 },
+  { code: 'QAR', label: 'QAR (ر.ق)', symbol: 'QAR', locale: 'en-QA', rateFromInr: 0.0433, decimals: 2 },
+  { code: 'RUB', label: 'RUB (₽)', symbol: '₽', locale: 'ru-RU', rateFromInr: 1.19, decimals: 0 },
+  { code: 'SAR', label: 'SAR (ر.س)', symbol: 'SAR', locale: 'en-SA', rateFromInr: 0.0447, decimals: 2 },
+  { code: 'SEK', label: 'SEK (kr)', symbol: 'kr', locale: 'sv-SE', rateFromInr: 0.128, decimals: 2 },
   { code: 'SGD', label: 'SGD ($)', symbol: 'S$', locale: 'en-SG', rateFromInr: 0.016, decimals: 2 },
+  { code: 'THB', label: 'THB (฿)', symbol: '฿', locale: 'th-TH', rateFromInr: 0.41, decimals: 2 },
+  { code: 'TRY', label: 'TRY (₺)', symbol: '₺', locale: 'tr-TR', rateFromInr: 0.415, decimals: 2 },
+  { code: 'TWD', label: 'TWD (NT$)', symbol: 'NT$', locale: 'zh-TW', rateFromInr: 0.386, decimals: 0 },
+  { code: 'UAH', label: 'UAH (₴)', symbol: '₴', locale: 'uk-UA', rateFromInr: 0.495, decimals: 2 },
+  { code: 'USD', label: 'USD ($)', symbol: '$', locale: 'en-US', rateFromInr: 0.0119, decimals: 2 },
+  { code: 'VND', label: 'VND (₫)', symbol: '₫', locale: 'vi-VN', rateFromInr: 302, decimals: 0 },
+  { code: 'ZAR', label: 'ZAR (R)', symbol: 'R', locale: 'en-ZA', rateFromInr: 0.215, decimals: 2 },
 ];
 
 export interface CountryOption {
@@ -41,57 +83,158 @@ export interface CountryOption {
 }
 
 export const COUNTRIES: CountryOption[] = [
-  { code: 'IN', name: 'India', dialCode: '+91', currency: 'INR' },
-  { code: 'BD', name: 'Bangladesh', dialCode: '+880', currency: 'BDT' },
-  { code: 'US', name: 'United States', dialCode: '+1', currency: 'USD' },
-  { code: 'GB', name: 'United Kingdom', dialCode: '+44', currency: 'GBP' },
-  { code: 'AE', name: 'United Arab Emirates', dialCode: '+971', currency: 'AED' },
-  { code: 'SA', name: 'Saudi Arabia', dialCode: '+966', currency: 'SAR' },
-  { code: 'CA', name: 'Canada', dialCode: '+1', currency: 'CAD' },
+  { code: 'AF', name: 'Afghanistan', dialCode: '+93', currency: 'AFN' },
+  { code: 'DZ', name: 'Algeria', dialCode: '+213', currency: 'DZD' },
+  { code: 'AR', name: 'Argentina', dialCode: '+54', currency: 'ARS' },
   { code: 'AU', name: 'Australia', dialCode: '+61', currency: 'AUD' },
-  { code: 'SG', name: 'Singapore', dialCode: '+65', currency: 'SGD' },
-  { code: 'DE', name: 'Germany', dialCode: '+49', currency: 'EUR' },
+  { code: 'AT', name: 'Austria', dialCode: '+43', currency: 'EUR' },
+  { code: 'BH', name: 'Bahrain', dialCode: '+973', currency: 'BHD' },
+  { code: 'BD', name: 'Bangladesh', dialCode: '+880', currency: 'BDT' },
+  { code: 'BE', name: 'Belgium', dialCode: '+32', currency: 'EUR' },
+  { code: 'BT', name: 'Bhutan', dialCode: '+975', currency: 'BTN' },
+  { code: 'BR', name: 'Brazil', dialCode: '+55', currency: 'BRL' },
+  { code: 'CA', name: 'Canada', dialCode: '+1', currency: 'CAD' },
+  { code: 'CN', name: 'China', dialCode: '+86', currency: 'CNY' },
+  { code: 'DK', name: 'Denmark', dialCode: '+45', currency: 'DKK' },
+  { code: 'EG', name: 'Egypt', dialCode: '+20', currency: 'EGP' },
+  { code: 'FI', name: 'Finland', dialCode: '+358', currency: 'EUR' },
   { code: 'FR', name: 'France', dialCode: '+33', currency: 'EUR' },
+  { code: 'DE', name: 'Germany', dialCode: '+49', currency: 'EUR' },
+  { code: 'GH', name: 'Ghana', dialCode: '+233', currency: 'GHS' },
+  { code: 'GR', name: 'Greece', dialCode: '+30', currency: 'EUR' },
+  { code: 'HK', name: 'Hong Kong', dialCode: '+852', currency: 'HKD' },
+  { code: 'IN', name: 'India', dialCode: '+91', currency: 'INR' },
+  { code: 'ID', name: 'Indonesia', dialCode: '+62', currency: 'IDR' },
+  { code: 'IQ', name: 'Iraq', dialCode: '+964', currency: 'IQD' },
+  { code: 'IE', name: 'Ireland', dialCode: '+353', currency: 'EUR' },
+  { code: 'IL', name: 'Israel', dialCode: '+972', currency: 'ILS' },
   { code: 'IT', name: 'Italy', dialCode: '+39', currency: 'EUR' },
-  { code: 'ES', name: 'Spain', dialCode: '+34', currency: 'EUR' },
+  { code: 'JP', name: 'Japan', dialCode: '+81', currency: 'JPY' },
+  { code: 'JO', name: 'Jordan', dialCode: '+962', currency: 'JOD' },
+  { code: 'KE', name: 'Kenya', dialCode: '+254', currency: 'KES' },
+  { code: 'KW', name: 'Kuwait', dialCode: '+965', currency: 'KWD' },
+  { code: 'MY', name: 'Malaysia', dialCode: '+60', currency: 'MYR' },
+  { code: 'MV', name: 'Maldives', dialCode: '+960', currency: 'MVR' },
+  { code: 'MX', name: 'Mexico', dialCode: '+52', currency: 'MXN' },
+  { code: 'MA', name: 'Morocco', dialCode: '+212', currency: 'MAD' },
+  { code: 'NP', name: 'Nepal', dialCode: '+977', currency: 'NPR' },
   { code: 'NL', name: 'Netherlands', dialCode: '+31', currency: 'EUR' },
-  { code: 'QA', name: 'Qatar', dialCode: '+974', currency: 'USD' },
-  { code: 'KW', name: 'Kuwait', dialCode: '+965', currency: 'USD' },
-  { code: 'OM', name: 'Oman', dialCode: '+968', currency: 'USD' },
-  { code: 'BH', name: 'Bahrain', dialCode: '+973', currency: 'USD' },
-  { code: 'MY', name: 'Malaysia', dialCode: '+60', currency: 'USD' },
-  { code: 'JP', name: 'Japan', dialCode: '+81', currency: 'USD' },
-  { code: 'KR', name: 'South Korea', dialCode: '+82', currency: 'USD' },
-  { code: 'NZ', name: 'New Zealand', dialCode: '+64', currency: 'AUD' },
-  { code: 'ZA', name: 'South Africa', dialCode: '+27', currency: 'USD' },
-  { code: 'NP', name: 'Nepal', dialCode: '+977', currency: 'INR' },
-  { code: 'LK', name: 'Sri Lanka', dialCode: '+94', currency: 'USD' },
-  { code: 'PK', name: 'Pakistan', dialCode: '+92', currency: 'USD' },
-  { code: 'ID', name: 'Indonesia', dialCode: '+62', currency: 'USD' },
-  { code: 'PH', name: 'Philippines', dialCode: '+63', currency: 'USD' },
-  { code: 'TH', name: 'Thailand', dialCode: '+66', currency: 'USD' },
-  { code: 'TR', name: 'Turkey', dialCode: '+90', currency: 'USD' },
-  { code: 'BR', name: 'Brazil', dialCode: '+55', currency: 'USD' },
-  { code: 'MX', name: 'Mexico', dialCode: '+52', currency: 'USD' },
-  { code: 'NG', name: 'Nigeria', dialCode: '+234', currency: 'USD' },
-  { code: 'KE', name: 'Kenya', dialCode: '+254', currency: 'USD' },
-  { code: 'EG', name: 'Egypt', dialCode: '+20', currency: 'USD' },
+  { code: 'NZ', name: 'New Zealand', dialCode: '+64', currency: 'NZD' },
+  { code: 'NG', name: 'Nigeria', dialCode: '+234', currency: 'NGN' },
+  { code: 'NO', name: 'Norway', dialCode: '+47', currency: 'NOK' },
+  { code: 'OM', name: 'Oman', dialCode: '+968', currency: 'OMR' },
+  { code: 'PK', name: 'Pakistan', dialCode: '+92', currency: 'PKR' },
+  { code: 'PH', name: 'Philippines', dialCode: '+63', currency: 'PHP' },
+  { code: 'PL', name: 'Poland', dialCode: '+48', currency: 'PLN' },
+  { code: 'PT', name: 'Portugal', dialCode: '+351', currency: 'EUR' },
+  { code: 'QA', name: 'Qatar', dialCode: '+974', currency: 'QAR' },
+  { code: 'RU', name: 'Russia', dialCode: '+7', currency: 'RUB' },
+  { code: 'SA', name: 'Saudi Arabia', dialCode: '+966', currency: 'SAR' },
+  { code: 'SG', name: 'Singapore', dialCode: '+65', currency: 'SGD' },
+  { code: 'ZA', name: 'South Africa', dialCode: '+27', currency: 'ZAR' },
+  { code: 'KR', name: 'South Korea', dialCode: '+82', currency: 'KRW' },
+  { code: 'ES', name: 'Spain', dialCode: '+34', currency: 'EUR' },
+  { code: 'LK', name: 'Sri Lanka', dialCode: '+94', currency: 'LKR' },
+  { code: 'SE', name: 'Sweden', dialCode: '+46', currency: 'SEK' },
+  { code: 'CH', name: 'Switzerland', dialCode: '+41', currency: 'CHF' },
+  { code: 'TW', name: 'Taiwan', dialCode: '+886', currency: 'TWD' },
+  { code: 'TH', name: 'Thailand', dialCode: '+66', currency: 'THB' },
+  { code: 'TR', name: 'Turkey', dialCode: '+90', currency: 'TRY' },
+  { code: 'UA', name: 'Ukraine', dialCode: '+380', currency: 'UAH' },
+  { code: 'AE', name: 'United Arab Emirates', dialCode: '+971', currency: 'AED' },
+  { code: 'GB', name: 'United Kingdom', dialCode: '+44', currency: 'GBP' },
+  { code: 'US', name: 'United States', dialCode: '+1', currency: 'USD' },
+  { code: 'VN', name: 'Vietnam', dialCode: '+84', currency: 'VND' },
   { code: 'OTHER', name: 'Other Country (Worldwide)', dialCode: '+', currency: 'USD' },
 ];
 
+const FX_CACHE_KEY = 'brand_store_fx_rates_inr_v1';
+const FX_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+let liveRatesFromInr: Record<string, number> = {};
+
+function loadCachedFxRates(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const raw = localStorage.getItem(FX_CACHE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as { savedAt?: number; rates?: Record<string, number> };
+    if (parsed?.rates && typeof parsed.rates === 'object') {
+      liveRatesFromInr = parsed.rates;
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+loadCachedFxRates();
+
+export async function fetchLiveExchangeRates(): Promise<boolean> {
+  try {
+    const raw = localStorage.getItem(FX_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { savedAt?: number; rates?: Record<string, number> };
+      if (parsed.savedAt && Date.now() - parsed.savedAt < FX_CACHE_TTL_MS && parsed.rates) {
+        liveRatesFromInr = parsed.rates;
+        return false;
+      }
+    }
+  } catch {
+    // continue to live fetch
+  }
+
+  try {
+    const res = await fetch('https://open.er-api.com/v6/latest/INR', {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { result?: string; rates?: Record<string, number> };
+    if (data.result === 'success' && data.rates && typeof data.rates === 'object') {
+      liveRatesFromInr = data.rates;
+      try {
+        localStorage.setItem(
+          FX_CACHE_KEY,
+          JSON.stringify({ savedAt: Date.now(), rates: data.rates })
+        );
+      } catch {
+        // ignore storage errors
+      }
+      return true;
+    }
+  } catch {
+    // Fallback gracefully to bundled reference rates
+  }
+  return false;
+}
+
 export function getCurrencyMeta(code: CurrencyCode = 'INR'): CurrencyMeta {
-  return SUPPORTED_CURRENCIES.find((c) => c.code === code) || SUPPORTED_CURRENCIES[0];
+  return (
+    SUPPORTED_CURRENCIES.find((c) => c.code === code) ||
+    SUPPORTED_CURRENCIES.find((c) => c.code === 'INR')!
+  );
 }
 
 export function getCountryByCode(code?: string): CountryOption {
   const upper = (code || 'IN').toUpperCase();
-  return COUNTRIES.find((c) => c.code === upper) || COUNTRIES[0];
+  return (
+    COUNTRIES.find((c) => c.code === upper) ||
+    COUNTRIES.find((c) => c.code === 'IN') ||
+    COUNTRIES[0]
+  );
+}
+
+export function getRateFromInr(currency: CurrencyCode = 'INR'): number {
+  if (currency === 'INR') return 1;
+  const live = liveRatesFromInr[currency];
+  if (typeof live === 'number' && Number.isFinite(live) && live > 0) {
+    return live;
+  }
+  return getCurrencyMeta(currency).rateFromInr;
 }
 
 export function formatMoney(amountInr: number, currency: CurrencyCode = 'INR'): string {
   const meta = getCurrencyMeta(currency);
   const safeInr = Number.isFinite(amountInr) ? amountInr : 0;
-  const converted = currency === 'INR' ? safeInr : safeInr * meta.rateFromInr;
+  const rate = getRateFromInr(currency);
+  const converted = currency === 'INR' ? safeInr : safeInr * rate;
   try {
     return new Intl.NumberFormat(meta.locale, {
       style: 'currency',

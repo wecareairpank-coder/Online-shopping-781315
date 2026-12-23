@@ -312,7 +312,7 @@ export function CheckoutView({
       return;
     }
     setStep(2);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -328,7 +328,7 @@ export function CheckoutView({
 
     if (step === 1) {
       setStep(2);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'auto' });
       return;
     }
 

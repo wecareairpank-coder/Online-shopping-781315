@@ -27,11 +27,11 @@ import { PolicyModal } from './components/PolicyModal';
 import { ProductCard } from './components/ProductCard';
 import { ProductDetailView } from './components/ProductDetailView';
 import { ReferralModal } from './components/ReferralModal';
-import { UpdateMiniBanner } from './components/UpdateMiniBanner';
 import { WishlistDrawer } from './components/WishlistDrawer';
 import {
   COUNTRIES,
   DEFAULT_STORE_SETTINGS,
+  fetchLiveExchangeRates,
   formatMoney,
   getCountryByCode,
   SUPPORTED_CURRENCIES,
@@ -48,8 +48,10 @@ import {
 } from './lib/firebase';
 import {
   deductWalletForOrder,
+  fetchCloudCatalog,
   fetchCloudOrders,
   fetchCloudProductStats,
+  fetchCloudSettings,
   fetchCloudWishlist,
   fetchWallet,
   markReferralProcessingOnOrder,
@@ -74,8 +76,10 @@ import {
   StoreSettings,
   WalletRecord,
 } from './types';
+import { detectVisitorCountryCode, guessInitialCountryCode } from './utils/countryDetect';
 import { buildProductShareUrl } from './utils/orderHelpers';
 import {
+  getNotificationPermission,
   playNotificationChime,
   requestProductAlertPermission,
   showNewProductNotification,
@@ -90,12 +94,14 @@ const ORDERS_STORAGE_KEY = 'saidul_store_orders_v1';
 const PROMO_STORAGE_KEY = 'saidul_store_promo_v1';
 const COUNTRY_STORAGE_KEY = 'saidul_store_country_v1';
 const CURRENCY_STORAGE_KEY = 'saidul_store_currency_v1';
+const COUNTRY_MANUAL_KEY = 'brand_store_country_manual_v1';
 const THEME_STORAGE_KEY = 'brand_store_theme_v1';
 const WISHLIST_STORAGE_KEY = 'brand_store_wishlist_v1';
 const LIKES_STORAGE_KEY = 'brand_store_likes_v1';
 const STATS_STORAGE_KEY = 'brand_store_stats_v1';
 const REVIEWS_STORAGE_KEY = 'brand_store_reviews_v1';
 const ALERTS_STORAGE_KEY = 'brand_store_alerts_v2';
+const LAST_SEEN_NOTIF_KEY = 'brand_store_last_seen_notif_v1';
 const PENDING_REF_KEY = 'brand_store_pending_ref_v1';
 
 const CATEGORIES: ProductCategory[] = [
@@ -137,12 +143,28 @@ export default function App() {
   const [appliedPromo, setAppliedPromo] = useState<string>(() =>
     readStorage<string>(PROMO_STORAGE_KEY, '')
   );
-  const [country, setCountry] = useState<string>(() =>
-    readStorage<string>(COUNTRY_STORAGE_KEY, 'IN')
-  );
-  const [currency, setCurrency] = useState<CurrencyCode>(() =>
-    readStorage<CurrencyCode>(CURRENCY_STORAGE_KEY, 'INR')
-  );
+  const [country, setCountry] = useState<string>(() => {
+    try {
+      if (localStorage.getItem(COUNTRY_MANUAL_KEY) === 'true') {
+        return readStorage<string>(COUNTRY_STORAGE_KEY, guessInitialCountryCode());
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return guessInitialCountryCode();
+  });
+  const [currency, setCurrency] = useState<CurrencyCode>(() => {
+    try {
+      if (localStorage.getItem(COUNTRY_MANUAL_KEY) === 'true') {
+        const fallbackMeta = getCountryByCode(guessInitialCountryCode());
+        return readStorage<CurrencyCode>(CURRENCY_STORAGE_KEY, fallbackMeta.currency);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return getCountryByCode(guessInitialCountryCode()).currency;
+  });
+  const [fxVersion, setFxVersion] = useState(0);
   const [bagOpen, setBagOpen] = useState(false);
   const [wishlistOpen, setWishlistOpen] = useState(false);
   const [policyModal, setPolicyModal] = useState<{ open: boolean; tab: PolicyTab }>({
@@ -190,7 +212,14 @@ export default function App() {
   const [newProductAlert, setNewProductAlert] = useState<Product | null>(null);
   const [referralOpen, setReferralOpen] = useState(false);
   const [wallet, setWallet] = useState<WalletRecord | null>(null);
-  const [latestNotification, setLatestNotification] = useState<StoreNotification | null>(null);
+  const [notificationsList, setNotificationsList] = useState<StoreNotification[]>([]);
+  const [lastSeenNotifId, setLastSeenNotifId] = useState<string>(() => {
+    try {
+      return localStorage.getItem(LAST_SEEN_NOTIF_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
       const saved = localStorage.getItem(THEME_STORAGE_KEY);
@@ -209,6 +238,9 @@ export default function App() {
   const currencyRef = useRef(currency);
   const closingBagFromPopRef = useRef(false);
   const handledDeepLinkRef = useRef(false);
+  const storeScrollYRef = useRef(0);
+  const askedAlertPermRef = useRef(false);
+  const didInitialViewRefreshRef = useRef(false);
 
   // Sync theme class on <html> and <meta name="theme-color">
   useEffect(() => {
@@ -263,12 +295,53 @@ export default function App() {
   }, [currency]);
 
   // Silently unlock audio context on first interaction so new-product chimes can play automatically
+  // and gently prompt for browser notification permission once when alerts are ON
   useEffect(() => {
     const unlock = () => {
       unlockNotificationAudio();
+      if (
+        alertsEnabledRef.current &&
+        !askedAlertPermRef.current &&
+        getNotificationPermission() === 'default'
+      ) {
+        askedAlertPermRef.current = true;
+        void requestProductAlertPermission();
+      }
     };
     window.addEventListener('pointerdown', unlock, { once: true, passive: true });
     return () => window.removeEventListener('pointerdown', unlock);
+  }, []);
+
+  // Load live INR exchange rates and auto-detect visitor country/currency if not manually chosen
+  useEffect(() => {
+    let active = true;
+    void fetchLiveExchangeRates().then((updated) => {
+      if (active && updated) {
+        setFxVersion((v) => v + 1);
+      }
+    });
+    let isManual = false;
+    try {
+      isManual = localStorage.getItem(COUNTRY_MANUAL_KEY) === 'true';
+    } catch {
+      isManual = false;
+    }
+    if (!isManual) {
+      void detectVisitorCountryCode().then((detectedCode) => {
+        if (!active || !detectedCode) return;
+        try {
+          if (localStorage.getItem(COUNTRY_MANUAL_KEY) === 'true') return;
+        } catch {
+          // ignore storage errors
+        }
+        const meta = getCountryByCode(detectedCode);
+        setCountry(meta.code);
+        setCurrency(meta.currency);
+      });
+    }
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Capture referral code (?ref=<uid>) from invite links so it registers once the friend signs in
@@ -310,8 +383,16 @@ export default function App() {
           return;
         }
       }
-      setView(nextView === 'product' ? 'store' : nextView);
-      window.scrollTo({ top: 0, behavior: 'auto' });
+      const targetView = nextView === 'product' ? 'store' : nextView;
+      setView(targetView);
+      if (targetView === 'store') {
+        const savedY = storeScrollYRef.current;
+        window.requestAnimationFrame(() => {
+          window.scrollTo({ top: savedY, behavior: 'auto' });
+        });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -477,7 +558,10 @@ export default function App() {
 
     const unsubNotifications = subscribeCloudNotifications((notif, isInitial) => {
       if (!active) return;
-      setLatestNotification(notif);
+      setNotificationsList((prev) => {
+        const filtered = prev.filter((item) => item.id !== notif.id);
+        return [notif, ...filtered].slice(0, 6);
+      });
       if (!isInitial && alertsEnabledRef.current) {
         playNotificationChime();
         void showStoreNotification(notif.title, notif.message, {
@@ -545,6 +629,98 @@ export default function App() {
       unsubAuth();
     };
   }, []);
+
+  // Silently refresh latest store data whenever a page/product opens or tab becomes visible
+  useEffect(() => {
+    let active = true;
+    const refreshLatestStoreData = () => {
+      void fetchCloudCatalog().then((cloudProducts) => {
+        if (!active || !cloudProducts || cloudProducts.length === 0) return;
+        const hydrated = hydrateProductImages(cloudProducts);
+        setCatalog(hydrated);
+        if (selectedProductRef.current) {
+          const updatedSelected = hydrated.find((p) => p.id === selectedProductRef.current?.id);
+          if (updatedSelected) setSelectedProduct(updatedSelected);
+        }
+      });
+      void fetchCloudSettings().then((cloudSettings) => {
+        if (!active || !cloudSettings) return;
+        setSettings((prev) => {
+          const merged: StoreSettings = {
+            ...prev,
+            ...cloudSettings,
+            storeName: cloudSettings.storeName || prev.storeName,
+            promoCode: cloudSettings.promoCode || prev.promoCode,
+            promoDiscountPercent:
+              typeof cloudSettings.promoDiscountPercent === 'number'
+                ? cloudSettings.promoDiscountPercent
+                : prev.promoDiscountPercent,
+            codEnabled:
+              typeof cloudSettings.codEnabled === 'boolean'
+                ? cloudSettings.codEnabled
+                : prev.codEnabled,
+            referralRewardInr:
+              typeof cloudSettings.referralRewardInr === 'number'
+                ? cloudSettings.referralRewardInr
+                : prev.referralRewardInr ?? DEFAULT_STORE_SETTINGS.referralRewardInr,
+            minWithdrawalInr:
+              typeof cloudSettings.minWithdrawalInr === 'number'
+                ? cloudSettings.minWithdrawalInr
+                : prev.minWithdrawalInr ?? DEFAULT_STORE_SETTINGS.minWithdrawalInr,
+            reviewMediaRewardInr:
+              typeof cloudSettings.reviewMediaRewardInr === 'number'
+                ? cloudSettings.reviewMediaRewardInr
+                : prev.reviewMediaRewardInr ?? DEFAULT_STORE_SETTINGS.reviewMediaRewardInr,
+          };
+          try {
+            localStorage.setItem('saidul_store_settings_v1', JSON.stringify(merged));
+          } catch {
+            // ignore storage errors
+          }
+          return merged;
+        });
+      });
+      void fetchCloudProductStats().then((cloudStats) => {
+        if (!active || !cloudStats) return;
+        setProductStatsMap((prev) => ({ ...prev, ...cloudStats }));
+      });
+      if (auth.currentUser?.emailVerified) {
+        void fetchWallet(auth.currentUser.uid).then((nextWallet) => {
+          if (active && nextWallet) setWallet(nextWallet);
+        });
+        void fetchCloudOrders().then((cloudOrders) => {
+          if (!active || !cloudOrders || cloudOrders.length === 0) return;
+          setOrders((prev) => {
+            const map = new Map<string, OrderRecord>();
+            for (const o of cloudOrders) map.set(o.orderNumber, o);
+            for (const o of prev) {
+              if (!map.has(o.orderNumber)) map.set(o.orderNumber, o);
+            }
+            return Array.from(map.values()).sort((a, b) =>
+              (b.createdAt || '').localeCompare(a.createdAt || '')
+            );
+          });
+        });
+      }
+    };
+
+    if (didInitialViewRefreshRef.current) {
+      refreshLatestStoreData();
+    } else {
+      didInitialViewRefreshRef.current = true;
+    }
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        refreshLatestStoreData();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [view, selectedProduct?.id]);
 
   // Open product automatically when arriving via shared ?product=<id> link
   useEffect(() => {
@@ -839,18 +1015,27 @@ export default function App() {
   };
 
   const handleNavigate = (nextView: AppView, sectionId?: string) => {
+    const prevView = viewRef.current;
+    if (prevView === 'store' && nextView !== 'store') {
+      storeScrollYRef.current = window.scrollY;
+    }
     setView(nextView);
     window.history.pushState({ view: nextView, productId: null }, '');
     if (nextView === 'orders') {
       refreshOrders();
     }
     if (nextView === 'store' && sectionId) {
-      window.setTimeout(() => {
+      window.requestAnimationFrame(() => {
         const el = document.getElementById(sectionId);
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 40);
+        if (el) el.scrollIntoView({ behavior: 'auto', block: 'start' });
+      });
+    } else if (nextView === 'store' && prevView !== 'store') {
+      const savedY = storeScrollYRef.current;
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: savedY, behavior: 'auto' });
+      });
     } else {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'auto' });
     }
   };
 
@@ -888,10 +1073,13 @@ export default function App() {
   };
 
   const handleOpenProduct = (product: Product) => {
+    if (viewRef.current === 'store') {
+      storeScrollYRef.current = window.scrollY;
+    }
     setSelectedProduct(product);
     setView('product');
     window.history.pushState({ view: 'product', productId: product.id }, '');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const completeBuyNow = (product: Product, variant?: string, quantity = 1) => {
@@ -911,9 +1099,12 @@ export default function App() {
         { productId: product.id, variant: chosenVariant, quantity: Math.min(maxAllowed, quantity) },
       ];
     });
+    if (viewRef.current === 'store') {
+      storeScrollYRef.current = window.scrollY;
+    }
     setView('checkout');
     window.history.pushState({ view: 'checkout', productId: null }, '');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleBuyNow = (product: Product, variant?: string, quantity = 1) => {
@@ -1008,13 +1199,18 @@ export default function App() {
     setHighlightedOrder(orderWithUser.orderNumber);
     setView('orders');
     window.history.pushState({ view: 'orders', productId: null }, '');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const whatsappDigits = (settings.supportWhatsapp || '').replace(/\D/g, '');
   const activeCountryMeta = getCountryByCode(country);
 
   const handleCountryChange = (nextCode: string) => {
+    try {
+      localStorage.setItem(COUNTRY_MANUAL_KEY, 'true');
+    } catch {
+      // ignore storage errors
+    }
     setCountry(nextCode);
     const meta = getCountryByCode(nextCode);
     setCurrency(meta.currency);
@@ -1036,9 +1232,12 @@ export default function App() {
         if (action?.type === 'buyNow') {
           completeBuyNow(action.product, action.variant, action.quantity);
         } else if (action?.type === 'checkout') {
+          if (viewRef.current === 'store') {
+            storeScrollYRef.current = window.scrollY;
+          }
           setView('checkout');
           window.history.pushState({ view: 'checkout', productId: null }, '');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          window.scrollTo({ top: 0, behavior: 'auto' });
         }
         setToast({
           text: isVerifiedAdminEmail(user)
@@ -1094,7 +1293,10 @@ export default function App() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#FAFAFA] text-[#111827] transition-colors dark:bg-black dark:text-white">
+    <div
+      data-fx={fxVersion}
+      className="flex min-h-screen flex-col bg-[#FAFAFA] text-[#111827] transition-colors dark:bg-black dark:text-white"
+    >
       {/* Running promotional banner: Yellow background & Green text (live synced from Admin) */}
       <div
         className="brand-marquee-wrap overflow-hidden border-b border-yellow-500/40 bg-[#FDE047] py-1.5 text-[#15803D] print:hidden"
@@ -1106,17 +1308,17 @@ export default function App() {
             <span>
               {activePromoPct > 0
                 ? `${settings.storeName} ${activePromoPct}% Off Limited Time`
-                : `${settings.storeName} — Refer & Earn ₹${settings.referralRewardInr ?? 50}`}
+                : `${settings.storeName} — Refer & Earn ${formatMoney(settings.referralRewardInr ?? 50, currency)}`}
             </span>
             <span aria-hidden="true">•</span>
             <span>
               {activePromoPct > 0
                 ? `${settings.storeName} ${activePromoPct}% Off Limited Time`
-                : `${settings.storeName} — Refer & Earn ₹${settings.referralRewardInr ?? 50}`}
+                : `${settings.storeName} — Refer & Earn ${formatMoney(settings.referralRewardInr ?? 50, currency)}`}
             </span>
             <span aria-hidden="true">•</span>
             <span>
-              {`Refer & Earn ₹${settings.referralRewardInr ?? 50} · Review Photo/Video +₹${settings.reviewMediaRewardInr ?? 10}`}
+              {`Refer & Earn ${formatMoney(settings.referralRewardInr ?? 50, currency)} · Review Photo/Video +${formatMoney(settings.reviewMediaRewardInr ?? 10, currency)}`}
             </span>
             <span aria-hidden="true">•</span>
           </div>
@@ -1124,17 +1326,17 @@ export default function App() {
             <span>
               {activePromoPct > 0
                 ? `${settings.storeName} ${activePromoPct}% Off Limited Time`
-                : `${settings.storeName} — Refer & Earn ₹${settings.referralRewardInr ?? 50}`}
+                : `${settings.storeName} — Refer & Earn ${formatMoney(settings.referralRewardInr ?? 50, currency)}`}
             </span>
             <span>•</span>
             <span>
               {activePromoPct > 0
                 ? `${settings.storeName} ${activePromoPct}% Off Limited Time`
-                : `${settings.storeName} — Refer & Earn ₹${settings.referralRewardInr ?? 50}`}
+                : `${settings.storeName} — Refer & Earn ${formatMoney(settings.referralRewardInr ?? 50, currency)}`}
             </span>
             <span>•</span>
             <span>
-              {`Refer & Earn ₹${settings.referralRewardInr ?? 50} · Review Photo/Video +₹${settings.reviewMediaRewardInr ?? 10}`}
+              {`Refer & Earn ${formatMoney(settings.referralRewardInr ?? 50, currency)} · Review Photo/Video +${formatMoney(settings.reviewMediaRewardInr ?? 10, currency)}`}
             </span>
             <span>•</span>
           </div>
@@ -1148,15 +1350,37 @@ export default function App() {
         wishlistCount={wishlistIds.length}
         orderCount={orders.length}
         theme={theme}
+        currency={currency}
         currentUser={firebaseUser}
         isAdmin={isAdmin}
         authLoading={authLoading}
         alertsEnabled={alertsEnabled}
+        notifications={notificationsList}
+        hasUnreadNotification={
+          notificationsList.length > 0 && notificationsList[0].id !== lastSeenNotifId
+        }
         referralRewardInr={settings.referralRewardInr ?? 50}
         walletBalanceInr={wallet?.balanceInr || 0}
         onOpenReferral={() => setReferralOpen(true)}
         onToggleTheme={toggleTheme}
         onToggleAlerts={handleToggleAlerts}
+        onMarkNotificationsRead={() => {
+          const newestId = notificationsList[0]?.id;
+          if (!newestId) return;
+          setLastSeenNotifId(newestId);
+          try {
+            localStorage.setItem(LAST_SEEN_NOTIF_KEY, newestId);
+          } catch {
+            // ignore storage errors
+          }
+        }}
+        onViewNotificationProduct={(productId) => {
+          const found = catalog.find((p) => p.id === productId);
+          if (found) handleOpenProduct(found);
+        }}
+        onDismissNotification={(id) => {
+          setNotificationsList((prev) => prev.filter((item) => item.id !== id));
+        }}
         onNavigate={handleNavigate}
         onOpenBag={openBagDrawer}
         onOpenWishlist={() => setWishlistOpen(true)}
@@ -1193,7 +1417,14 @@ export default function App() {
             <select
               id="global-currency"
               value={currency}
-              onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
+              onChange={(e) => {
+                try {
+                  localStorage.setItem(COUNTRY_MANUAL_KEY, 'true');
+                } catch {
+                  // ignore storage errors
+                }
+                setCurrency(e.target.value as CurrencyCode);
+              }}
               className="h-8 cursor-pointer rounded-md border border-slate-300 bg-slate-50 px-2 text-xs font-semibold text-[#111827] focus:border-[#0284C7] focus:outline-none dark:border-white/15 dark:bg-[#161616] dark:text-white dark:focus:border-[#29B6F6]"
             >
               {SUPPORTED_CURRENCIES.map((cur) => (
@@ -1273,7 +1504,7 @@ export default function App() {
             appliedPromo={appliedPromo}
             onApplyPromo={setAppliedPromo}
             onClearPromo={() => setAppliedPromo('')}
-            onBackToStore={() => handleNavigate('store', 'collection')}
+            onBackToStore={() => handleNavigate('store')}
             onOrderComplete={handleOrderComplete}
             defaultName={firebaseUser?.displayName || ''}
             defaultEmail={firebaseUser?.email || ''}
@@ -1296,7 +1527,7 @@ export default function App() {
             )}
             onWalletUpdated={(nextWallet) => setWallet(nextWallet)}
             freeShippingLabel={`Worldwide shipping · Free ${country === 'IN' ? 'domestic' : 'worldwide'} shipping over ${formatMoney(country === 'IN' ? settings.freeShippingThresholdInr : settings.freeInternationalShippingThresholdInr, currency)}`}
-            onBack={() => handleNavigate('store', 'collection')}
+            onBack={() => handleNavigate('store')}
             onSelectProduct={handleOpenProduct}
             onAddToBag={addToBag}
             onBuyNow={(p, variant, qty) => handleBuyNow(p, variant, qty)}
@@ -1312,7 +1543,7 @@ export default function App() {
             highlightedOrderNumber={highlightedOrder}
             onBackToStore={() => {
               setHighlightedOrder(null);
-              handleNavigate('store', 'collection');
+              handleNavigate('store');
             }}
             onRefreshOrders={refreshOrders}
             onOrderUpdated={handleOrderUpdated}
@@ -1713,9 +1944,12 @@ export default function App() {
             setAuthPromptOpen(true);
             return;
           }
+          if (viewRef.current === 'store') {
+            storeScrollYRef.current = window.scrollY;
+          }
           setView('checkout');
           window.history.pushState({ view: 'checkout', productId: null }, '');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          window.scrollTo({ top: 0, behavior: 'auto' });
         }}
       />
 
@@ -1751,16 +1985,6 @@ export default function App() {
         onWalletUpdated={setWallet}
         onSignIn={handleGoogleSignIn}
         onClose={() => setReferralOpen(false)}
-      />
-
-      <UpdateMiniBanner
-        notification={latestNotification}
-        pageKey={`${view}-${selectedProduct?.id || ''}`}
-        onViewProduct={(productId) => {
-          const found = catalog.find((p) => p.id === productId);
-          if (found) handleOpenProduct(found);
-        }}
-        onDismiss={() => setLatestNotification(null)}
       />
 
       <OfflineIndicator />

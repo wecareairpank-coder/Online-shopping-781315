@@ -1,6 +1,8 @@
-import { Bell, BellOff, Gift, Heart, LogOut, Menu, Moon, ShieldCheck, ShoppingBag, Sun, X } from 'lucide-react';
+import { Bell, BellOff, Gift, Heart, LogOut, Menu, Moon, ShieldCheck, ShoppingBag, Sparkles, Sun, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { formatMoney } from '../catalog/pricing';
 import type { User } from '../lib/firebase';
+import type { CurrencyCode, StoreNotification } from '../types';
 
 export type AppView = 'store' | 'product' | 'checkout' | 'orders' | 'admin';
 
@@ -11,14 +13,20 @@ interface HeaderProps {
   wishlistCount: number;
   orderCount: number;
   theme: 'light' | 'dark';
+  currency?: CurrencyCode;
   currentUser: User | null;
   isAdmin: boolean;
   authLoading: boolean;
   alertsEnabled: boolean;
+  notifications?: StoreNotification[];
+  hasUnreadNotification?: boolean;
   referralRewardInr?: number;
   walletBalanceInr?: number;
   onToggleTheme: () => void;
   onToggleAlerts: () => void;
+  onMarkNotificationsRead?: () => void;
+  onViewNotificationProduct?: (productId: string) => void;
+  onDismissNotification?: (id: string) => void;
   onOpenReferral: () => void;
   onNavigate: (view: AppView, sectionId?: string) => void;
   onOpenBag: () => void;
@@ -57,14 +65,20 @@ export function Header({
   wishlistCount,
   orderCount,
   theme,
+  currency = 'INR',
   currentUser,
   isAdmin,
   authLoading,
   alertsEnabled,
+  notifications = [],
+  hasUnreadNotification = false,
   referralRewardInr = 50,
   walletBalanceInr = 0,
   onToggleTheme,
   onToggleAlerts,
+  onMarkNotificationsRead,
+  onViewNotificationProduct,
+  onDismissNotification,
   onOpenReferral,
   onNavigate,
   onOpenBag,
@@ -74,22 +88,30 @@ export function Header({
 }: HeaderProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const accountRef = useRef<HTMLDivElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setAvatarFailed(false);
   }, [currentUser?.photoURL]);
 
   useEffect(() => {
-    if (!accountOpen) return;
+    if (!accountOpen && !notifOpen) return;
     const handleOutside = (e: MouseEvent) => {
       if (accountRef.current && !accountRef.current.contains(e.target as Node)) {
         setAccountOpen(false);
       }
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
     };
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setAccountOpen(false);
+      if (e.key === 'Escape') {
+        setAccountOpen(false);
+        setNotifOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('keydown', handleKey);
@@ -97,11 +119,12 @@ export function Header({
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('keydown', handleKey);
     };
-  }, [accountOpen]);
+  }, [accountOpen, notifOpen]);
 
   const handleLink = (view: AppView, sectionId?: string) => {
     setMobileOpen(false);
     setAccountOpen(false);
+    setNotifOpen(false);
     onNavigate(view, sectionId);
   };
 
@@ -187,7 +210,7 @@ export function Header({
             className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap font-bold text-[#15803D] underline-offset-4 transition-colors hover:underline dark:text-emerald-400"
           >
             <Gift className="h-4 w-4" aria-hidden="true" />
-            <span>Refer ₹{referralRewardInr}</span>
+            <span>Refer {formatMoney(referralRewardInr, currency)}</span>
           </button>
           {isAdmin && (
             <button
@@ -265,7 +288,7 @@ export function Header({
                         <Gift className="h-4 w-4" aria-hidden="true" />
                         <span>Refer &amp; Earn</span>
                       </span>
-                      <span className="font-mono text-xs font-bold">₹{walletBalanceInr}</span>
+                      <span className="font-mono text-xs font-bold">{formatMoney(walletBalanceInr, currency)}</span>
                     </button>
                     {isAdmin && (
                       <button
@@ -306,23 +329,147 @@ export function Header({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onToggleAlerts}
-            aria-label={alertsEnabled ? 'Mute new product notifications' : 'Enable new product notifications'}
-            title={alertsEnabled ? 'New product alerts ON' : 'Enable new product alerts & sound'}
-            className={`relative inline-flex min-h-[38px] w-[38px] shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0284C7] ${
-              alertsEnabled
-                ? 'border-emerald-300 bg-emerald-50 text-[#1B9E00] dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300'
-                : 'border-slate-200 bg-slate-100 text-slate-600 hover:text-[#111827] dark:border-white/20 dark:bg-white/10 dark:text-neutral-300 dark:hover:text-white'
-            }`}
-          >
-            {alertsEnabled ? (
-              <Bell className="h-4 w-4" aria-hidden="true" />
-            ) : (
-              <BellOff className="h-4 w-4" aria-hidden="true" />
+          <div ref={notifRef} className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setAccountOpen(false);
+                setMobileOpen(false);
+                setNotifOpen((prev) => {
+                  const next = !prev;
+                  if (next) onMarkNotificationsRead?.();
+                  return next;
+                });
+              }}
+              aria-label="Open notifications"
+              aria-expanded={notifOpen}
+              title={
+                hasUnreadNotification
+                  ? 'New store update available!'
+                  : alertsEnabled
+                    ? 'Notifications (Alerts ON)'
+                    : 'Notifications (Alerts OFF)'
+              }
+              className={`relative inline-flex min-h-[38px] w-[38px] shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0284C7] ${
+                alertsEnabled
+                  ? 'border-emerald-300 bg-emerald-50 text-[#1B9E00] dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300'
+                  : 'border-slate-200 bg-slate-100 text-slate-600 hover:text-[#111827] dark:border-white/20 dark:bg-white/10 dark:text-neutral-300 dark:hover:text-white'
+              }`}
+            >
+              {alertsEnabled ? (
+                <Bell className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <BellOff className="h-4 w-4" aria-hidden="true" />
+              )}
+              {hasUnreadNotification && (
+                <span className="absolute -top-0.5 -right-0.5 flex h-2.5 w-2.5" aria-hidden="true">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#E51926] opacity-75" />
+                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#E51926] ring-2 ring-white dark:ring-black" />
+                </span>
+              )}
+            </button>
+
+            {notifOpen && (
+              <div
+                role="dialog"
+                aria-label="Store notifications"
+                className="fixed top-[68px] right-3 left-3 z-50 overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-200 sm:absolute sm:top-auto sm:right-0 sm:left-auto sm:mt-2 sm:w-80 dark:bg-[#141414] dark:ring-white/15"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-3.5 py-2.5 dark:border-white/10">
+                  <div className="flex items-center gap-1.5">
+                    <Bell className="h-4 w-4 text-[#1B9E00] dark:text-emerald-400" aria-hidden="true" />
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-[#111827] dark:text-white">
+                      Updates
+                    </span>
+                    {notifications.length > 0 && (
+                      <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-[#1B9E00] dark:bg-emerald-500/20 dark:text-emerald-300">
+                        {notifications.length}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onToggleAlerts}
+                    className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold transition-colors ${
+                      alertsEnabled
+                        ? 'bg-emerald-50 text-[#15803D] hover:bg-emerald-100 dark:bg-emerald-500/20 dark:text-emerald-300'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-white/10 dark:text-neutral-300'
+                    }`}
+                  >
+                    {alertsEnabled ? (
+                      <>
+                        <Bell className="h-3 w-3" aria-hidden="true" />
+                        <span>Sound ON</span>
+                      </>
+                    ) : (
+                      <>
+                        <BellOff className="h-3 w-3" aria-hidden="true" />
+                        <span>Muted</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {notifications.length === 0 ? (
+                  <div className="px-4 py-6 text-center text-xs text-slate-500 dark:text-neutral-400">
+                    No new updates right now.
+                  </div>
+                ) : (
+                  <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto dark:divide-white/10">
+                    {notifications.map((notif) => (
+                      <li key={notif.id} className="p-3 transition-colors hover:bg-slate-50 dark:hover:bg-white/5">
+                        <div className="flex items-start gap-2.5">
+                          {notif.imageUrl ? (
+                            <img
+                              src={notif.imageUrl}
+                              alt={notif.title}
+                              className="h-10 w-10 shrink-0 rounded-xl object-cover ring-1 ring-slate-200 dark:ring-white/10"
+                            />
+                          ) : (
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
+                              <Sparkles className="h-4 w-4" aria-hidden="true" />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-xs font-bold text-[#111827] dark:text-white">
+                                {notif.title}
+                              </p>
+                              {onDismissNotification && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDismissNotification(notif.id)}
+                                  aria-label="Dismiss notification"
+                                  className="shrink-0 cursor-pointer rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-[#111827] dark:hover:bg-white/15 dark:hover:text-white"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-[11px] leading-snug text-slate-600 dark:text-neutral-300">
+                              {notif.message}
+                            </p>
+                            {notif.targetProductId && onViewNotificationProduct && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setNotifOpen(false);
+                                  onViewNotificationProduct(notif.targetProductId!);
+                                }}
+                                className="mt-2 inline-flex cursor-pointer items-center rounded-full bg-[#1B9E00] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[#158000]"
+                              >
+                                View Product
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             )}
-          </button>
+          </div>
 
           <button
             type="button"
@@ -394,11 +541,11 @@ export function Header({
             >
               <span className="inline-flex items-center gap-2">
                 <Gift className="h-4 w-4" aria-hidden="true" />
-                <span>Refer &amp; Earn ₹{referralRewardInr}</span>
+                <span>Refer &amp; Earn {formatMoney(referralRewardInr, currency)}</span>
               </span>
               {walletBalanceInr > 0 && (
                 <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-700 dark:bg-black/40 dark:text-emerald-300">
-                  ₹{walletBalanceInr}
+                  {formatMoney(walletBalanceInr, currency)}
                 </span>
               )}
             </button>

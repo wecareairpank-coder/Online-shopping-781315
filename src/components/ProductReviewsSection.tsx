@@ -1,5 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
 import { Camera, Gift, Star, Trash2, Video, X } from 'lucide-react';
+import { formatMoney } from '../catalog/pricing';
 import { auth, isVerifiedAdminEmail } from '../lib/firebase';
 import {
   creditWallet,
@@ -7,12 +8,13 @@ import {
   fetchCloudReviews,
   submitCloudReview,
 } from '../lib/firestoreStore';
-import type { ProductReview, ProductStats, WalletRecord } from '../types';
+import type { CurrencyCode, ProductReview, ProductStats, WalletRecord } from '../types';
 
 interface ProductReviewsSectionProps {
   productId: string;
   productStats?: ProductStats;
   localReviews: ProductReview[];
+  currency?: CurrencyCode;
   reviewMediaRewardInr?: number;
   hasOrderedProduct?: boolean;
   onWalletUpdated?: (wallet: WalletRecord) => void;
@@ -70,6 +72,7 @@ export function ProductReviewsSection({
   productId,
   productStats,
   localReviews,
+  currency = 'INR',
   reviewMediaRewardInr = 10,
   hasOrderedProduct = false,
   onWalletUpdated,
@@ -239,16 +242,16 @@ export function ProductReviewsSection({
       }
       setFeedback({
         type: 'ok',
-        text: `Review posted! ₹${rewardInr} reward added to your wallet!`,
+        text: `Review posted! ${formatMoney(rewardInr, currency)} reward added to your wallet!`,
       });
     } else if (synced) {
       setFeedback({
         type: 'ok',
         text:
           mediaUrl && !hasOrderedProduct
-            ? 'Review with media posted! (Earn ₹' + rewardInr + ' on products you ordered.)'
+            ? `Review with media posted! (Earn ${formatMoney(rewardInr, currency)} on products you ordered.)`
             : !mediaUrl && hasOrderedProduct && rewardInr > 0 && !alreadyEarnedForProduct
-              ? `Review posted! Attach a photo/video next time to earn ₹${rewardInr}.`
+              ? `Review posted! Attach a photo/video next time to earn ${formatMoney(rewardInr, currency)}.`
               : 'Review posted and saved online!',
       });
     } else {
@@ -347,13 +350,13 @@ export function ProductReviewsSection({
               {rewardInr > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
                   <Gift className="h-3 w-3" aria-hidden="true" />
-                  Photo/Video = +₹{rewardInr}
+                  Photo/Video = +{formatMoney(rewardInr, currency)}
                 </span>
               )}
             </div>
             {rewardInr > 0 && (
               <p className="mt-1 text-[11px] text-slate-500 dark:text-neutral-400">
-                Order this product, rate it &amp; upload a photo or video to earn ₹{rewardInr} in your wallet!
+                Order this product, rate it &amp; upload a photo or video to earn {formatMoney(rewardInr, currency)} in your wallet!
               </p>
             )}
 
@@ -492,7 +495,7 @@ export function ProductReviewsSection({
               disabled={submitting}
               className="mt-3 inline-flex min-h-[38px] w-full cursor-pointer items-center justify-center rounded-full bg-[#1B9E00] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#158000] disabled:opacity-60"
             >
-              {submitting ? 'Posting...' : mediaUrl && rewardInr > 0 && hasOrderedProduct ? `Submit & Claim ₹${rewardInr}` : 'Submit Review'}
+              {submitting ? 'Posting...' : mediaUrl && rewardInr > 0 && hasOrderedProduct ? `Submit & Claim ${formatMoney(rewardInr, currency)}` : 'Submit Review'}
             </button>
           </form>
         </div>

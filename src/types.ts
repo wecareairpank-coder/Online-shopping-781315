@@ -16,7 +16,13 @@ export type ProductCategory =
   | 'Other';
 export type RazorpayMethod = 'UPI' | 'Card' | 'Net Banking' | 'Wallet';
 export type PaymentMethod = RazorpayMethod | 'COD';
-export type CurrencyCode = 'INR' | 'USD' | 'EUR' | 'GBP' | 'AED' | 'BDT' | 'CAD' | 'AUD' | 'SGD' | 'SAR';
+export type CurrencyCode =
+  | 'AED' | 'AFN' | 'ARS' | 'AUD' | 'BDT' | 'BHD' | 'BRL' | 'BTN' | 'CAD' | 'CHF'
+  | 'CNY' | 'DKK' | 'DZD' | 'EGP' | 'EUR' | 'GBP' | 'GHS' | 'HKD' | 'IDR' | 'ILS'
+  | 'INR' | 'IQD' | 'JOD' | 'JPY' | 'KES' | 'KRW' | 'KWD' | 'LKR' | 'MAD' | 'MVR'
+  | 'MXN' | 'MYR' | 'NGN' | 'NOK' | 'NPR' | 'NZD' | 'OMR' | 'PHP' | 'PKR' | 'PLN'
+  | 'QAR' | 'RUB' | 'SAR' | 'SEK' | 'SGD' | 'THB' | 'TRY' | 'TWD' | 'UAH' | 'USD'
+  | 'VND' | 'ZAR';
 
 export interface Product {
   id: string;

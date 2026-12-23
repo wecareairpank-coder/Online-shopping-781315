@@ -1023,6 +1023,11 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       const hydrated = hydrateProductImages(nextList);
       if (isVerifiedAdminEmail(auth.currentUser)) {
         void deleteCloudProduct(product.id);
+        void broadcastStoreNotification({
+          type: 'product_update',
+          title: 'Catalog Updated',
+          message: `${product.name} is no longer available. Check out our latest products!`,
+        });
       }
       setProducts(hydrated);
       onCatalogUpdated(hydrated, settings);
@@ -1042,6 +1047,11 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       const hydrated = hydrateProductImages(data.products);
       if (isVerifiedAdminEmail(auth.currentUser)) {
         void deleteCloudProduct(product.id);
+        void broadcastStoreNotification({
+          type: 'product_update',
+          title: 'Catalog Updated',
+          message: `${product.name} is no longer available. Check out our latest products!`,
+        });
       }
       setProducts(hydrated);
       onCatalogUpdated(hydrated, settings);
