@@ -787,7 +787,7 @@ export default function App() {
       refreshLatestStoreData();
       const doneTimer = window.setTimeout(() => {
         if (active) setIsRefreshingPage(false);
-      }, 450);
+      }, 180);
       const onVisibilityChange = () => {
         if (document.visibilityState === 'visible') {
           refreshLatestStoreData();
@@ -1818,12 +1818,17 @@ export default function App() {
       <main className="relative flex-1">
         {isRefreshingPage && (
           <div
+            key={`bar-${view}-${view === 'product' ? selectedProduct?.id ?? '' : ''}`}
             aria-hidden="true"
-            className="pointer-events-none sticky top-16 z-30 h-0.5 w-full overflow-hidden bg-emerald-100/60 dark:bg-emerald-900/30"
+            className="pointer-events-none fixed top-0 right-0 left-0 z-[100] h-[2px] overflow-hidden print:hidden"
           >
-            <div className="page-refresh-bar h-full w-1/3 rounded-full bg-[#1B9E00] dark:bg-emerald-400" />
+            <div className="page-refresh-bar h-full w-full bg-gradient-to-r from-[#0284C7] via-[#29B6F6] to-[#1B9E00] opacity-85" />
           </div>
         )}
+        <div
+          key={`${view}-${view === 'product' ? selectedProduct?.id ?? '' : ''}`}
+          className="page-smooth-enter"
+        >
         {view === 'admin' ? (
           isAdmin ? (
             <AdminPanel
@@ -2278,6 +2283,7 @@ export default function App() {
             </section>
           </>
         )}
+        </div>
       </main>
 
       <footer className="border-t border-slate-200 bg-white text-slate-600 print:hidden dark:border-white/10 dark:bg-[#0A0A0A] dark:text-neutral-400">
