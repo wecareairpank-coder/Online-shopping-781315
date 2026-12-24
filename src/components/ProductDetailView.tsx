@@ -2,10 +2,12 @@ import { TouchEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
   ExternalLink,
+  FileText,
   Heart,
   Maximize2,
   MessageCircle,
@@ -132,6 +134,7 @@ export function ProductDetailView({
   const [videoError, setVideoError] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [resellOpen, setResellOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [marginDraft, setMarginDraft] = useState('');
   const [resellCopied, setResellCopied] = useState(false);
   const touchStartX = useRef<number | null>(null);
@@ -147,6 +150,7 @@ export function ProductDetailView({
     setVideoError(false);
     setLightboxOpen(false);
     setResellOpen(false);
+    setDetailsOpen(false);
     setMarginDraft('');
     // Reset only when switching to a different product, not on silent background refreshes
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -663,7 +667,32 @@ export function ProductDetailView({
             )}
           </div>
 
-          <p className="mt-4 text-sm leading-relaxed text-slate-600 dark:text-neutral-300">{product.description}</p>
+          {product.description && (
+            <div className="mt-4">
+              <button
+                type="button"
+                onClick={() => setDetailsOpen((prev) => !prev)}
+                aria-expanded={detailsOpen}
+                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-left text-sm font-bold text-[#111827] transition-colors hover:bg-slate-100 dark:border-white/15 dark:bg-[#1A1A1A] dark:text-white dark:hover:bg-[#242424]"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-[#0284C7] dark:text-[#29B6F6]" aria-hidden="true" />
+                  <span>Details</span>
+                </span>
+                <ChevronDown
+                  className={`h-4 w-4 text-slate-500 transition-transform duration-200 dark:text-neutral-400 ${
+                    detailsOpen ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+              {detailsOpen && (
+                <div className="mt-2 rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm leading-relaxed whitespace-pre-line text-slate-600 dark:border-white/12 dark:bg-[#151515] dark:text-neutral-300">
+                  {product.description}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Size Selector (Shoes / Chappal & Fashion & Dress only — never Electronics) */}
           {availableSizes.length > 0 && (

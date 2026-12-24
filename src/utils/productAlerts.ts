@@ -71,6 +71,36 @@ export function playNotificationChime(): void {
   }
 }
 
+/** Play an upbeat, pleasant ascending chime when an order is placed successfully. */
+export function playOrderSuccessSound(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const notes = [
+      { freq: 523.25, start: 0, dur: 0.22, peak: 0.16, type: 'sine' as OscillatorType },
+      { freq: 659.25, start: 0.09, dur: 0.24, peak: 0.18, type: 'sine' as OscillatorType },
+      { freq: 783.99, start: 0.18, dur: 0.28, peak: 0.2, type: 'triangle' as OscillatorType },
+      { freq: 1046.5, start: 0.28, dur: 0.5, peak: 0.22, type: 'triangle' as OscillatorType },
+    ];
+    for (const note of notes) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = note.type;
+      osc.frequency.setValueAtTime(note.freq, now + note.start);
+      gain.gain.setValueAtTime(0.0001, now + note.start);
+      gain.gain.exponentialRampToValueAtTime(note.peak, now + note.start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + note.start + note.dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + note.start);
+      osc.stop(now + note.start + note.dur + 0.04);
+    }
+  } catch {
+    // Ignore autoplay or audio hardware errors silently
+  }
+}
+
 export async function requestProductAlertPermission(): Promise<NotificationPermission | 'unsupported'> {
   unlockNotificationAudio();
   if (!isNotificationSupported()) return 'unsupported';

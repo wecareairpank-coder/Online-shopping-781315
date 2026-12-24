@@ -82,6 +82,7 @@ import { buildProductShareUrl } from './utils/orderHelpers';
 import {
   getNotificationPermission,
   playNotificationChime,
+  playOrderSuccessSound,
   requestProductAlertPermission,
   showNewProductNotification,
   showStoreNotification,
@@ -138,6 +139,8 @@ export default function App() {
   const [catalog, setCatalog] = useState<Product[]>(PRODUCTS);
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
   const [cart, setCart] = useState<CartItem[]>(() => readStorage<CartItem[]>(CART_STORAGE_KEY, []));
+  const [buyNowItems, setBuyNowItems] = useState<CartItem[] | null>(null);
+  const activeCheckoutItems = buyNowItems ?? cart;
   const [orders, setOrders] = useState<OrderRecord[]>(() =>
     readStorage<OrderRecord[]>(ORDERS_STORAGE_KEY, [])
   );
@@ -832,7 +835,7 @@ export default function App() {
     }
   }, [catalog]);
 
-  // Check if COD is turned off for the signed-in reseller or any reseller item in cart
+  // Check if COD is turned off for the signed-in reseller or any reseller item in active checkout
   useEffect(() => {
     let active = true;
     const selfCodOff = Boolean(userProfile?.resellerBlocked);
@@ -844,7 +847,7 @@ export default function App() {
       };
     }
     const resellerIds = Array.from(
-      new Set(cart.map((i) => i.resellerId).filter((id): id is string => Boolean(id)))
+      new Set(activeCheckoutItems.map((i) => i.resellerId).filter((id): id is string => Boolean(id)))
     );
     if (resellerIds.length === 0) {
       setCartResellerCodDisabled(false);
@@ -862,7 +865,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [cart, userProfile?.resellerBlocked]);
+  }, [activeCheckoutItems, userProfile?.resellerBlocked]);
 
   // Keep verified customer online presence heartbeat updated (every 2 minutes while tab visible)
   useEffect(() => {
@@ -1206,6 +1209,9 @@ export default function App() {
       window.scrollTo(0, 0);
       return;
     }
+    if (nextView !== 'checkout' && prevView === 'checkout') {
+      setBuyNowItems(null);
+    }
     pushViewState(nextView, null);
     pendingScrollRestoreRef.current = sectionId ? null : 0;
     setView(nextView);
@@ -1322,29 +1328,15 @@ export default function App() {
             resellerMarginInr: Math.min(50000, Math.round(resellerMeta.resellerMarginInr)),
           }
         : null;
-    setCart((prev) => {
-      const idx = prev.findIndex((i) => i.productId === product.id && i.variant === chosenVariant);
-      if (idx >= 0) {
-        return prev.map((item, i) =>
-          i === idx
-            ? {
-                ...item,
-                quantity: Math.min(maxAllowed, item.quantity + quantity),
-                ...(cleanReseller || {}),
-              }
-            : item
-        );
-      }
-      return [
-        ...prev,
-        {
-          productId: product.id,
-          variant: chosenVariant,
-          quantity: Math.min(maxAllowed, quantity),
-          ...(cleanReseller || {}),
-        },
-      ];
-    });
+    unlockNotificationAudio();
+    setBuyNowItems([
+      {
+        productId: product.id,
+        variant: chosenVariant,
+        quantity: Math.min(maxAllowed, quantity),
+        ...(cleanReseller || {}),
+      },
+    ]);
     pushViewState('checkout', null);
     pendingScrollRestoreRef.current = 0;
     setView('checkout');
@@ -1447,7 +1439,7 @@ export default function App() {
     }
     if (auth.currentUser) {
       void markReferralProcessingOnOrder(orderWithUser.orderNumber);
-      const resellerEntries = cart
+      const resellerEntries = activeCheckoutItems
         .filter((ci) => ci.resellerId && (ci.resellerMarginInr || 0) > 0)
         .map((ci) => {
           const prod = catalog.find((p) => p.id === ci.productId);
@@ -1474,11 +1466,16 @@ export default function App() {
         });
       }
     }
+    playOrderSuccessSound();
     resellerLinkCheckRef.current++;
     setIncomingReseller(null);
     setIncomingResellerCodOff(false);
     setIncomingResellerCodChecking(false);
-    setCart([]);
+    if (buyNowItems) {
+      setBuyNowItems(null);
+    } else {
+      setCart([]);
+    }
     setHighlightedOrder(orderWithUser.orderNumber);
     pushViewState('orders', null);
     pendingScrollRestoreRef.current = 0;
@@ -1547,6 +1544,7 @@ export default function App() {
         if (action?.type === 'buyNow') {
           completeBuyNow(action.product, action.variant, action.quantity, action.resellerMeta);
         } else if (action?.type === 'checkout') {
+          setBuyNowItems(null);
           pushViewState('checkout', null);
           pendingScrollRestoreRef.current = 0;
           setView('checkout');
@@ -1778,7 +1776,7 @@ export default function App() {
           )
         ) : view === 'checkout' ? (
           <CheckoutView
-            items={cart}
+            items={activeCheckoutItems}
             catalog={catalog}
             settings={settings}
             currency={currency}
@@ -2234,6 +2232,7 @@ export default function App() {
         onRemoveItem={handleRemoveItem}
         onProceedToCheckout={() => {
           closeBagDrawer(true);
+          setBuyNowItems(null);
           if (!firebaseUser) {
             setPendingAction({ type: 'checkout' });
             setAuthPromptOpen(true);

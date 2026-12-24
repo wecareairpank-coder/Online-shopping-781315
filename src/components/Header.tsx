@@ -1,4 +1,4 @@
-import { Bell, BellOff, Heart, LogOut, Menu, Moon, ShieldCheck, ShoppingBag, Sparkles, Sun, User as UserIcon, Wallet, X } from 'lucide-react';
+import { Bell, BellOff, Heart, LogOut, Menu, Moon, ShieldCheck, ShoppingCart, Sparkles, Sun, User as UserIcon, Wallet, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { formatMoney } from '../catalog/pricing';
 import type { User } from '../lib/firebase';
@@ -515,10 +515,10 @@ export function Header({
           <button
             type="button"
             onClick={onOpenBag}
-            aria-label={`Open shopping bag (${cartCount} items)`}
+            aria-label={`Open shopping cart (${cartCount} items)`}
             className="relative inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-bold text-[#111827] transition-colors hover:bg-[#111827] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0284C7] dark:border-white/20 dark:bg-white/10 dark:text-white dark:hover:bg-white dark:hover:text-black dark:focus-visible:outline-[#29B6F6]"
           >
-            <ShoppingBag className="h-4 w-4" aria-hidden="true" />
+            <ShoppingCart className="h-4 w-4" aria-hidden="true" />
             <span className="tabular-nums">{cartCount}</span>
           </button>
         </div>
