@@ -128,7 +128,7 @@ export function ProductDetailView({
   const [selectedSize, setSelectedSize] = useState(availableSizes[0] || '');
   const [quantity, setQuantity] = useState(1);
   const [activeImgIdx, setActiveImgIdx] = useState(0);
-  const [showAllPhotos, setShowAllPhotos] = useState(false);
+  const [showAllPhotos, setShowAllPhotos] = useState(true);
   const [imgFailed, setImgFailed] = useState(false);
   const [showingVideo, setShowingVideo] = useState(false);
   const [videoError, setVideoError] = useState(false);
@@ -154,7 +154,7 @@ export function ProductDetailView({
     setSelectedSize(availableSizes[0] || '');
     setQuantity(1);
     setActiveImgIdx(0);
-    setShowAllPhotos(false);
+    setShowAllPhotos(true);
     setImgFailed(false);
     setShowingVideo(false);
     setVideoError(false);
@@ -239,16 +239,19 @@ export function ProductDetailView({
   }, [activeImage]);
 
   const handleSelectColor = (variant: string) => {
-    if (variant === activeVariant && !showAllPhotos && !showingVideo) return;
+    const nextIndices = getVariantImageIndices(product, variant);
+    const targetAllIdx = nextIndices.length > 0 && fullGallery[nextIndices[0]] ? nextIndices[0] : 0;
+    if (variant === activeVariant && !showingVideo && (!showAllPhotos || safeIdx === targetAllIdx)) {
+      return;
+    }
     if (colorSwitchTimerRef.current !== null) {
       window.clearTimeout(colorSwitchTimerRef.current);
     }
     setColorSwitching(true);
     setSelectedVariant(variant);
-    setShowAllPhotos(false);
     setShowingVideo(false);
     setImgFailed(false);
-    setActiveImgIdx(0);
+    setActiveImgIdx(showAllPhotos ? targetAllIdx : 0);
     colorSwitchTimerRef.current = window.setTimeout(() => {
       setColorSwitching(false);
       colorSwitchTimerRef.current = null;
@@ -577,7 +580,7 @@ export function ProductDetailView({
               </div>
               <div className="flex items-start gap-2.5 overflow-x-auto pb-1">
                 {product.variants.map((variant) => {
-                  const active = variant === activeVariant && !showAllPhotos;
+                  const active = variant === activeVariant;
                   const swatchHex = getColorHex(variant);
                   const indices = getVariantImageIndices(product, variant);
                   const thumb = indices.length > 0 ? fullGallery[indices[0]] : undefined;
