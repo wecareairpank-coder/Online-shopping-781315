@@ -676,8 +676,16 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/orders/$(incoming().orderNumber)) &&
         get(/databases/$(database)/documents/orders/$(incoming().orderNumber)).data.userId == request.auth.uid &&
         (
-          !exists(/databases/$(database)/documents/resellerBlocks/$(incoming().resellerId)) ||
-          get(/databases/$(database)/documents/resellerBlocks/$(incoming().resellerId)).data.blocked != true
+          (
+            (!exists(/databases/$(database)/documents/resellerBlocks/$(incoming().resellerId)) ||
+              get(/databases/$(database)/documents/resellerBlocks/$(incoming().resellerId)).data.blocked != true) &&
+            (!exists(/databases/$(database)/documents/resellerBlocks/$(request.auth.uid)) ||
+              get(/databases/$(database)/documents/resellerBlocks/$(request.auth.uid)).data.blocked != true)
+          ) ||
+          (
+            get(/databases/$(database)/documents/orders/$(incoming().orderNumber)).data.paymentMethod != 'COD' &&
+            get(/databases/$(database)/documents/orders/$(incoming().orderNumber)).data.paymentStatus != 'COD Pending'
+          )
         );
       allow update: if isValidId(resellerOrderId) && isAdmin() &&
         isValidResellerOrder(incoming()) &&

@@ -1,6 +1,6 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Ban,
+  Banknote,
   Bell,
   Check,
   Cloud,
@@ -3609,7 +3609,7 @@ export function AdminPanel({
         const resellerList = Array.from(resellerMap.values()).sort(
           (a, b) => b.ordersCount - a.ordersCount || Number(a.blocked) - Number(b.blocked)
         );
-        const activeResellersCount = resellerList.filter((r) => !r.blocked).length;
+        const activeResellersCount = resellerList.length;
 
         const q = customerSearch.trim().toLowerCase();
         const filteredCustomers = userProfiles.filter((p) => {
@@ -3636,7 +3636,7 @@ export function AdminPanel({
               [targetUserId]: {
                 resellerId: targetUserId,
                 blocked: nextBlocked,
-                reason: nextBlocked ? 'Disabled by store admin' : undefined,
+                reason: nextBlocked ? 'COD turned off by store admin' : undefined,
                 updatedAt: nowIso,
               },
             }));
@@ -3650,13 +3650,13 @@ export function AdminPanel({
             setNotice({
               type: 'ok',
               text: nextBlocked
-                ? `Reselling stopped for ${label}.`
-                : `Reselling re-enabled for ${label}.`,
+                ? `Cash on Delivery turned OFF for ${label}.`
+                : `Cash on Delivery turned ON for ${label}.`,
             });
           } else {
             setNotice({
               type: 'error',
-              text: 'Could not update reseller status. Please try again.',
+              text: 'Could not update COD status. Please try again.',
             });
           }
         };
@@ -3700,7 +3700,7 @@ export function AdminPanel({
                   {activeResellersCount}
                 </p>
                 <p className="mt-0.5 text-[11px] text-slate-500 dark:text-neutral-400">
-                  {resellerList.filter((r) => r.blocked).length} blocked
+                  {resellerList.filter((r) => r.blocked).length} COD off
                 </p>
               </div>
 
@@ -3752,7 +3752,7 @@ export function AdminPanel({
 
               {resellerList.length === 0 ? (
                 <p className="mt-4 rounded-lg bg-slate-50 px-4 py-6 text-center text-xs text-slate-500 dark:bg-[#1A1A1A] dark:text-neutral-400">
-                  No resellers have placed margin orders yet. You can also block any customer from reselling in the list below.
+                  No resellers have placed margin orders yet. You can also turn Cash on Delivery (COD) off for any customer in the list below.
                 </p>
               ) : (
                 <div className="mt-4 space-y-2.5">
@@ -3767,11 +3767,11 @@ export function AdminPanel({
                           <span
                             className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                               r.blocked
-                                ? 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
                                 : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
                             }`}
                           >
-                            {r.blocked ? 'Reselling Blocked' : 'Active Reseller'}
+                            {r.blocked ? 'COD OFF' : 'COD ON'}
                           </span>
                         </div>
                         <p className="truncate text-[11px] text-slate-500 dark:text-neutral-400">
@@ -3795,11 +3795,11 @@ export function AdminPanel({
                         className={`inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-white transition-colors disabled:opacity-60 ${
                           r.blocked
                             ? 'bg-[#1B9E00] hover:bg-[#158000]'
-                            : 'bg-red-600 hover:bg-red-700'
+                            : 'bg-amber-600 hover:bg-amber-700'
                         }`}
                       >
-                        <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{r.blocked ? 'Allow Reselling' : 'Block Reselling'}</span>
+                        <Banknote className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{r.blocked ? 'Turn COD ON' : 'Turn COD OFF'}</span>
                       </button>
                     </div>
                   ))}
@@ -3891,8 +3891,8 @@ export function AdminPanel({
                                 </span>
                               )}
                               {blocked && (
-                                <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700 dark:bg-red-500/20 dark:text-red-300">
-                                  Resell Blocked
+                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                                  COD OFF
                                 </span>
                               )}
                             </div>
@@ -3917,11 +3917,11 @@ export function AdminPanel({
                           className={`inline-flex min-h-[32px] shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors disabled:opacity-60 ${
                             blocked
                               ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-300'
-                              : 'bg-red-50 text-red-700 ring-1 ring-red-200 hover:bg-red-100 dark:bg-red-500/15 dark:text-red-300 dark:ring-red-500/30'
+                              : 'bg-amber-50 text-amber-800 ring-1 ring-amber-300 hover:bg-amber-100 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30'
                           }`}
                         >
-                          <Ban className="h-3 w-3" aria-hidden="true" />
-                          <span>{blocked ? 'Allow Resell' : 'Block Resell'}</span>
+                          <Banknote className="h-3 w-3" aria-hidden="true" />
+                          <span>{blocked ? 'COD ON' : 'COD OFF'}</span>
                         </button>
                       </div>
                     );

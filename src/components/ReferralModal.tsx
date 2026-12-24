@@ -594,11 +594,11 @@ export function ReferralModal({
       role="dialog"
       aria-modal="true"
       aria-label="Your Profile and Earning"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/65 p-2 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-[2px] sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[94vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl ring-1 ring-slate-200 sm:rounded-2xl dark:bg-[#111111] dark:ring-white/15"
+        className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-200 dark:bg-[#111111] dark:ring-white/15"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Profile Header */}

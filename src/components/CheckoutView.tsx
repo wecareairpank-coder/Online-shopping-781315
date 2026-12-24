@@ -57,6 +57,7 @@ interface CheckoutViewProps {
   defaultName?: string;
   defaultEmail?: string;
   walletBalanceInr?: number;
+  resellerCodDisabled?: boolean;
 }
 
 const INDIAN_STATES = [
@@ -100,6 +101,7 @@ export function CheckoutView({
   defaultName = '',
   defaultEmail = '',
   walletBalanceInr = 0,
+  resellerCodDisabled = false,
 }: CheckoutViewProps) {
   const activeMethods = PAYMENT_METHOD_META.filter((m) =>
     settings.enabledPaymentMethods.includes(m.id)
@@ -158,12 +160,14 @@ export function CheckoutView({
     }
   }, [availableMethods, selectedMethod]);
 
-  const codAvailableForCurrentCart = isCartCodEligible(
-    items.filter((i) => Boolean(getProductById(catalog, i.productId))),
-    catalog,
-    settings.codEnabled,
-    customer.country
-  );
+  const codAvailableForCurrentCart =
+    !resellerCodDisabled &&
+    isCartCodEligible(
+      items.filter((i) => Boolean(getProductById(catalog, i.productId))),
+      catalog,
+      settings.codEnabled,
+      customer.country
+    );
 
   useEffect(() => {
     if (!codAvailableForCurrentCart && selectedMethod === 'COD') {
@@ -203,7 +207,9 @@ export function CheckoutView({
   const activeCountryMeta = getCountryByCode(customer.country);
   const isIndia = activeCountryMeta.code === 'IN';
   const baseTotals = computeOrderTotals(validItems, catalog, settings, appliedPromo, customer.country, false);
-  const codAllowed = isCartCodEligible(validItems, catalog, settings.codEnabled, customer.country);
+  const codAllowed =
+    !resellerCodDisabled &&
+    isCartCodEligible(validItems, catalog, settings.codEnabled, customer.country);
   const isCod = selectedMethod === 'COD' && codAllowed;
   const totals = isCod
     ? computeOrderTotals(validItems, catalog, settings, '', customer.country, true)
@@ -871,7 +877,11 @@ export function CheckoutView({
                 <>
                   <strong className="font-semibold text-[#111827] dark:text-white">Prepaid Razorpay checkout.</strong>{' '}
                   {!codAllowed && settings.codEnabled && !baseTotals.allDigital && (
-                    <span>Cash on Delivery is unavailable for international orders/products. </span>
+                    <span>
+                      {resellerCodDisabled
+                        ? 'Cash on Delivery is turned off for this reseller order — please complete payment online via Razorpay. '
+                        : 'Cash on Delivery is unavailable for international orders/products. '}
+                    </span>
                   )}
                   Use promo code <strong className="font-mono text-[#0284C7] dark:text-[#29B6F6]">{settings.promoCode}</strong> for {settings.promoDiscountPercent}% off.
                   {config.mode === 'preview' && (

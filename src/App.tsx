@@ -171,6 +171,11 @@ export default function App() {
   const [filterOpen, setFilterOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [incomingReseller, setIncomingReseller] = useState<ResellerContext | null>(null);
+  const [incomingResellerCodOff, setIncomingResellerCodOff] = useState(false);
+  const [incomingResellerCodChecking, setIncomingResellerCodChecking] = useState(false);
+  const [cartResellerCodDisabled, setCartResellerCodDisabled] = useState(false);
+  const [cartResellerCodChecking, setCartResellerCodChecking] = useState(false);
+  const resellerLinkCheckRef = useRef(0);
   const [activeCategory, setActiveCategory] = useState<ProductCategory>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc'>('featured');
@@ -807,15 +812,19 @@ export default function App() {
           resellerName,
         };
         setIncomingReseller(candidate);
-        void isResellerBlocked(resellerUid).then((blocked) => {
-          if (blocked) {
-            setIncomingReseller((curr) =>
-              curr && curr.resellerId === resellerUid ? null : curr
-            );
-          }
+        setIncomingResellerCodOff(false);
+        setIncomingResellerCodChecking(true);
+        const reqId = ++resellerLinkCheckRef.current;
+        void isResellerBlocked(resellerUid).then((codOff) => {
+          if (resellerLinkCheckRef.current !== reqId) return;
+          setIncomingResellerCodOff(Boolean(codOff));
+          setIncomingResellerCodChecking(false);
         });
       } else {
+        resellerLinkCheckRef.current++;
         setIncomingReseller(null);
+        setIncomingResellerCodOff(false);
+        setIncomingResellerCodChecking(false);
       }
       setSelectedProduct(found);
       setView('product');
@@ -823,6 +832,38 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, [catalog]);
+
+  // Check if COD is turned off for the signed-in reseller or any reseller item in cart
+  useEffect(() => {
+    let active = true;
+    const selfCodOff = Boolean(userProfile?.resellerBlocked);
+    if (selfCodOff) {
+      setCartResellerCodDisabled(true);
+      setCartResellerCodChecking(false);
+      return () => {
+        active = false;
+      };
+    }
+    const resellerIds = Array.from(
+      new Set(cart.map((i) => i.resellerId).filter((id): id is string => Boolean(id)))
+    );
+    if (resellerIds.length === 0) {
+      setCartResellerCodDisabled(false);
+      setCartResellerCodChecking(false);
+      return () => {
+        active = false;
+      };
+    }
+    setCartResellerCodChecking(true);
+    void Promise.all(resellerIds.map((rid) => isResellerBlocked(rid))).then((flags) => {
+      if (!active) return;
+      setCartResellerCodDisabled(flags.some(Boolean));
+      setCartResellerCodChecking(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [cart, userProfile?.resellerBlocked]);
 
   // Keep verified customer online presence heartbeat updated (every 2 minutes while tab visible)
   useEffect(() => {
@@ -1250,7 +1291,10 @@ export default function App() {
   };
 
   const handleOpenProduct = (product: Product) => {
+    resellerLinkCheckRef.current++;
     setIncomingReseller(null);
+    setIncomingResellerCodOff(false);
+    setIncomingResellerCodChecking(false);
     pushViewState('product', product.id);
     pendingScrollRestoreRef.current = 0;
     setSelectedProduct(product);
@@ -1431,7 +1475,10 @@ export default function App() {
         });
       }
     }
+    resellerLinkCheckRef.current++;
     setIncomingReseller(null);
+    setIncomingResellerCodOff(false);
+    setIncomingResellerCodChecking(false);
     setCart([]);
     setHighlightedOrder(orderWithUser.orderNumber);
     pushViewState('orders', null);
@@ -1746,6 +1793,7 @@ export default function App() {
             defaultName={firebaseUser?.displayName || ''}
             defaultEmail={firebaseUser?.email || ''}
             walletBalanceInr={wallet?.balanceInr || 0}
+            resellerCodDisabled={cartResellerCodDisabled || cartResellerCodChecking}
           />
         ) : view === 'product' && selectedProduct ? (
           <ProductDetailView
@@ -1754,7 +1802,14 @@ export default function App() {
             storeName={settings.storeName}
             currency={currency}
             countryCode={country}
-            codEnabled={settings.codEnabled && isProductCodEligible(selectedProduct, country)}
+            codEnabled={
+              settings.codEnabled &&
+              isProductCodEligible(selectedProduct, country) &&
+              !(
+                Boolean(userProfile?.resellerBlocked) ||
+                (Boolean(incomingReseller) && (incomingResellerCodOff || incomingResellerCodChecking))
+              )
+            }
             wishlistIds={wishlistIds}
             likedIds={likedIds}
             productStatsMap={productStatsMap}

@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDocs,
   limit,
@@ -1240,10 +1241,11 @@ export async function createResellerOrdersForOrder(
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
     const resellerId = sanitizeDocId(e.resellerId);
-    const marginPerUnit = Math.min(50000, Math.max(1, Math.round(e.marginPerUnitInr)));
     const qty = Math.min(50, Math.max(1, Math.floor(e.quantity)));
-    const totalMargin = Math.min(100000, marginPerUnit * qty);
-    if (!resellerId || totalMargin < 1) continue;
+    const rawMarginPerUnit = Math.min(50000, Math.max(1, Math.round(e.marginPerUnitInr)));
+    const marginPerUnit = Math.min(rawMarginPerUnit, Math.floor(100000 / qty));
+    const totalMargin = marginPerUnit * qty;
+    if (!resellerId || marginPerUnit < 1 || totalMargin < 1) continue;
     const id = sanitizeDocId(`rs-${cleanOrderNum}-${i}-${Math.random().toString(36).slice(2, 6)}`);
     const record: ResellerOrderRecord = {
       id,
@@ -1755,19 +1757,19 @@ export async function setResellerBlockedStatus(
       stripUndefined({
         resellerId: cleanId,
         blocked,
-        reason: blocked ? cleanReason || 'Disabled by store admin' : undefined,
+        reason: blocked ? cleanReason || 'COD turned off by store admin' : undefined,
         updatedAt: nowIso,
       })
     );
     batch.set(
       doc(db, 'userProfiles', cleanId),
-      stripUndefined({
+      {
         userId: cleanId,
         resellerBlocked: blocked,
-        resellerBlockedAt: blocked ? nowIso : undefined,
-        resellerBlockReason: blocked ? cleanReason || 'Disabled by store admin' : undefined,
+        resellerBlockedAt: blocked ? nowIso : deleteField(),
+        resellerBlockReason: blocked ? cleanReason || 'COD turned off by store admin' : deleteField(),
         updatedAt: nowIso,
-      }),
+      },
       { merge: true }
     );
     await batch.commit();
