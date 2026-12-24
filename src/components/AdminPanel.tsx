@@ -23,6 +23,7 @@ import {
   Send,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   TrendingUp,
   Users,
@@ -30,6 +31,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { processProductImage } from '../utils/productImageCleaner';
 import {
   ALL_PAYMENT_METHODS,
   COUNTRIES,
@@ -343,6 +345,8 @@ export function AdminPanel({
   const [uploadingColorKey, setUploadingColorKey] = useState<string | null>(null);
   const [imageUrlDraft, setImageUrlDraft] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [autoCleanHd, setAutoCleanHd] = useState(true);
+  const [cleaningExisting, setCleaningExisting] = useState(false);
   const [uploadingVideo, setUploadingVideo] = useState(false);
   const [videoPreviewError, setVideoPreviewError] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
@@ -810,6 +814,7 @@ export function AdminPanel({
     const useCompact = form.images.length + filesToUpload.length > 3;
     setUploadingImage(true);
     const uploadedUrls: string[] = [];
+    let serialRemovedCount = 0;
 
     try {
       for (const file of filesToUpload) {
@@ -827,13 +832,41 @@ export function AdminPanel({
         }
 
         if (!authStatus.serverAvailable) {
-          const dataUrl = await compressImageToDataUrl(file, useCompact);
-          uploadedUrls.push(dataUrl);
+          if (autoCleanHd) {
+            const processed = await processProductImage(file, {
+              removeSerial: true,
+              enhanceHd: true,
+              maxSide: useCompact ? 1100 : 1440,
+              minLongSide: useCompact ? 960 : 1080,
+              quality: useCompact ? 0.85 : 0.9,
+            });
+            if (processed.serialRemoved) serialRemovedCount++;
+            uploadedUrls.push(processed.dataUrl);
+          } else {
+            const dataUrl = await compressImageToDataUrl(file, useCompact);
+            uploadedUrls.push(dataUrl);
+          }
           continue;
         }
 
-        // Server mode: upload original untouched HD image bytes
-        const base64 = await fileToDataUrl(file);
+        // Server mode: optionally clean bottom-left serial code & HD enhance before upload
+        let base64 = '';
+        let contentType = file.type;
+        if (autoCleanHd) {
+          const processed = await processProductImage(file, {
+            removeSerial: true,
+            enhanceHd: true,
+          });
+          if (processed.serialRemoved) serialRemovedCount++;
+          base64 = processed.dataUrl;
+          contentType = processed.dataUrl.startsWith('data:image/webp')
+            ? 'image/webp'
+            : processed.dataUrl.startsWith('data:image/png')
+              ? 'image/png'
+              : 'image/jpeg';
+        } else {
+          base64 = await fileToDataUrl(file);
+        }
 
         const res = await fetch('./api/admin/upload', {
           method: 'POST',
@@ -842,7 +875,7 @@ export function AdminPanel({
             Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({
-            contentType: file.type,
+            contentType,
             base64,
           }),
         });
@@ -859,9 +892,16 @@ export function AdminPanel({
           ...prev,
           images: [...prev.images, ...uploadedUrls].slice(0, MAX_PRODUCT_IMAGES),
         }));
+        const extras: string[] = [];
+        if (autoCleanHd) extras.push('HD enhanced');
+        if (serialRemovedCount > 0) {
+          extras.push(`${serialRemovedCount} serial ${serialRemovedCount === 1 ? 'no.' : 'nos.'} removed`);
+        }
         setNotice({
           type: 'ok',
-          text: `${uploadedUrls.length} ${uploadedUrls.length === 1 ? 'photo' : 'photos'} uploaded.`,
+          text: `${uploadedUrls.length} ${uploadedUrls.length === 1 ? 'photo' : 'photos'} uploaded${
+            extras.length > 0 ? ` · ${extras.join(' · ')}` : ''
+          }.`,
         });
       }
     } catch {
@@ -869,6 +909,47 @@ export function AdminPanel({
     } finally {
       setUploadingImage(false);
       e.target.value = '';
+    }
+  };
+
+  const handleCleanExistingPhotos = async () => {
+    if (form.images.length === 0 || cleaningExisting) return;
+    setCleaningExisting(true);
+    let serialRemovedCount = 0;
+    let enhancedCount = 0;
+    try {
+      const cleanedImages: string[] = [];
+      for (const src of form.images) {
+        const processed = await processProductImage(src, {
+          removeSerial: true,
+          enhanceHd: true,
+          maxSide: authStatus.serverAvailable ? 1440 : 1100,
+          minLongSide: authStatus.serverAvailable ? 1080 : 960,
+          quality: authStatus.serverAvailable ? 0.88 : 0.85,
+        });
+        if (processed.serialRemoved) serialRemovedCount++;
+        if (processed.enhanced) enhancedCount++;
+        cleanedImages.push(processed.dataUrl);
+      }
+      setForm((prev) => ({
+        ...prev,
+        images: cleanedImages,
+      }));
+      setNotice({
+        type: 'ok',
+        text:
+          enhancedCount === 0
+            ? 'Could not process external photos (try re-uploading them directly).'
+            : `${enhancedCount} ${enhancedCount === 1 ? 'photo' : 'photos'} HD enhanced${
+                serialRemovedCount > 0
+                  ? ` · ${serialRemovedCount} serial ${serialRemovedCount === 1 ? 'no.' : 'nos.'} removed`
+                  : ' · no bottom-left serial code found'
+              }. Remember to Save Product!`,
+      });
+    } catch {
+      setNotice({ type: 'error', text: 'Could not clean existing photos.' });
+    } finally {
+      setCleaningExisting(false);
     }
   };
 
@@ -953,6 +1034,7 @@ export function AdminPanel({
     const filesToUpload = fileList.slice(0, remainingSlots);
     setUploadingColorKey(colorName);
     const uploadedUrls: string[] = [];
+    let serialRemovedCount = 0;
     try {
       for (const file of filesToUpload) {
         if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
@@ -965,16 +1047,44 @@ export function AdminPanel({
         }
         let imageUrl = '';
         if (!authStatus.serverAvailable) {
-          imageUrl = await compressImageToDataUrl(file, true);
+          if (autoCleanHd) {
+            const processed = await processProductImage(file, {
+              removeSerial: true,
+              enhanceHd: true,
+              maxSide: 1100,
+              minLongSide: 960,
+              quality: 0.85,
+            });
+            if (processed.serialRemoved) serialRemovedCount++;
+            imageUrl = processed.dataUrl;
+          } else {
+            imageUrl = await compressImageToDataUrl(file, true);
+          }
         } else {
-          const base64 = await fileToDataUrl(file);
+          let base64 = '';
+          let contentType = file.type;
+          if (autoCleanHd) {
+            const processed = await processProductImage(file, {
+              removeSerial: true,
+              enhanceHd: true,
+            });
+            if (processed.serialRemoved) serialRemovedCount++;
+            base64 = processed.dataUrl;
+            contentType = processed.dataUrl.startsWith('data:image/webp')
+              ? 'image/webp'
+              : processed.dataUrl.startsWith('data:image/png')
+                ? 'image/png'
+                : 'image/jpeg';
+          } else {
+            base64 = await fileToDataUrl(file);
+          }
           const res = await fetch('./api/admin/upload', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${token}`,
             },
-            body: JSON.stringify({ contentType: file.type, base64 }),
+            body: JSON.stringify({ contentType, base64 }),
           });
           const data = (await res.json()) as { imageUrl?: string; error?: string };
           if (!res.ok || !data.imageUrl) {
@@ -1018,9 +1128,16 @@ export function AdminPanel({
           };
         });
         setPreviewColor(colorName);
+        const extras: string[] = [];
+        if (autoCleanHd) extras.push('HD enhanced');
+        if (serialRemovedCount > 0) {
+          extras.push(`${serialRemovedCount} serial ${serialRemovedCount === 1 ? 'no.' : 'nos.'} removed`);
+        }
         setNotice({
           type: 'ok',
-          text: `${uploadedUrls.length} ${uploadedUrls.length === 1 ? 'photo' : 'photos'} linked to "${colorName}" color!`,
+          text: `${uploadedUrls.length} ${uploadedUrls.length === 1 ? 'photo' : 'photos'} linked to "${colorName}" color${
+            extras.length > 0 ? ` · ${extras.join(' · ')}` : ''
+          }!`,
         });
       }
     } catch {
@@ -4988,7 +5105,7 @@ export function AdminPanel({
                   </span>
                 </div>
 
-                <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
                   <label
                     className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold ${
                       form.images.length >= MAX_PRODUCT_IMAGES
@@ -4998,18 +5115,39 @@ export function AdminPanel({
                   >
                     <ImagePlus className="h-4 w-4" aria-hidden="true" />
                     <span>
-                      {uploadingImage ? 'Uploading HD...' : 'Upload Photos (JPG/PNG/WebP · up to 10 MB)'}
+                      {uploadingImage ? 'Cleaning & Enhancing HD...' : 'Upload Photos (JPG/PNG/WebP · up to 10 MB)'}
                     </span>
                     <input
                       type="file"
                       multiple
-                      disabled={form.images.length >= MAX_PRODUCT_IMAGES || uploadingImage}
+                      disabled={form.images.length >= MAX_PRODUCT_IMAGES || uploadingImage || cleaningExisting}
                       accept="image/jpeg,image/png,image/webp"
                       onChange={handleImageFileChange}
                       className="sr-only"
                     />
                   </label>
+                  {form.images.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={cleaningExisting || uploadingImage}
+                      onClick={handleCleanExistingPhotos}
+                      className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-800 ring-1 ring-sky-200 transition-colors hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-sky-500/15 dark:text-sky-200 dark:ring-sky-500/30 dark:hover:bg-sky-500/25"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{cleaningExisting ? 'Cleaning & HD...' : 'Clean Serial & HD'}</span>
+                    </button>
+                  )}
                 </div>
+
+                <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-[11px] font-medium text-neutral-700 dark:text-neutral-300">
+                  <input
+                    type="checkbox"
+                    checked={autoCleanHd}
+                    onChange={(e) => setAutoCleanHd(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-black/25 accent-[#1B9E00]"
+                  />
+                  <span>Auto-remove bottom-left serial no. &amp; HD enhance on upload</span>
+                </label>
 
                 <div className="mt-2 flex gap-2">
                   <input

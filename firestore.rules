@@ -449,6 +449,22 @@ service cloud.firestore {
         data.lastUsedAt is string && data.lastUsedAt.size() <= 64;
     }
 
+    function isValidShortCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[a-zA-Z0-9]+$');
+    }
+
+    function isValidShortLink(data) {
+      return data.keys().hasAll(['code', 'ownerId', 'productId', 'createdAt']) &&
+        data.keys().hasOnly(['code', 'ownerId', 'productId', 'resellerId', 'marginInr', 'resellerName', 'createdAt']) &&
+        isValidShortCode(data.code) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        isValidId(data.productId) &&
+        isValidOptionalString(data, 'resellerId', 128) &&
+        isValidOptionalNumber(data, 'marginInr', 1, 50000) &&
+        isValidOptionalString(data, 'resellerName', 80) &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
     // Health check document (read-only)
     match /test/connection {
       allow get: if false;
@@ -782,6 +798,18 @@ service cloud.firestore {
       allow create, update: if isValidId(resellerId) && isAdmin() && isValidResellerBlock(incoming()) &&
         incoming().resellerId == resellerId;
       allow delete: if isValidId(resellerId) && isAdmin();
+    }
+
+    // Compact immutable short links for product & reseller sharing (?s=<code>)
+    match /shortLinks/{code} {
+      allow get: if isValidShortCode(code);
+      allow list: if false;
+      allow create: if isValidShortCode(code) && isVerifiedUser() &&
+        isValidShortLink(incoming()) &&
+        incoming().code == code &&
+        incoming().ownerId == request.auth.uid &&
+        (!('resellerId' in incoming()) || incoming().resellerId == request.auth.uid);
+      allow update, delete: if false;
     }
   }
 }

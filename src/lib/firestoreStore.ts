@@ -1927,3 +1927,113 @@ export async function deleteCloudSavedAddress(addressId: string): Promise<boolea
     return false;
   }
 }
+
+export interface ShortLinkRecord {
+  code: string;
+  ownerId: string;
+  productId: string;
+  resellerId?: string;
+  marginInr?: number;
+  resellerName?: string;
+  createdAt: string;
+}
+
+const SHORT_CODE_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+
+function generateShortCode(length: number = 6): string {
+  const chars = SHORT_CODE_CHARS;
+  const bytes = new Uint8Array(length);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let code = '';
+  for (let i = 0; i < length; i++) {
+    code += chars[bytes[i] % chars.length];
+  }
+  return code;
+}
+
+export function isValidShortCodeFormat(code: string): boolean {
+  return /^[a-zA-Z0-9]{4,16}$/.test(code);
+}
+
+export async function createShortLink(input: {
+  productId: string;
+  resellerId?: string;
+  marginInr?: number;
+  resellerName?: string;
+}): Promise<string | null> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return null;
+  const cleanProductId = sanitizeDocId(input.productId);
+  if (!cleanProductId) return null;
+
+  const isResell = Boolean(
+    input.resellerId &&
+      input.resellerId === user.uid &&
+      typeof input.marginInr === 'number' &&
+      Number.isFinite(input.marginInr) &&
+      input.marginInr >= 1
+  );
+
+  const safeMargin = isResell
+    ? Math.min(50000, Math.max(1, Math.round(input.marginInr!)))
+    : undefined;
+  const safeName = isResell
+    ? (input.resellerName || '').trim().slice(0, 80) || undefined
+    : undefined;
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const code = generateShortCode(6);
+    const ref = doc(db, 'shortLinks', code);
+    try {
+      const existing = await getDoc(ref);
+      if (existing.exists()) continue;
+      const payload = stripUndefined({
+        code,
+        ownerId: user.uid,
+        productId: cleanProductId,
+        ...(isResell ? { resellerId: user.uid, marginInr: safeMargin } : {}),
+        ...(safeName ? { resellerName: safeName } : {}),
+        createdAt: new Date().toISOString(),
+      }) as unknown as ShortLinkRecord;
+      await setDoc(ref, payload);
+      return code;
+    } catch (err) {
+      logFirestoreWarning(err, OperationType.CREATE, `shortLinks/${code}`);
+      if (attempt === 2) return null;
+    }
+  }
+  return null;
+}
+
+export async function resolveShortLink(code: string): Promise<ShortLinkRecord | null> {
+  const clean = code.trim();
+  if (!isValidShortCodeFormat(clean)) return null;
+  try {
+    const snap = await getDoc(doc(db, 'shortLinks', clean));
+    if (!snap.exists()) return null;
+    const data = snap.data() as Partial<ShortLinkRecord>;
+    if (!data || typeof data.productId !== 'string' || !data.productId.trim()) return null;
+    return {
+      code: typeof data.code === 'string' ? data.code : clean,
+      ownerId: typeof data.ownerId === 'string' ? data.ownerId : '',
+      productId: data.productId.trim(),
+      resellerId: typeof data.resellerId === 'string' ? data.resellerId : undefined,
+      marginInr:
+        typeof data.marginInr === 'number' && Number.isFinite(data.marginInr)
+          ? data.marginInr
+          : undefined,
+      resellerName: typeof data.resellerName === 'string' ? data.resellerName : undefined,
+      createdAt: typeof data.createdAt === 'string' ? data.createdAt : '',
+    };
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.GET, `shortLinks/${clean}`);
+    return null;
+  }
+}
+

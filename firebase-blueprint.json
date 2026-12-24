@@ -321,6 +321,21 @@
         "lastUsedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "userId", "fullName", "phone", "country", "address", "city", "state", "pincode", "createdAt", "updatedAt", "lastUsedAt"]
+    },
+    "ShortLink": {
+      "title": "ShortLink",
+      "description": "Immutable compact share code resolving to a product page and optional reseller margin context.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[a-zA-Z0-9]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "resellerId": { "type": "string", "maxLength": 128 },
+        "marginInr": { "type": "number" },
+        "resellerName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "ownerId", "productId", "createdAt"]
     }
   },
   "firestore": {
@@ -391,6 +406,10 @@
     "/users/{userId}/addresses/{addressId}": {
       "schema": { "$ref": "#/entities/SavedAddress" },
       "description": "Private saved delivery addresses owned strictly by the customer."
+    },
+    "/shortLinks/{code}": {
+      "schema": { "$ref": "#/entities/ShortLink" },
+      "description": "Public exact-code short links for compact product and reseller share URLs."
     }
   }
 }

@@ -47,11 +47,37 @@ export function isPaidOrder(order: Pick<OrderRecord, 'paymentMethod' | 'paymentS
 }
 
 export function buildProductShareUrl(productId: string): string {
-  if (typeof window === 'undefined') return `?product=${encodeURIComponent(productId)}`;
+  if (typeof window === 'undefined') return `?p=${encodeURIComponent(productId)}`;
   const url = new URL(window.location.href);
   url.search = '';
   url.hash = '';
-  url.searchParams.set('product', productId);
+  url.searchParams.set('p', productId);
+  return url.toString();
+}
+
+export function buildCompactResellUrl(
+  productId: string,
+  resellerId: string,
+  marginInr: number
+): string {
+  if (typeof window === 'undefined') {
+    return `?p=${encodeURIComponent(productId)}&r=${encodeURIComponent(resellerId)}&m=${Math.round(marginInr)}`;
+  }
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('p', productId);
+  url.searchParams.set('r', resellerId);
+  url.searchParams.set('m', String(Math.round(marginInr)));
+  return url.toString();
+}
+
+export function buildShortCodeUrl(code: string): string {
+  if (typeof window === 'undefined') return `?s=${encodeURIComponent(code)}`;
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('s', code);
   return url.toString();
 }
 

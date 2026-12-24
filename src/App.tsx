@@ -46,6 +46,7 @@ import {
 import {
   buildSavedAddressId,
   createResellerOrdersForOrder,
+  createShortLink,
   deductWalletForOrder,
   deleteCloudSavedAddress,
   fetchCloudCatalog,
@@ -58,6 +59,7 @@ import {
   isResellerBlocked,
   markReferralProcessingOnOrder,
   registerPendingReferral,
+  resolveShortLink,
   saveCloudOrder,
   saveCloudSavedAddress,
   subscribeCloudNotifications,
@@ -83,7 +85,7 @@ import {
   WalletRecord,
 } from './types';
 import { detectVisitorCountryCode, guessInitialCountryCode } from './utils/countryDetect';
-import { buildProductShareUrl } from './utils/orderHelpers';
+import { buildProductShareUrl, buildShortCodeUrl } from './utils/orderHelpers';
 import {
   getNotificationPermission,
   playNotificationChime,
@@ -815,11 +817,41 @@ export default function App() {
     };
   }, [view, selectedProduct?.id]);
 
-  // Open product automatically when arriving via shared ?product=<id> or reseller link
+  const shortLinkCacheRef = useRef<Map<string, string>>(new Map());
+  const shortLinkResolvingRef = useRef<string | null>(null);
+  const [resolvedShortLink, setResolvedShortLink] = useState<{
+    productId: string;
+    resellerId?: string;
+    marginInr?: number;
+    resellerName?: string;
+  } | null>(null);
+
+  // Open product automatically when arriving via ?s=<code>, ?p=<id>, or legacy ?product=<id> link
   useEffect(() => {
     if (handledDeepLinkRef.current) return;
     const params = new URLSearchParams(window.location.search);
-    const sharedId = params.get('product')?.trim();
+    const shortCode = params.get('s')?.trim();
+    const directId = params.get('p')?.trim() || params.get('product')?.trim();
+
+    if (shortCode && !resolvedShortLink) {
+      if (shortLinkResolvingRef.current === shortCode) return;
+      shortLinkResolvingRef.current = shortCode;
+      void resolveShortLink(shortCode).then((record) => {
+        if (!record) {
+          handledDeepLinkRef.current = true;
+          return;
+        }
+        setResolvedShortLink({
+          productId: record.productId,
+          resellerId: record.resellerId,
+          marginInr: record.marginInr,
+          resellerName: record.resellerName,
+        });
+      });
+      return;
+    }
+
+    const sharedId = resolvedShortLink?.productId || directId;
     if (!sharedId) {
       handledDeepLinkRef.current = true;
       return;
@@ -827,9 +859,18 @@ export default function App() {
     const found = catalog.find((p) => p.id === sharedId);
     if (found) {
       handledDeepLinkRef.current = true;
-      const resellerUid = params.get('reseller')?.trim();
-      const rawMargin = Number(params.get('margin'));
-      const resellerName = params.get('rname')?.trim() || undefined;
+      const resellerUid =
+        resolvedShortLink?.resellerId ||
+        params.get('r')?.trim() ||
+        params.get('reseller')?.trim();
+      const rawMargin =
+        resolvedShortLink?.marginInr ??
+        Number(params.get('m') ?? params.get('margin'));
+      const resellerName =
+        resolvedShortLink?.resellerName ||
+        params.get('rn')?.trim() ||
+        params.get('rname')?.trim() ||
+        undefined;
       if (
         resellerUid &&
         resellerUid.length >= 4 &&
@@ -862,7 +903,7 @@ export default function App() {
       window.history.replaceState({ view: 'product', productId: found.id }, '');
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
-  }, [catalog]);
+  }, [catalog, resolvedShortLink]);
 
   // Check if COD is turned off for the signed-in reseller or any reseller item in active checkout
   useEffect(() => {
@@ -1135,7 +1176,17 @@ export default function App() {
   };
 
   const handleShareProduct = async (product: Product) => {
-    const shareUrl = buildProductShareUrl(product.id);
+    let shareUrl = shortLinkCacheRef.current.get(product.id) || '';
+    if (!shareUrl && firebaseUser?.emailVerified) {
+      const code = await createShortLink({ productId: product.id });
+      if (code) {
+        shareUrl = buildShortCodeUrl(code);
+        shortLinkCacheRef.current.set(product.id, shareUrl);
+      }
+    }
+    if (!shareUrl) {
+      shareUrl = buildProductShareUrl(product.id);
+    }
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
@@ -1151,7 +1202,7 @@ export default function App() {
     }
     try {
       await navigator.clipboard.writeText(shareUrl);
-      setToast({ text: `Product link copied! Share "${product.name}"` });
+      setToast({ text: `Short link copied! Share "${product.name}"` });
     } catch {
       setToast({ text: shareUrl });
     }

@@ -25,7 +25,9 @@ import {
 } from 'lucide-react';
 import { formatMoney } from '../catalog/pricing';
 import { getDiscountPercent, getProductGallery, getUnitPrice } from '../catalog/products';
+import { createShortLink } from '../lib/firestoreStore';
 import { CurrencyCode, Product, ProductReview, ProductStats, WalletRecord } from '../types';
+import { buildCompactResellUrl, buildShortCodeUrl } from '../utils/orderHelpers';
 import { formatVariantWithSize, getProductSizes } from '../utils/sizeHelpers';
 import { getMaxSelectableQuantity, isLowStock, isOutOfStock } from '../utils/stockHelpers';
 import {
@@ -140,6 +142,9 @@ export function ProductDetailView({
   const [colorSwitching, setColorSwitching] = useState(false);
   const [marginDraft, setMarginDraft] = useState('');
   const [resellCopied, setResellCopied] = useState(false);
+  const [shortResellUrl, setShortResellUrl] = useState('');
+  const [creatingShortResell, setCreatingShortResell] = useState(false);
+  const shortResellCacheRef = useRef<Map<string, string>>(new Map());
   const touchStartX = useRef<number | null>(null);
   const colorSwitchTimerRef = useRef<number | null>(null);
 
@@ -272,30 +277,76 @@ export function ProductDetailView({
     }, 150);
   };
 
-  const resellShareLink = useMemo(() => {
+  const compactResellLink = useMemo(() => {
     if (!currentUserId || parsedDraftMargin <= 0) return '';
     try {
-      const url = new URL(window.location.href);
-      url.search = '';
-      url.hash = '';
-      url.searchParams.set('product', product.id);
-      url.searchParams.set('reseller', currentUserId);
-      url.searchParams.set('margin', String(parsedDraftMargin));
-      return url.toString();
+      return buildCompactResellUrl(product.id, currentUserId, parsedDraftMargin);
     } catch {
       return '';
     }
   }, [currentUserId, parsedDraftMargin, product.id]);
 
-  const handleCopyResellLink = async () => {
-    if (!resellShareLink) return;
+  const resellCacheKey =
+    currentUserId && parsedDraftMargin > 0
+      ? `${product.id}_${currentUserId}_${parsedDraftMargin}`
+      : '';
+
+  useEffect(() => {
+    if (!resellCacheKey) {
+      setShortResellUrl('');
+      return;
+    }
+    setShortResellUrl(shortResellCacheRef.current.get(resellCacheKey) || '');
+  }, [resellCacheKey]);
+
+  const ensureShortResellLink = async (): Promise<string> => {
+    if (!compactResellLink || !currentUserId || parsedDraftMargin <= 0) return '';
+    const cached = shortResellCacheRef.current.get(resellCacheKey);
+    if (cached) return cached;
+    setCreatingShortResell(true);
     try {
-      await navigator.clipboard.writeText(resellShareLink);
+      const code = await createShortLink({
+        productId: product.id,
+        resellerId: currentUserId,
+        marginInr: parsedDraftMargin,
+        resellerName: currentUserName,
+      });
+      if (code) {
+        const url = buildShortCodeUrl(code);
+        shortResellCacheRef.current.set(resellCacheKey, url);
+        setShortResellUrl(url);
+        return url;
+      }
+    } finally {
+      setCreatingShortResell(false);
+    }
+    return compactResellLink;
+  };
+
+  const displayResellLink = shortResellUrl || compactResellLink;
+
+  const handleCopyResellLink = async () => {
+    if (!compactResellLink) return;
+    const finalUrl = await ensureShortResellLink();
+    try {
+      await navigator.clipboard.writeText(finalUrl);
     } catch {
       // ignore clipboard errors
     }
     setResellCopied(true);
     window.setTimeout(() => setResellCopied(false), 2000);
+  };
+
+  const handleWhatsAppResellShare = async () => {
+    if (!compactResellLink) return;
+    const finalUrl = await ensureShortResellLink();
+    const message = `Check out ${product.name} (${activeVariant}) for ${formatMoney(baseUnitPrice + parsedDraftMargin, currency)}: ${finalUrl}`;
+    const waUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
+    const link = document.createElement('a');
+    link.href = waUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.click();
   };
 
   const moreProducts = useMemo(() => {
@@ -981,24 +1032,34 @@ export function ProductDetailView({
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
+                          disabled={creatingShortResell}
                           onClick={handleCopyResellLink}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11px] font-bold text-[#111827] ring-1 ring-emerald-300 hover:bg-emerald-50 dark:bg-[#121212] dark:text-white dark:ring-emerald-500/40"
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11px] font-bold text-[#111827] ring-1 ring-emerald-300 hover:bg-emerald-50 disabled:opacity-60 dark:bg-[#121212] dark:text-white dark:ring-emerald-500/40"
                         >
                           {resellCopied ? <Check className="h-3.5 w-3.5 text-[#15803D]" /> : <Copy className="h-3.5 w-3.5" />}
-                          <span>{resellCopied ? 'Link Copied!' : 'Copy Resell Link'}</span>
+                          <span>
+                            {resellCopied
+                              ? 'Short Link Copied!'
+                              : creatingShortResell
+                                ? 'Creating...'
+                                : 'Copy Short Link'}
+                          </span>
                         </button>
-                        <a
-                          href={`https://wa.me/?text=${encodeURIComponent(
-                            `Check out ${product.name} (${activeVariant}) for ${formatMoney(baseUnitPrice + parsedDraftMargin, currency)}: ${resellShareLink}`
-                          )}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#25D366] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#1FAD54]"
+                        <button
+                          type="button"
+                          disabled={creatingShortResell}
+                          onClick={handleWhatsAppResellShare}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#25D366] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#1FAD54] disabled:opacity-60"
                         >
                           <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Share on WhatsApp</span>
-                        </a>
+                        </button>
                       </div>
+                      {displayResellLink && (
+                        <p className="truncate font-mono text-[10px] text-emerald-900/75 dark:text-emerald-200/75">
+                          {displayResellLink}
+                        </p>
+                      )}
                       <p className="text-[10px] text-emerald-800/80 dark:text-emerald-300/80">
                         Tip: Share the link so your customer sees only {formatMoney(baseUnitPrice + parsedDraftMargin, currency)}, or tap <strong>Buy Now</strong> above to order directly for their address!
                       </p>
