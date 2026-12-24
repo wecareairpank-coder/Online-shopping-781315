@@ -220,25 +220,33 @@ export async function saveCloudProduct(product: Product): Promise<boolean> {
         : [];
   const validRawImages = rawImages
     .filter((img): img is string => typeof img === 'string' && isSafeImageUrl(img))
-    .slice(0, 15);
+    .slice(0, 30);
   const safeImages: string[] = [];
   let runningBytes = 0;
   const maxWidth =
     videoBytes > 300_000
-      ? 600
-      : validRawImages.length > 10
-        ? 600
-        : validRawImages.length > 6
-          ? 720
-          : 1080;
+      ? 520
+      : validRawImages.length > 20
+        ? 460
+        : validRawImages.length > 15
+          ? 520
+          : validRawImages.length > 10
+            ? 600
+            : validRawImages.length > 6
+              ? 720
+              : 1080;
   const quality =
     videoBytes > 300_000
-      ? 0.58
-      : validRawImages.length > 10
-        ? 0.58
-        : validRawImages.length > 6
-          ? 0.66
-          : 0.78;
+      ? 0.50
+      : validRawImages.length > 20
+        ? 0.46
+        : validRawImages.length > 15
+          ? 0.52
+          : validRawImages.length > 10
+            ? 0.58
+            : validRawImages.length > 6
+              ? 0.66
+              : 0.78;
   for (const img of validRawImages) {
     const compressed = await compressDataUrlForFirestore(img, maxWidth, quality);
     if (compressed.startsWith('data:') && runningBytes + compressed.length > maxInlineImageBytes) {

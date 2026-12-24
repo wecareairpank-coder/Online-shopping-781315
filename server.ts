@@ -278,7 +278,7 @@ function validateProductPayload(raw: unknown, existingId?: string): Product {
     if (!images.includes(trimmed)) {
       images.push(trimmed);
     }
-    if (images.length >= 15) break;
+    if (images.length >= 30) break;
   }
 
   if (images.length === 0 && typeof p.imageUrl === 'string' && p.imageUrl.trim().length > 0) {

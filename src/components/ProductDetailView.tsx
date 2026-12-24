@@ -128,7 +128,9 @@ export function ProductDetailView({
   const [selectedSize, setSelectedSize] = useState(availableSizes[0] || '');
   const [quantity, setQuantity] = useState(1);
   const [activeImgIdx, setActiveImgIdx] = useState(0);
-  const [showAllPhotos, setShowAllPhotos] = useState(true);
+  const [showAllPhotos, setShowAllPhotos] = useState(
+    () => !product.variants.some((v) => getVariantImageIndices(product, v).length >= 2)
+  );
   const [imgFailed, setImgFailed] = useState(false);
   const [showingVideo, setShowingVideo] = useState(false);
   const [videoError, setVideoError] = useState(false);
@@ -154,7 +156,7 @@ export function ProductDetailView({
     setSelectedSize(availableSizes[0] || '');
     setQuantity(1);
     setActiveImgIdx(0);
-    setShowAllPhotos(true);
+    setShowAllPhotos(!product.variants.some((v) => getVariantImageIndices(product, v).length >= 2));
     setImgFailed(false);
     setShowingVideo(false);
     setVideoError(false);
@@ -205,6 +207,10 @@ export function ProductDetailView({
       : undefined;
 
   const fullGallery = getProductGallery(product);
+  const hasMultiPhotoColor = useMemo(
+    () => product.variants.some((v) => getVariantImageIndices(product, v).length >= 2),
+    [product]
+  );
   const colorPhotoIndices = useMemo(
     () => getVariantImageIndices(product, activeVariant),
     [product, activeVariant]
@@ -240,8 +246,15 @@ export function ProductDetailView({
 
   const handleSelectColor = (variant: string) => {
     const nextIndices = getVariantImageIndices(product, variant);
+    const shouldFilterColor = hasMultiPhotoColor || nextIndices.length >= 2;
+    const nextShowAll = shouldFilterColor ? false : showAllPhotos;
     const targetAllIdx = nextIndices.length > 0 && fullGallery[nextIndices[0]] ? nextIndices[0] : 0;
-    if (variant === activeVariant && !showingVideo && (!showAllPhotos || safeIdx === targetAllIdx)) {
+    if (
+      variant === activeVariant &&
+      !showingVideo &&
+      showAllPhotos === nextShowAll &&
+      (!nextShowAll || safeIdx === targetAllIdx)
+    ) {
       return;
     }
     if (colorSwitchTimerRef.current !== null) {
@@ -249,9 +262,10 @@ export function ProductDetailView({
     }
     setColorSwitching(true);
     setSelectedVariant(variant);
+    setShowAllPhotos(nextShowAll);
     setShowingVideo(false);
     setImgFailed(false);
-    setActiveImgIdx(showAllPhotos ? targetAllIdx : 0);
+    setActiveImgIdx(nextShowAll ? targetAllIdx : 0);
     colorSwitchTimerRef.current = window.setTimeout(() => {
       setColorSwitching(false);
       colorSwitchTimerRef.current = null;

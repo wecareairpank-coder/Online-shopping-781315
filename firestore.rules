@@ -77,7 +77,7 @@ service cloud.firestore {
         isValidOptionalNumber(data, 'mrpInr', 0, 10000000) &&
         data.variants is list && data.variants.size() >= 1 && data.variants.size() <= 20 && data.variants[0] is string &&
         (!('sizes' in data) || (data.sizes is list && data.sizes.size() <= 25 && (data.sizes.size() == 0 || data.sizes[0] is string))) &&
-        (!('images' in data) || (data.images is list && data.images.size() <= 15 && (data.images.size() == 0 || data.images[0] is string))) &&
+        (!('images' in data) || (data.images is list && data.images.size() <= 30 && (data.images.size() == 0 || data.images[0] is string))) &&
         (!('specs' in data) || (data.specs is list && data.specs.size() <= 20)) &&
         (!('variantPrices' in data) || (data.variantPrices is map && data.variantPrices.size() <= 30)) &&
         (!('variantImageIndex' in data) || (data.variantImageIndex is map && data.variantImageIndex.size() <= 30)) &&

@@ -216,6 +216,8 @@ const LOCAL_ADMIN_HASH_KEY = 'saidul_store_admin_hash_v1';
 const LOCAL_CATALOG_KEY = 'saidul_store_catalog_v1';
 const LOCAL_SETTINGS_KEY = 'saidul_store_settings_v1';
 const LOCAL_ORDERS_KEY = 'saidul_store_orders_v1';
+const MAX_PRODUCT_IMAGES = 30;
+const MAX_PHOTOS_PER_COLOR = 5;
 
 async function sha256Hex(text: string): Promise<string> {
   const encoded = new TextEncoder().encode(text);
@@ -700,7 +702,7 @@ export function AdminPanel({
           : []
     ).filter((u) => !u.includes('/assets/'));
 
-    const loadedImages = existingImages.slice(0, 15);
+    const loadedImages = existingImages.slice(0, MAX_PRODUCT_IMAGES);
     const legacyMap =
       sanitizeVariantImageIndex(
         product.variantImageIndex as Record<string, unknown> | undefined,
@@ -797,9 +799,9 @@ export function AdminPanel({
     const fileList = Array.from(e.target.files ?? []);
     if (fileList.length === 0 || !token) return;
 
-    const remainingSlots = 15 - form.images.length;
+    const remainingSlots = MAX_PRODUCT_IMAGES - form.images.length;
     if (remainingSlots <= 0) {
-      setNotice({ type: 'error', text: 'You can upload up to 15 photos per product.' });
+      setNotice({ type: 'error', text: `You can upload up to ${MAX_PRODUCT_IMAGES} photos per product.` });
       e.target.value = '';
       return;
     }
@@ -855,7 +857,7 @@ export function AdminPanel({
       if (uploadedUrls.length > 0) {
         setForm((prev) => ({
           ...prev,
-          images: [...prev.images, ...uploadedUrls].slice(0, 15),
+          images: [...prev.images, ...uploadedUrls].slice(0, MAX_PRODUCT_IMAGES),
         }));
         setNotice({
           type: 'ok',
@@ -926,9 +928,26 @@ export function AdminPanel({
     const fileList = Array.from(e.target.files ?? []);
     e.target.value = '';
     if (fileList.length === 0 || !token) return;
-    const remainingSlots = 15 - form.images.length;
+    const existingForColor = (
+      form.variantImageIndices[colorName] ||
+      (typeof form.variantImageIndex[colorName] === 'number'
+        ? [form.variantImageIndex[colorName]]
+        : [])
+    ).filter((idx) => idx >= 0 && idx < form.images.length);
+    const remainingColorSlots = MAX_PHOTOS_PER_COLOR - existingForColor.length;
+    if (remainingColorSlots <= 0) {
+      setNotice({
+        type: 'error',
+        text: `"${colorName}" already has ${MAX_PHOTOS_PER_COLOR} photos. Remove one first to replace it.`,
+      });
+      return;
+    }
+    const remainingSlots = Math.min(MAX_PRODUCT_IMAGES - form.images.length, remainingColorSlots);
     if (remainingSlots <= 0) {
-      setNotice({ type: 'error', text: 'Maximum 15 photos per product. Remove a photo first.' });
+      setNotice({
+        type: 'error',
+        text: `Maximum ${MAX_PRODUCT_IMAGES} total photos per product. Remove an unused photo first.`,
+      });
       return;
     }
     const filesToUpload = fileList.slice(0, remainingSlots);
@@ -977,13 +996,14 @@ export function AdminPanel({
               : []);
           const addedIndices: number[] = [];
           for (const url of uploadedUrls) {
-            if (nextImages.length >= 15) break;
+            if (nextImages.length >= MAX_PRODUCT_IMAGES) break;
+            if (existingMulti.length + addedIndices.length >= MAX_PHOTOS_PER_COLOR) break;
             nextImages.push(url);
             addedIndices.push(nextImages.length - 1);
           }
-          const combined = Array.from(new Set([...existingMulti, ...addedIndices])).filter(
-            (idx) => idx >= 0 && idx < nextImages.length
-          );
+          const combined = Array.from(new Set([...existingMulti, ...addedIndices]))
+            .filter((idx) => idx >= 0 && idx < nextImages.length)
+            .slice(0, MAX_PHOTOS_PER_COLOR);
           return {
             ...prev,
             images: nextImages,
@@ -1011,16 +1031,30 @@ export function AdminPanel({
   };
 
   const handleToggleColorImageIndex = (colorName: string, imgIdx: number) => {
+    const existingForColor = (
+      form.variantImageIndices[colorName] ||
+      (typeof form.variantImageIndex[colorName] === 'number'
+        ? [form.variantImageIndex[colorName]]
+        : [])
+    ).filter((idx) => idx >= 0 && idx < form.images.length);
+    if (!existingForColor.includes(imgIdx) && existingForColor.length >= MAX_PHOTOS_PER_COLOR) {
+      setNotice({
+        type: 'error',
+        text: `Maximum ${MAX_PHOTOS_PER_COLOR} photos per color ("${colorName}"). Tap × on a slot to remove one first.`,
+      });
+      return;
+    }
     setForm((prev) => {
-      const currentList =
+      const currentList = (
         prev.variantImageIndices[colorName] ||
         (typeof prev.variantImageIndex[colorName] === 'number'
           ? [prev.variantImageIndex[colorName]]
-          : []);
+          : [])
+      ).filter((idx) => idx >= 0 && idx < prev.images.length);
       const exists = currentList.includes(imgIdx);
       const nextList = exists
         ? currentList.filter((idx) => idx !== imgIdx)
-        : [...currentList, imgIdx].sort((a, b) => a - b);
+        : [...currentList, imgIdx].sort((a, b) => a - b).slice(0, MAX_PHOTOS_PER_COLOR);
       const nextSingle = { ...prev.variantImageIndex };
       const nextMulti = { ...prev.variantImageIndices };
       if (nextList.length > 0) {
@@ -1046,8 +1080,8 @@ export function AdminPanel({
       setNotice({ type: 'error', text: 'Image link must start with https://' });
       return;
     }
-    if (form.images.length >= 15) {
-      setNotice({ type: 'error', text: 'Maximum 15 photos per product.' });
+    if (form.images.length >= MAX_PRODUCT_IMAGES) {
+      setNotice({ type: 'error', text: `Maximum ${MAX_PRODUCT_IMAGES} photos per product.` });
       return;
     }
     if (!form.images.includes(trimmed)) {
@@ -1223,11 +1257,11 @@ export function AdminPanel({
         setNotice({ type: 'error', text: 'Image URL must start with https://' });
         return;
       }
-      if (!finalImages.includes(pendingUrl) && finalImages.length < 15) {
+      if (!finalImages.includes(pendingUrl) && finalImages.length < MAX_PRODUCT_IMAGES) {
         finalImages.push(pendingUrl);
       }
     }
-    finalImages = finalImages.slice(0, 15);
+    finalImages = finalImages.slice(0, MAX_PRODUCT_IMAGES);
 
     setSavingProduct(true);
     try {
@@ -4388,10 +4422,10 @@ export function AdminPanel({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <label htmlFor="p-color-draft" className="block text-xs font-bold text-[#111827] dark:text-white">
-                      Multiple Colors &amp; Color Photos (Live for Customers)
+                      Multiple Colors &amp; Photos (Up to 5 Photos per Color)
                     </label>
                     <p className="text-[11px] text-neutral-600 dark:text-neutral-400">
-                      Add colors below and upload each color&apos;s photo directly — customers can tap colors and see each photo live!
+                      Upload up to 5 photos inside each color card below — when customers tap Black they see ONLY Black&apos;s photos, and when they tap Grey they see ONLY Grey&apos;s photos!
                     </p>
                   </div>
                   {(() => {
@@ -4515,7 +4549,7 @@ export function AdminPanel({
 
                   return (
                     <>
-                      <div className="mt-3 space-y-2">
+                      <div className="mt-3 space-y-2.5">
                         {activeColors.map((colorName) => {
                           const swatchHex = getColorHex(colorName);
                           const mappedIndices = (
@@ -4523,61 +4557,165 @@ export function AdminPanel({
                             (typeof form.variantImageIndex[colorName] === 'number'
                               ? [form.variantImageIndex[colorName]]
                               : [])
-                          ).filter((i) => i >= 0 && i < form.images.length);
+                          )
+                            .filter((i) => i >= 0 && i < form.images.length)
+                            .slice(0, MAX_PHOTOS_PER_COLOR);
                           const primarySrc =
                             mappedIndices.length > 0 ? form.images[mappedIndices[0]] : undefined;
                           const isUploadingThis = uploadingColorKey === colorName;
+                          const isFull = mappedIndices.length >= MAX_PHOTOS_PER_COLOR;
+                          const remainingColorSlots = MAX_PHOTOS_PER_COLOR - mappedIndices.length;
+                          const countBadgeClass = isFull
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                            : mappedIndices.length > 0
+                              ? 'bg-sky-100 text-[#0284C7] dark:bg-sky-500/20 dark:text-[#7DD3FC]'
+                              : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300';
                           return (
                             <div
                               key={colorName}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12"
+                              className="space-y-2.5 rounded-xl bg-white p-3 ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12"
                             >
-                              <div className="flex items-center gap-2">
-                                {primarySrc ? (
-                                  <img
-                                    src={primarySrc}
-                                    alt={colorName}
-                                    referrerPolicy="no-referrer"
-                                    className="h-9 w-9 shrink-0 rounded-md object-cover ring-1 ring-black/10 dark:ring-white/20"
-                                  />
-                                ) : swatchHex ? (
-                                  <span
-                                    className={`h-6 w-6 shrink-0 rounded-full ${
-                                      isLightSwatchHex(swatchHex)
-                                        ? 'ring-1 ring-slate-300 dark:ring-white/40'
-                                        : ''
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  {primarySrc ? (
+                                    <img
+                                      src={primarySrc}
+                                      alt={colorName}
+                                      referrerPolicy="no-referrer"
+                                      className="h-9 w-9 shrink-0 rounded-md object-cover ring-1 ring-black/10 dark:ring-white/20"
+                                    />
+                                  ) : swatchHex ? (
+                                    <span
+                                      className={`h-6 w-6 shrink-0 rounded-full ${
+                                        isLightSwatchHex(swatchHex)
+                                          ? 'ring-1 ring-slate-300 dark:ring-white/40'
+                                          : ''
+                                      }`}
+                                      style={{ backgroundColor: swatchHex }}
+                                      aria-hidden="true"
+                                    />
+                                  ) : null}
+                                  <div>
+                                    <div className="flex items-center gap-1.5">
+                                      <p className="text-xs font-bold text-[#111827] dark:text-white">
+                                        {colorName}
+                                      </p>
+                                      <span
+                                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${countBadgeClass}`}
+                                      >
+                                        {mappedIndices.length} / {MAX_PHOTOS_PER_COLOR} photos
+                                      </span>
+                                    </div>
+                                    <p className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                                      {isFull
+                                        ? 'All 5 photo slots filled for this color'
+                                        : mappedIndices.length > 0
+                                          ? `Upload ${remainingColorSlots} more photo${remainingColorSlots === 1 ? '' : 's'} for ${colorName}`
+                                          : `Upload up to ${MAX_PHOTOS_PER_COLOR} photos for ${colorName}`}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                  <label
+                                    className={`inline-flex min-h-[30px] items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-bold ${
+                                      isFull || isUploadingThis || form.images.length >= MAX_PRODUCT_IMAGES
+                                        ? 'cursor-not-allowed bg-neutral-100 text-neutral-400 dark:bg-[#1E1E1E] dark:text-neutral-500'
+                                        : 'cursor-pointer bg-sky-100 text-[#0284C7] hover:bg-sky-200 dark:bg-sky-500/20 dark:text-[#7DD3FC]'
                                     }`}
-                                    style={{ backgroundColor: swatchHex }}
-                                    aria-hidden="true"
-                                  />
-                                ) : null}
-                                <div>
-                                  <p className="text-xs font-bold text-[#111827] dark:text-white">
-                                    {colorName}
-                                  </p>
-                                  <p className="text-[10px] text-neutral-500 dark:text-neutral-400">
-                                    {mappedIndices.length > 0
-                                      ? `${mappedIndices.length} ${mappedIndices.length === 1 ? 'photo' : 'photos'} linked`
-                                      : 'No photos linked yet'}
-                                  </p>
+                                  >
+                                    <ImagePlus className="h-3 w-3" aria-hidden="true" />
+                                    <span>
+                                      {isUploadingThis
+                                        ? 'Uploading...'
+                                        : isFull
+                                          ? '5/5 Full'
+                                          : `Upload ${colorName}`}
+                                    </span>
+                                    <input
+                                      type="file"
+                                      multiple
+                                      accept="image/jpeg,image/png,image/webp"
+                                      disabled={isFull || isUploadingThis || form.images.length >= MAX_PRODUCT_IMAGES}
+                                      onChange={(e) => handleUploadColorPhoto(colorName, e)}
+                                      className="sr-only"
+                                    />
+                                  </label>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveColor(colorName)}
+                                    aria-label={`Remove ${colorName} color`}
+                                    className="cursor-pointer rounded p-1 text-neutral-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
                                 </div>
                               </div>
 
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <label className="inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-md bg-sky-100 px-2.5 py-1 text-[11px] font-bold text-[#0284C7] hover:bg-sky-200 dark:bg-sky-500/20 dark:text-[#7DD3FC]">
-                                  <ImagePlus className="h-3 w-3" aria-hidden="true" />
-                                  <span>{isUploadingThis ? 'Uploading...' : 'Upload Photos'}</span>
-                                  <input
-                                    type="file"
-                                    multiple
-                                    accept="image/jpeg,image/png,image/webp"
-                                    disabled={isUploadingThis}
-                                    onChange={(e) => handleUploadColorPhoto(colorName, e)}
-                                    className="sr-only"
-                                  />
-                                </label>
-                                {form.images.length > 0 && (
-                                  <div className="flex flex-wrap items-center gap-1">
+                              {/* 5 Dedicated Photo Slots for this Color */}
+                              <div className="grid grid-cols-5 gap-2">
+                                {Array.from({ length: MAX_PHOTOS_PER_COLOR }).map((_, slotIdx) => {
+                                  const imgIdx = mappedIndices[slotIdx];
+                                  const hasImg = typeof imgIdx === 'number' && Boolean(form.images[imgIdx]);
+                                  if (hasImg) {
+                                    return (
+                                      <div
+                                        key={`${colorName}-slot-${slotIdx}`}
+                                        className="relative aspect-square overflow-hidden rounded-lg bg-neutral-100 ring-1 ring-sky-300 dark:bg-[#1E1E1E] dark:ring-sky-500/40"
+                                      >
+                                        <img
+                                          src={form.images[imgIdx]}
+                                          alt={`${colorName} photo ${slotIdx + 1}`}
+                                          referrerPolicy="no-referrer"
+                                          className="h-full w-full object-cover"
+                                        />
+                                        <span className="absolute top-1 left-1 rounded bg-black/70 px-1 text-[9px] font-bold text-white tabular-nums">
+                                          {slotIdx + 1}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleToggleColorImageIndex(colorName, imgIdx)}
+                                          title={`Remove this photo from ${colorName}`}
+                                          aria-label={`Remove photo ${slotIdx + 1} from ${colorName}`}
+                                          className="absolute top-1 right-1 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-red-600/95 text-white shadow hover:bg-red-700"
+                                        >
+                                          <X className="h-3 w-3" />
+                                        </button>
+                                      </div>
+                                    );
+                                  }
+                                  return (
+                                    <label
+                                      key={`${colorName}-slot-empty-${slotIdx}`}
+                                      title={`Upload photo ${slotIdx + 1} for ${colorName}`}
+                                      className={`flex aspect-square flex-col items-center justify-center gap-0.5 rounded-lg border border-dashed text-[10px] font-semibold transition-colors ${
+                                        isUploadingThis || form.images.length >= MAX_PRODUCT_IMAGES
+                                          ? 'cursor-not-allowed border-neutral-200 bg-neutral-50 text-neutral-300 dark:border-white/10 dark:bg-[#1A1A1A] dark:text-neutral-600'
+                                          : 'cursor-pointer border-sky-300/80 bg-sky-50/40 text-sky-600 hover:bg-sky-50 dark:border-sky-500/30 dark:bg-sky-500/5 dark:text-[#7DD3FC]'
+                                      }`}
+                                    >
+                                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                                      <span className="tabular-nums">{slotIdx + 1}</span>
+                                      <input
+                                        type="file"
+                                        multiple
+                                        accept="image/jpeg,image/png,image/webp"
+                                        disabled={isUploadingThis || form.images.length >= MAX_PRODUCT_IMAGES}
+                                        onChange={(e) => handleUploadColorPhoto(colorName, e)}
+                                        className="sr-only"
+                                      />
+                                    </label>
+                                  );
+                                })}
+                              </div>
+
+                              {/* Optional: link/unlink from already-uploaded gallery photos */}
+                              {form.images.length > 0 && (
+                                <div className="border-t border-black/5 pt-2 dark:border-white/10">
+                                  <p className="mb-1.5 text-[10px] font-semibold text-neutral-500 dark:text-neutral-400">
+                                    Or tap to link/unlink from gallery ({colorName}):
+                                  </p>
+                                  <div className="flex flex-wrap items-center gap-1.5">
                                     {form.images.map((imgSrc, imgIdx) => {
                                       const selected = mappedIndices.includes(imgIdx);
                                       return (
@@ -4590,7 +4728,7 @@ export function AdminPanel({
                                               : `Add Photo ${imgIdx + 1} to ${colorName}`
                                           }
                                           onClick={() => handleToggleColorImageIndex(colorName, imgIdx)}
-                                          className={`relative h-7 w-7 cursor-pointer overflow-hidden rounded transition-all ${
+                                          className={`relative h-8 w-8 cursor-pointer overflow-hidden rounded transition-all ${
                                             selected
                                               ? 'ring-2 ring-[#0284C7] dark:ring-[#29B6F6]'
                                               : 'opacity-45 ring-1 ring-black/10 hover:opacity-100'
@@ -4602,20 +4740,15 @@ export function AdminPanel({
                                             referrerPolicy="no-referrer"
                                             className="h-full w-full object-cover"
                                           />
+                                          <span className="absolute right-0 bottom-0 rounded-tl bg-black/70 px-0.5 text-[8px] font-bold leading-tight text-white tabular-nums">
+                                            {imgIdx + 1}
+                                          </span>
                                         </button>
                                       );
                                     })}
                                   </div>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveColor(colorName)}
-                                  aria-label={`Remove ${colorName} color`}
-                                  className="cursor-pointer rounded p-1 text-neutral-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15"
-                                >
-                                  <X className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -4624,7 +4757,7 @@ export function AdminPanel({
                       {/* Live Customer Preview */}
                       <div className="mt-3 rounded-lg bg-white p-2.5 ring-1 ring-emerald-200 dark:bg-[#121212] dark:ring-emerald-500/30">
                         <p className="text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
-                          Live Customer Preview · {activePreview} ({effectivePreviewIndices.length}{' '}
+                          Live Customer Preview · Only {activePreview} ({effectivePreviewIndices.length}{' '}
                           {effectivePreviewIndices.length === 1 ? 'photo' : 'photos'})
                         </p>
                         <div className="mt-1.5 flex items-center gap-2 overflow-x-auto pb-1">
@@ -4824,17 +4957,17 @@ export function AdminPanel({
               <div className="sm:col-span-2">
                 <div className="flex items-center justify-between">
                   <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-200">
-                    All Product Photos (up to 15)
+                    All Product Photos (up to {MAX_PRODUCT_IMAGES})
                   </label>
                   <span className="text-xs text-neutral-600 tabular-nums dark:text-neutral-400">
-                    {form.images.length} / 15 added
+                    {form.images.length} / {MAX_PRODUCT_IMAGES} added
                   </span>
                 </div>
 
                 <div className="mt-1.5 flex flex-wrap items-center gap-3">
                   <label
                     className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold ${
-                      form.images.length >= 15
+                      form.images.length >= MAX_PRODUCT_IMAGES
                         ? 'cursor-not-allowed bg-neutral-100 text-neutral-400 dark:bg-[#1E1E1E] dark:text-neutral-500'
                         : 'cursor-pointer bg-neutral-100 text-[#111827] hover:bg-neutral-200 dark:bg-[#1E1E1E] dark:text-neutral-100 dark:hover:bg-[#262626]'
                     }`}
@@ -4846,7 +4979,7 @@ export function AdminPanel({
                     <input
                       type="file"
                       multiple
-                      disabled={form.images.length >= 15 || uploadingImage}
+                      disabled={form.images.length >= MAX_PRODUCT_IMAGES || uploadingImage}
                       accept="image/jpeg,image/png,image/webp"
                       onChange={handleImageFileChange}
                       className="sr-only"
@@ -4865,7 +4998,7 @@ export function AdminPanel({
                   <button
                     type="button"
                     onClick={handleAddImageUrl}
-                    disabled={form.images.length >= 15}
+                    disabled={form.images.length >= MAX_PRODUCT_IMAGES}
                     className="cursor-pointer whitespace-nowrap rounded-lg bg-[#1B9E00] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#158000] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     Add URL
