@@ -13,14 +13,14 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: ['apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: './',
           name: 'Brand Store',
           short_name: 'Brand Store',
           description: 'Brand Store — everyday essentials with Razorpay prepaid checkout, Cash on Delivery, and worldwide shipping.',
           theme_color: '#fafafa',
-          background_color: '#fafafa',
+          background_color: '#ffffff',
           display: 'standalone',
           orientation: 'portrait-primary',
           start_url: './',

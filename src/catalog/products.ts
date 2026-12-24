@@ -1,4 +1,3 @@
-import saidulPoster from '../assets/images/saidul_store_poster_1797771302073.jpg';
 import heroShowcase from '../assets/images/hero_collection_showcase_1797762349478.jpg';
 import imgHeadphones from '../assets/images/product_wireless_headphones_1797762347845.jpg';
 import imgPourOver from '../assets/images/product_ceramic_pour_over_1797762350645.jpg';
@@ -9,8 +8,8 @@ import type { Product } from '../types';
 import { SEED_PRODUCTS } from './pricing';
 
 export const HERO_POSTER = {
-  src: saidulPoster,
-  alt: 'Saidul Store poster banner showcasing desk lamp, wireless headphones, waxed canvas backpack, and mechanical keyboard',
+  src: './assets/aistudio/1798093956953_57321ca6.png',
+  alt: "Brand Store Online Shopping — T-Shirts, Pants, Women's Wear, safe & secure payment, fast delivery, India & worldwide",
 };
 
 export const HERO_IMAGE = {

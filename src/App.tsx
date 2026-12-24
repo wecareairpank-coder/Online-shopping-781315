@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowRight,
   ArrowUpDown,
   Bell,
   Check,
@@ -1868,48 +1867,27 @@ export default function App() {
           <>
             {/* Section 1: Brand Store Top Poster Banner */}
             <section className="mx-auto max-w-6xl px-3 pt-4 sm:px-6 sm:pt-5 lg:px-8">
-              <div className="relative overflow-hidden rounded-2xl bg-[#111111] shadow-sm ring-1 ring-slate-200 dark:shadow-none dark:ring-white/12">
+              <button
+                type="button"
+                onClick={() => handleNavigate('store', 'collection')}
+                aria-label="Brand Store — Shop Now"
+                className="group block w-full cursor-pointer overflow-hidden rounded-2xl bg-[#04368A] shadow-sm ring-1 ring-slate-200 transition-transform duration-200 hover:shadow-md active:scale-[0.995] dark:shadow-none dark:ring-white/15"
+              >
                 {!posterImgFailed ? (
                   <img
                     src={HERO_POSTER.src}
-                    alt="Brand Store featured products poster"
-                    referrerPolicy="no-referrer"
+                    alt={HERO_POSTER.alt}
                     onError={() => setPosterImgFailed(true)}
-                    className="h-[220px] w-full object-cover object-right sm:h-[300px] lg:h-[340px]"
+                    className="block aspect-[1106/238] w-full object-cover"
                   />
                 ) : (
-                  <div className="h-[220px] w-full bg-[#111111] sm:h-[300px]" />
-                )}
-
-                <div className="absolute inset-0 bg-gradient-to-r from-black/95 via-black/80 to-black/25" />
-
-                <div className="absolute inset-0 flex flex-col justify-center p-5 sm:p-10 lg:p-14">
-                  <p className="text-xs font-semibold text-[#29B6F6]">
-                    Official Storefront
-                    <span className="mx-1.5" aria-hidden="true">·</span>
-                    Razorpay Online{settings.codEnabled && country === 'IN' ? ' & Cash on Delivery' : ''}
-                  </p>
-                  <h1 className="mt-2 max-w-xl text-balance font-display text-[clamp(1.9rem,4.4vw,3.5rem)] font-bold leading-[1.05] tracking-tight text-white">
-                    Brand Store
-                  </h1>
-                  <p className="mt-2.5 max-w-md text-xs leading-relaxed text-neutral-200 sm:text-[15px]">
-                    Everyday audio, watches, fashion, lighting &amp; essentials — shipped worldwide with Razorpay{settings.codEnabled && country === 'IN' ? ' and Cash on Delivery (India)' : ' prepaid checkout'}.
-                  </p>
-                  <div className="mt-4 flex flex-wrap items-center gap-3 sm:mt-5">
-                    <button
-                      type="button"
-                      onClick={() => handleNavigate('store', 'collection')}
-                      className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-full bg-[#1B9E00] px-5 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#158000] sm:text-sm"
-                    >
-                      <span>Shop Now</span>
-                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                    <span className="text-xs font-medium text-[#29B6F6]">
-                      Extra {activePromoPct}% off prepaid with {activePromoCode}
+                  <div className="flex aspect-[1106/238] w-full items-center justify-center bg-[#04368A] px-4 text-center text-white">
+                    <span className="font-display text-lg font-bold sm:text-2xl">
+                      Welcome to Brand Store
                     </span>
                   </div>
-                </div>
-              </div>
+                )}
+              </button>
             </section>
 
             {/* Section 2: Special Offer & Copy-Code Box */}
