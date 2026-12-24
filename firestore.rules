@@ -365,6 +365,63 @@ service cloud.firestore {
         data.updatedAt is string && data.updatedAt.size() <= 64;
     }
 
+    function isValidSavedBankDetails(bank) {
+      return bank is map &&
+        bank.size() <= 8 &&
+        bank.keys().hasOnly(['country', 'bankAccountHolder', 'bankName', 'accountNumber', 'ifscCode', 'upiId']) &&
+        isValidOptionalString(bank, 'country', 12) &&
+        isValidOptionalString(bank, 'bankAccountHolder', 100) &&
+        isValidOptionalString(bank, 'bankName', 100) &&
+        isValidOptionalString(bank, 'accountNumber', 48) &&
+        isValidOptionalString(bank, 'ifscCode', 32) &&
+        isValidOptionalString(bank, 'upiId', 120);
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['userId', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'userId', 'displayName', 'email', 'photoURL', 'country',
+          'joinedAt', 'lastSeenAt', 'payoutCountry', 'payoutMethod',
+          'savedUpiId', 'savedBankDetails',
+          'resellerBlocked', 'resellerBlockedAt', 'resellerBlockReason', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        isValidOptionalString(data, 'displayName', 100) &&
+        isValidOptionalString(data, 'email', 120) &&
+        isValidOptionalString(data, 'photoURL', 500) &&
+        isValidOptionalString(data, 'country', 12) &&
+        isValidOptionalString(data, 'joinedAt', 64) &&
+        isValidOptionalString(data, 'lastSeenAt', 64) &&
+        isValidOptionalString(data, 'payoutCountry', 12) &&
+        (!('payoutMethod' in data) || data.payoutMethod in ['UPI', 'Bank']) &&
+        isValidOptionalString(data, 'savedUpiId', 120) &&
+        (!('savedBankDetails' in data) || isValidSavedBankDetails(data.savedBankDetails)) &&
+        (!('resellerBlocked' in data) || data.resellerBlocked is bool) &&
+        isValidOptionalString(data, 'resellerBlockedAt', 64) &&
+        isValidOptionalString(data, 'resellerBlockReason', 240) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidBankLock(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'type', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'type', 'country', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id.matches('^(bank|upi)_[a-f0-9]{16,64}$') &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.type in ['bank', 'upi'] &&
+        isValidOptionalString(data, 'country', 12) &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidResellerBlock(data) {
+      return data.keys().hasAll(['resellerId', 'blocked', 'updatedAt']) &&
+        data.keys().hasOnly(['resellerId', 'blocked', 'reason', 'updatedAt']) &&
+        isValidId(data.resellerId) &&
+        data.blocked is bool &&
+        isValidOptionalString(data, 'reason', 240) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
     // Health check document (read-only)
     match /test/connection {
       allow get: if false;
@@ -583,6 +640,8 @@ service cloud.firestore {
         incoming().amountInr == existing().amountInr &&
         incoming().payoutMethod == existing().payoutMethod &&
         incoming().payoutDetails == existing().payoutDetails &&
+        (!('country' in existing()) || incoming().country == existing().country) &&
+        (!('bankDetails' in existing()) || incoming().bankDetails == existing().bankDetails) &&
         incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(withdrawalId) && isAdmin();
     }
@@ -613,12 +672,62 @@ service cloud.firestore {
         isValidResellerOrder(incoming()) &&
         incoming().status == 'Pending' &&
         incoming().buyerId == request.auth.uid &&
-        incoming().totalMarginInr == incoming().marginPerUnitInr * incoming().quantity;
+        incoming().totalMarginInr == incoming().marginPerUnitInr * incoming().quantity &&
+        exists(/databases/$(database)/documents/orders/$(incoming().orderNumber)) &&
+        get(/databases/$(database)/documents/orders/$(incoming().orderNumber)).data.userId == request.auth.uid &&
+        (
+          !exists(/databases/$(database)/documents/resellerBlocks/$(incoming().resellerId)) ||
+          get(/databases/$(database)/documents/resellerBlocks/$(incoming().resellerId)).data.blocked != true
+        );
       allow update: if isValidId(resellerOrderId) && isAdmin() &&
         isValidResellerOrder(incoming()) &&
         incoming().resellerId == existing().resellerId &&
         incoming().totalMarginInr == existing().totalMarginInr;
       allow delete: if isValidId(resellerOrderId) && isAdmin();
+    }
+
+    // Customer profiles, online presence & saved bank details (owner or admin only; resellerBlocked is admin-only)
+    match /userProfiles/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerifiedUser() && isValidUserProfile(incoming()) && (
+        isAdmin() || (
+          request.auth.uid == userId &&
+          incoming().userId == request.auth.uid &&
+          (!('resellerBlocked' in incoming()) || incoming().resellerBlocked == false) &&
+          !('resellerBlockedAt' in incoming()) &&
+          !('resellerBlockReason' in incoming())
+        )
+      );
+      allow update: if isValidId(userId) && isVerifiedUser() && isValidUserProfile(incoming()) && (
+        isAdmin() || (
+          request.auth.uid == userId &&
+          incoming().userId == existing().userId &&
+          !incoming().diff(existing()).affectedKeys().hasAny(['resellerBlocked', 'resellerBlockedAt', 'resellerBlockReason', 'joinedAt'])
+        )
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Global uniqueness hash locks for bank accounts & UPI IDs (one bank/UPI per customer account)
+    match /bankAccountLocks/{lockId} {
+      allow get: if isVerifiedUser() && lockId.matches('^(bank|upi)_[a-f0-9]{16,64}$');
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidBankLock(incoming()) &&
+        incoming().id == lockId &&
+        incoming().ownerId == request.auth.uid;
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // Public non-PII reseller block flags (read-only for everyone; writable only by admin)
+    match /resellerBlocks/{resellerId} {
+      allow get: if isValidId(resellerId);
+      allow list: if isAdmin();
+      allow create, update: if isValidId(resellerId) && isAdmin() && isValidResellerBlock(incoming()) &&
+        incoming().resellerId == resellerId;
+      allow delete: if isValidId(resellerId) && isAdmin();
     }
   }
 }

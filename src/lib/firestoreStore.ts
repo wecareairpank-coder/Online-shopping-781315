@@ -25,10 +25,13 @@ import type {
   ProductReview,
   ProductStats,
   ReferralRecord,
+  ResellerBlockRecord,
   ResellerOrderRecord,
+  SavedBankDetails,
   StoreNotification,
   StoreNotificationType,
   StoreSettings,
+  UserProfileRecord,
   WalletRecord,
   WithdrawalRequest,
   WithdrawalStatus,
@@ -1039,8 +1042,8 @@ export async function createWithdrawalRequest(input: {
         country: input.bankDetails.country.trim().toUpperCase().slice(0, 12),
         bankAccountHolder: input.bankDetails.bankAccountHolder.trim().slice(0, 100),
         bankName: input.bankDetails.bankName.trim().slice(0, 100),
-        accountNumber: input.bankDetails.accountNumber.trim().slice(0, 48),
-        ifscCode: input.bankDetails.ifscCode.trim().slice(0, 32),
+        accountNumber: input.bankDetails.accountNumber.replace(/[\s-]+/g, '').toUpperCase().slice(0, 48),
+        ifscCode: input.bankDetails.ifscCode.replace(/\s+/g, '').toUpperCase().slice(0, 32),
         upiId: input.bankDetails.upiId ? input.bankDetails.upiId.trim().slice(0, 120) : undefined,
       })
     : undefined;
@@ -1420,4 +1423,360 @@ export async function autoCreditEligibleResellerMargins(): Promise<number> {
   }
   return count;
 }
+
+/* ==================== USER PROFILES, ONLINE PRESENCE & RESELLER CONTROLS ==================== */
+
+async function sha256Hex(raw: string): Promise<string> {
+  const normalized = raw.trim();
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const bytes = new TextEncoder().encode(normalized);
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // fallback deterministic hash below
+  }
+  let h1 = 0xdeadbeef ^ normalized.length;
+  let h2 = 0x41c6ce57 ^ normalized.length;
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+export async function buildBankLockId(country: string, accountNumber: string): Promise<string> {
+  const cleanCountry = (country || 'IN').trim().toUpperCase();
+  const cleanAcc = (accountNumber || '').replace(/[\s-]+/g, '').toUpperCase();
+  const hash = await sha256Hex(`${cleanCountry}:${cleanAcc}`);
+  return `bank_${hash.slice(0, 64)}`;
+}
+
+export async function buildUpiLockId(upiId: string): Promise<string> {
+  const cleanUpi = (upiId || '').trim().toLowerCase();
+  const hash = await sha256Hex(`upi:${cleanUpi}`);
+  return `upi_${hash.slice(0, 64)}`;
+}
+
+export async function upsertMyUserProfile(country?: string): Promise<UserProfileRecord | null> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return null;
+  const uid = sanitizeDocId(user.uid);
+  const nowIso = new Date().toISOString();
+  const ref = doc(db, 'userProfiles', uid);
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      const existing = existingSnap.data() as UserProfileRecord;
+      const patch = stripUndefined({
+        displayName: (user.displayName || existing.displayName || 'Customer').slice(0, 100),
+        email: (user.email || existing.email || '').slice(0, 120),
+        photoURL: user.photoURL ? user.photoURL.slice(0, 500) : existing.photoURL,
+        country: country ? country.trim().toUpperCase().slice(0, 12) : existing.country,
+        lastSeenAt: nowIso,
+        updatedAt: nowIso,
+      });
+      await setDoc(ref, patch, { merge: true });
+      return { ...existing, ...patch } as UserProfileRecord;
+    }
+    const created: UserProfileRecord = stripUndefined({
+      userId: uid,
+      displayName: (user.displayName || 'Customer').slice(0, 100),
+      email: (user.email || '').slice(0, 120),
+      photoURL: user.photoURL ? user.photoURL.slice(0, 500) : undefined,
+      country: country ? country.trim().toUpperCase().slice(0, 12) : 'IN',
+      joinedAt: nowIso,
+      lastSeenAt: nowIso,
+      resellerBlocked: false,
+      updatedAt: nowIso,
+    }) as unknown as UserProfileRecord;
+    await setDoc(ref, created);
+    return created;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.WRITE, `userProfiles/${uid}`);
+    return null;
+  }
+}
+
+export async function fetchMyUserProfile(): Promise<UserProfileRecord | null> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return null;
+  const uid = sanitizeDocId(user.uid);
+  try {
+    const snap = await getDoc(doc(db, 'userProfiles', uid));
+    return snap.exists() ? (snap.data() as UserProfileRecord) : null;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.GET, `userProfiles/${uid}`);
+    return null;
+  }
+}
+
+export async function fetchAllUserProfiles(): Promise<UserProfileRecord[]> {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedAdminEmail(user)) return [];
+  try {
+    const snap = await getDocs(query(collection(db, 'userProfiles'), limit(300)));
+    const list: UserProfileRecord[] = [];
+    snap.forEach((d) => list.push(d.data() as UserProfileRecord));
+    list.sort((a, b) => (b.lastSeenAt || b.joinedAt || '').localeCompare(a.lastSeenAt || a.joinedAt || ''));
+    return list;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.LIST, 'userProfiles');
+    return [];
+  }
+}
+
+export function subscribeAllUserProfiles(
+  onUpdate: (profiles: UserProfileRecord[]) => void
+): () => void {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedAdminEmail(user)) return () => {};
+  return onSnapshot(
+    query(collection(db, 'userProfiles'), limit(300)),
+    (snap) => {
+      const list: UserProfileRecord[] = [];
+      snap.forEach((d) => list.push(d.data() as UserProfileRecord));
+      list.sort((a, b) => (b.lastSeenAt || b.joinedAt || '').localeCompare(a.lastSeenAt || a.joinedAt || ''));
+      onUpdate(list);
+    },
+    (err) => {
+      logFirestoreWarning(err, OperationType.LIST, 'userProfiles');
+    }
+  );
+}
+
+/**
+ * Verifies globally that a bank account or UPI ID is NOT already linked to another user account,
+ * and claims an immutable hash-lock document owned by the current user.
+ */
+export async function verifyAndClaimBankPayout(input: {
+  country: string;
+  method: 'UPI' | 'Bank';
+  bankDetails?: SavedBankDetails;
+  upiId?: string;
+}): Promise<{ ok: boolean; error?: string; lockIds?: string[] }> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    return { ok: false, error: 'Please sign in with Google first.' };
+  }
+  const uid = sanitizeDocId(user.uid);
+  const nowIso = new Date().toISOString();
+
+  const locksToClaim: Array<{ id: string; type: 'bank' | 'upi'; country?: string }> = [];
+  if (input.bankDetails && input.bankDetails.accountNumber) {
+    const bankLockId = await buildBankLockId(
+      input.bankDetails.country || input.country,
+      input.bankDetails.accountNumber
+    );
+    locksToClaim.push({
+      id: bankLockId,
+      type: 'bank',
+      country: (input.bankDetails.country || input.country || 'IN').toUpperCase().slice(0, 12),
+    });
+  }
+  const cleanUpi = (input.upiId || input.bankDetails?.upiId || '').trim();
+  if (cleanUpi) {
+    const upiLockId = await buildUpiLockId(cleanUpi);
+    locksToClaim.push({ id: upiLockId, type: 'upi', country: 'IN' });
+  }
+
+  if (locksToClaim.length === 0) {
+    return { ok: false, error: 'Enter valid bank account or UPI details.' };
+  }
+
+  const newLocks: Array<{ id: string; type: 'bank' | 'upi'; country?: string }> = [];
+  for (const lock of locksToClaim) {
+    try {
+      const snap = await getDoc(doc(db, 'bankAccountLocks', lock.id));
+      if (snap.exists()) {
+        const ownerId = (snap.data() as { ownerId?: string })?.ownerId;
+        if (ownerId && ownerId !== uid) {
+          return {
+            ok: false,
+            error:
+              lock.type === 'upi'
+                ? 'This UPI ID is already linked to another account on this website. Please use your own UPI ID.'
+                : 'This bank account number is already linked to another account on this website. One bank account cannot be used on multiple accounts.',
+          };
+        }
+      } else {
+        newLocks.push(lock);
+      }
+    } catch (err) {
+      logFirestoreWarning(err, OperationType.GET, `bankAccountLocks/${lock.id}`);
+      return { ok: false, error: 'Could not verify bank account uniqueness. Please try again.' };
+    }
+  }
+
+  if (newLocks.length > 0) {
+    const batch = writeBatch(db);
+    for (const lock of newLocks) {
+      batch.set(
+        doc(db, 'bankAccountLocks', lock.id),
+        stripUndefined({
+          id: lock.id,
+          ownerId: uid,
+          type: lock.type,
+          country: lock.country,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        })
+      );
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      logFirestoreWarning(err, OperationType.CREATE, 'bankAccountLocks');
+      return {
+        ok: false,
+        error:
+          'This bank account or UPI ID is already registered to another account on this website.',
+      };
+    }
+  }
+
+  return { ok: true, lockIds: locksToClaim.map((l) => l.id) };
+}
+
+export async function saveMyProfileBankDetails(input: {
+  country: string;
+  method: 'UPI' | 'Bank';
+  bankDetails?: SavedBankDetails;
+  upiId?: string;
+}): Promise<{ ok: boolean; error?: string; profile?: UserProfileRecord | null }> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    return { ok: false, error: 'Please sign in with Google first.' };
+  }
+  const claimRes = await verifyAndClaimBankPayout(input);
+  if (!claimRes.ok) {
+    return { ok: false, error: claimRes.error };
+  }
+
+  const uid = sanitizeDocId(user.uid);
+  const nowIso = new Date().toISOString();
+  const cleanCountry = (input.country || 'IN').trim().toUpperCase().slice(0, 12);
+  const cleanBank = input.bankDetails
+    ? (stripUndefined({
+        country: input.bankDetails.country.trim().toUpperCase().slice(0, 12),
+        bankAccountHolder: input.bankDetails.bankAccountHolder.trim().slice(0, 100),
+        bankName: input.bankDetails.bankName.trim().slice(0, 100),
+        accountNumber: input.bankDetails.accountNumber.replace(/[\s-]+/g, '').toUpperCase().slice(0, 48),
+        ifscCode: input.bankDetails.ifscCode.replace(/\s+/g, '').toUpperCase().slice(0, 32),
+        upiId: input.bankDetails.upiId ? input.bankDetails.upiId.trim().slice(0, 120) : undefined,
+      }) as unknown as SavedBankDetails)
+    : undefined;
+  const cleanUpi = (input.upiId || input.bankDetails?.upiId || '').trim().slice(0, 120);
+
+  const patch = stripUndefined({
+    userId: uid,
+    displayName: (user.displayName || 'Customer').slice(0, 100),
+    email: (user.email || '').slice(0, 120),
+    payoutCountry: cleanCountry,
+    payoutMethod: input.method,
+    savedUpiId: cleanUpi || undefined,
+    savedBankDetails: cleanBank,
+    lastSeenAt: nowIso,
+    updatedAt: nowIso,
+  });
+
+  try {
+    const existing = await fetchMyUserProfile();
+    if (!existing) {
+      await setDoc(
+        doc(db, 'userProfiles', uid),
+        stripUndefined({
+          ...patch,
+          country: cleanCountry,
+          joinedAt: nowIso,
+          resellerBlocked: false,
+        })
+      );
+    } else {
+      await setDoc(doc(db, 'userProfiles', uid), patch, { merge: true });
+    }
+    const updated = await fetchMyUserProfile();
+    return { ok: true, profile: updated };
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.WRITE, `userProfiles/${uid}`);
+    return { ok: false, error: 'Could not save bank details to your profile. Please try again.' };
+  }
+}
+
+export async function isResellerBlocked(resellerId: string): Promise<boolean> {
+  const cleanId = sanitizeDocId(resellerId);
+  if (!cleanId) return false;
+  try {
+    const snap = await getDoc(doc(db, 'resellerBlocks', cleanId));
+    if (!snap.exists()) return false;
+    return Boolean((snap.data() as ResellerBlockRecord).blocked);
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.GET, `resellerBlocks/${cleanId}`);
+    return false;
+  }
+}
+
+export async function fetchAllResellerBlocks(): Promise<Record<string, ResellerBlockRecord>> {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedAdminEmail(user)) return {};
+  const map: Record<string, ResellerBlockRecord> = {};
+  try {
+    const snap = await getDocs(query(collection(db, 'resellerBlocks'), limit(300)));
+    snap.forEach((d) => {
+      const rec = d.data() as ResellerBlockRecord;
+      if (rec?.resellerId) map[rec.resellerId] = rec;
+    });
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.LIST, 'resellerBlocks');
+  }
+  return map;
+}
+
+export async function setResellerBlockedStatus(
+  targetUserId: string,
+  blocked: boolean,
+  reason?: string
+): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedAdminEmail(user)) return false;
+  const cleanId = sanitizeDocId(targetUserId);
+  const nowIso = new Date().toISOString();
+  const cleanReason = (reason || '').trim().slice(0, 240);
+  try {
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, 'resellerBlocks', cleanId),
+      stripUndefined({
+        resellerId: cleanId,
+        blocked,
+        reason: blocked ? cleanReason || 'Disabled by store admin' : undefined,
+        updatedAt: nowIso,
+      })
+    );
+    batch.set(
+      doc(db, 'userProfiles', cleanId),
+      stripUndefined({
+        userId: cleanId,
+        resellerBlocked: blocked,
+        resellerBlockedAt: blocked ? nowIso : undefined,
+        resellerBlockReason: blocked ? cleanReason || 'Disabled by store admin' : undefined,
+        updatedAt: nowIso,
+      }),
+      { merge: true }
+    );
+    await batch.commit();
+    return true;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.WRITE, `resellerBlocks/${cleanId}`);
+    return false;
+  }
+}
+
+
 

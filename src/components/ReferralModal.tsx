@@ -30,8 +30,11 @@ import {
   fetchMyReferrals,
   fetchMyResellerOrders,
   fetchMyReviews,
+  fetchMyUserProfile,
   fetchMyWithdrawals,
   fetchWallet,
+  saveMyProfileBankDetails,
+  verifyAndClaimBankPayout,
 } from '../lib/firestoreStore';
 import type {
   CurrencyCode,
@@ -41,6 +44,7 @@ import type {
   ReferralRecord,
   ResellerOrderRecord,
   StoreSettings,
+  UserProfileRecord,
   WalletRecord,
   WithdrawalRequest,
 } from '../types';
@@ -69,11 +73,13 @@ interface ReferralModalProps {
   country: string;
   currency: CurrencyCode;
   wallet: WalletRecord | null;
+  userProfile?: UserProfileRecord | null;
   catalog?: Product[];
   orders?: OrderRecord[];
   wishlistCount?: number;
   reviewsMap?: Record<string, ProductReview[]>;
   onWalletUpdated: (next: WalletRecord | null) => void;
+  onProfileUpdated?: (next: UserProfileRecord | null) => void;
   onOpenProduct?: (product: Product) => void;
   onOpenOrders?: () => void;
   onOpenWishlist?: () => void;
@@ -156,11 +162,13 @@ export function ReferralModal({
   country,
   currency,
   wallet,
+  userProfile = null,
   catalog = [],
   orders = [],
   wishlistCount = 0,
   reviewsMap = {},
   onWalletUpdated,
+  onProfileUpdated,
   onOpenProduct,
   onOpenOrders,
   onOpenWishlist,
@@ -196,8 +204,16 @@ export function ReferralModal({
   const [bankCode, setBankCode] = useState('');
   const [upiId, setUpiId] = useState('');
   const [saveDetails, setSaveDetails] = useState(true);
+  const [savingBank, setSavingBank] = useState(false);
   const [wdSubmitting, setWdSubmitting] = useState(false);
   const [wdMsg, setWdMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [loadedProfile, setLoadedProfile] = useState<UserProfileRecord | null>(userProfile);
+
+  useEffect(() => {
+    setLoadedProfile(userProfile);
+  }, [userProfile]);
+
+  const activeProfile = loadedProfile || userProfile;
 
   const bankConfig = useMemo(() => getBankFieldConfig(payoutCountry), [payoutCountry]);
   const effectiveMethod: 'UPI' | 'Bank' = bankConfig.supportsUpi ? wdMethod : 'Bank';
@@ -206,11 +222,20 @@ export function ReferralModal({
     setAvatarFailed(false);
   }, [currentUser?.photoURL]);
 
-  useEffect(() => {
-    if (!open) return;
-    setActiveTab(initialTab);
-    setWdMsg(null);
-    const saved = readSavedPayout(currentUser?.uid, country);
+  const applyProfileOrLocalBank = (prof: UserProfileRecord | null, fallbackCountry: string) => {
+    if (prof?.savedBankDetails || prof?.savedUpiId) {
+      const resolvedCountry = (prof.payoutCountry || prof.savedBankDetails?.country || fallbackCountry || 'IN').toUpperCase();
+      setPayoutCountry(resolvedCountry);
+      setWdMethod(resolvedCountry === 'IN' && prof.payoutMethod === 'UPI' ? 'UPI' : 'Bank');
+      setBankHolder(prof.savedBankDetails?.bankAccountHolder || '');
+      setBankName(prof.savedBankDetails?.bankName || '');
+      setBankAccNo(prof.savedBankDetails?.accountNumber || '');
+      setBankAccConfirm(prof.savedBankDetails?.accountNumber || '');
+      setBankCode(prof.savedBankDetails?.ifscCode || '');
+      setUpiId(prof.savedUpiId || prof.savedBankDetails?.upiId || '');
+      return;
+    }
+    const saved = readSavedPayout(currentUser?.uid, fallbackCountry);
     setPayoutCountry(saved.country);
     setWdMethod(saved.method);
     setBankHolder(saved.bankAccountHolder);
@@ -219,22 +244,38 @@ export function ReferralModal({
     setBankAccConfirm(saved.accountNumber);
     setBankCode(saved.ifscCode);
     setUpiId(saved.upiId);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    setActiveTab(initialTab);
+    setWdMsg(null);
+    applyProfileOrLocalBank(activeProfile, country);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialTab, currentUser?.uid, country]);
 
   const loadData = async () => {
     if (!currentUser) return;
     setLoading(true);
     try {
-      const [w, refs, resellers, wds] = await Promise.all([
+      const [w, refs, resellers, wds, prof] = await Promise.all([
         fetchWallet(currentUser.uid),
         fetchMyReferrals(),
         fetchMyResellerOrders(),
         fetchMyWithdrawals(),
+        fetchMyUserProfile(),
       ]);
       onWalletUpdated(w);
       setReferrals(refs);
       setResellerOrders(resellers);
       setWithdrawals(wds);
+      if (prof) {
+        setLoadedProfile(prof);
+        onProfileUpdated?.(prof);
+        if (prof.savedBankDetails || prof.savedUpiId) {
+          applyProfileOrLocalBank(prof, country);
+        }
+      }
     } finally {
       setLoading(false);
     }
@@ -356,6 +397,110 @@ export function ReferralModal({
       )}`
     : '';
 
+  const validateAndBuildBankPayload = ():
+    | {
+        ok: true;
+        formattedDetails: string;
+        structuredBank?: {
+          country: string;
+          bankAccountHolder: string;
+          bankName: string;
+          accountNumber: string;
+          ifscCode: string;
+          upiId?: string;
+        };
+        cleanUpi?: string;
+      }
+    | { ok: false; error: string } => {
+    if (effectiveMethod === 'UPI') {
+      const cleanUpi = upiId.trim();
+      if (!/^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$/.test(cleanUpi)) {
+        return { ok: false, error: 'Enter a valid UPI ID (example: name@okicici).' };
+      }
+      return {
+        ok: true,
+        formattedDetails: `India | UPI: ${cleanUpi}`,
+        cleanUpi,
+      };
+    }
+
+    const validation = validateCountryBankDetails({
+      country: payoutCountry,
+      bankAccountHolder: bankHolder,
+      bankName,
+      accountNumber: bankAccNo,
+      confirmAccountNumber: bankAccConfirm,
+      ifscCode: bankCode,
+      upiId: bankConfig.supportsUpi ? upiId : undefined,
+    });
+    if (!validation.valid || !validation.sanitized) {
+      return { ok: false, error: validation.error || 'Please check your bank account details.' };
+    }
+    const s = validation.sanitized;
+    const parts = [
+      bankConfig.countryName,
+      s.bankAccountHolder,
+      s.bankName,
+      `A/C: ${s.accountNumber}`,
+      `${bankConfig.codeLabel.split('(')[0].trim()}: ${s.ifscCode}`,
+    ];
+    if (s.upiId) parts.push(`UPI: ${s.upiId}`);
+    return {
+      ok: true,
+      formattedDetails: parts.join(' | ').slice(0, 400),
+      structuredBank: s,
+      cleanUpi: s.upiId,
+    };
+  };
+
+  const persistLocalPayoutDraft = () => {
+    if (!currentUser?.uid) return;
+    try {
+      const draft: SavedPayoutDraft = {
+        country: payoutCountry,
+        method: effectiveMethod,
+        bankAccountHolder: bankHolder.trim(),
+        bankName: bankName.trim(),
+        accountNumber: bankAccNo.replace(/[\s-]+/g, '').toUpperCase(),
+        ifscCode: bankCode.replace(/\s+/g, '').toUpperCase(),
+        upiId: upiId.trim(),
+      };
+      localStorage.setItem(`${SAVED_PAYOUT_KEY_PREFIX}${currentUser.uid}`, JSON.stringify(draft));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleSaveBankToProfile = async () => {
+    setWdMsg(null);
+    const built = validateAndBuildBankPayload();
+    if (!built.ok) {
+      setWdMsg({ type: 'err', text: built.error });
+      return;
+    }
+    setSavingBank(true);
+    const res = await saveMyProfileBankDetails({
+      country: payoutCountry,
+      method: effectiveMethod,
+      bankDetails: built.structuredBank,
+      upiId: built.cleanUpi,
+    });
+    setSavingBank(false);
+    if (!res.ok) {
+      setWdMsg({ type: 'err', text: res.error || 'Could not save bank details.' });
+      return;
+    }
+    persistLocalPayoutDraft();
+    if (res.profile) {
+      setLoadedProfile(res.profile);
+      onProfileUpdated?.(res.profile);
+    }
+    setWdMsg({
+      type: 'ok',
+      text: `Saved ${bankConfig.countryName} ${effectiveMethod} details to your profile. This bank/UPI is now locked exclusively to your account.`,
+    });
+  };
+
   const handleWithdraw = async (e: FormEvent) => {
     e.preventDefault();
     setWdMsg(null);
@@ -375,76 +520,46 @@ export function ReferralModal({
       return;
     }
 
-    let formattedDetails = '';
-    let structuredBank:
-      | {
-          country: string;
-          bankAccountHolder: string;
-          bankName: string;
-          accountNumber: string;
-          ifscCode: string;
-          upiId?: string;
-        }
-      | undefined;
-
-    if (effectiveMethod === 'UPI') {
-      const cleanUpi = upiId.trim();
-      if (!/^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$/.test(cleanUpi)) {
-        setWdMsg({ type: 'err', text: 'Enter a valid UPI ID (example: name@okicici).' });
-        return;
-      }
-      formattedDetails = `India | UPI: ${cleanUpi}`;
-    } else {
-      const validation = validateCountryBankDetails({
-        country: payoutCountry,
-        bankAccountHolder: bankHolder,
-        bankName,
-        accountNumber: bankAccNo,
-        confirmAccountNumber: bankAccConfirm,
-        ifscCode: bankCode,
-        upiId: bankConfig.supportsUpi ? upiId : undefined,
-      });
-      if (!validation.valid || !validation.sanitized) {
-        setWdMsg({ type: 'err', text: validation.error || 'Please check your bank account details.' });
-        return;
-      }
-      const s = validation.sanitized;
-      structuredBank = s;
-      const parts = [
-        bankConfig.countryName,
-        s.bankAccountHolder,
-        s.bankName,
-        `A/C: ${s.accountNumber}`,
-        `${bankConfig.codeLabel.split('(')[0].trim()}: ${s.ifscCode}`,
-      ];
-      if (s.upiId) parts.push(`UPI: ${s.upiId}`);
-      formattedDetails = parts.join(' | ').slice(0, 400);
-    }
-
-    if (saveDetails && currentUser?.uid) {
-      try {
-        const draft: SavedPayoutDraft = {
-          country: payoutCountry,
-          method: effectiveMethod,
-          bankAccountHolder: bankHolder.trim(),
-          bankName: bankName.trim(),
-          accountNumber: bankAccNo.replace(/[\s-]+/g, '').toUpperCase(),
-          ifscCode: bankCode.replace(/\s+/g, '').toUpperCase(),
-          upiId: upiId.trim(),
-        };
-        localStorage.setItem(`${SAVED_PAYOUT_KEY_PREFIX}${currentUser.uid}`, JSON.stringify(draft));
-      } catch {
-        // ignore storage errors
-      }
+    const built = validateAndBuildBankPayload();
+    if (!built.ok) {
+      setWdMsg({ type: 'err', text: built.error });
+      return;
     }
 
     setWdSubmitting(true);
+    // Always enforce global uniqueness across website accounts before submitting withdrawal
+    const claimRes = await verifyAndClaimBankPayout({
+      country: payoutCountry,
+      method: effectiveMethod,
+      bankDetails: built.structuredBank,
+      upiId: built.cleanUpi,
+    });
+    if (!claimRes.ok) {
+      setWdSubmitting(false);
+      setWdMsg({ type: 'err', text: claimRes.error || 'Bank account or UPI ID is already linked to another account.' });
+      return;
+    }
+
+    if (saveDetails) {
+      persistLocalPayoutDraft();
+      const savedRes = await saveMyProfileBankDetails({
+        country: payoutCountry,
+        method: effectiveMethod,
+        bankDetails: built.structuredBank,
+        upiId: built.cleanUpi,
+      });
+      if (savedRes.ok && savedRes.profile) {
+        setLoadedProfile(savedRes.profile);
+        onProfileUpdated?.(savedRes.profile);
+      }
+    }
+
     const res = await createWithdrawalRequest({
       amountInr: amt,
       payoutMethod: effectiveMethod,
-      payoutDetails: formattedDetails,
+      payoutDetails: built.formattedDetails,
       country: payoutCountry,
-      bankDetails: structuredBank,
+      bankDetails: built.structuredBank,
     });
     setWdSubmitting(false);
     if (!res.ok) {
@@ -783,11 +898,17 @@ export function ReferralModal({
                       onClick={() => setActiveTab('withdraw')}
                       className="flex w-full cursor-pointer items-center justify-between gap-3 bg-white px-4 py-3 text-left text-xs font-semibold text-[#111827] hover:bg-slate-50 dark:bg-[#161616] dark:text-white dark:hover:bg-white/5"
                     >
-                      <span className="flex items-center gap-2.5">
-                        <Landmark className="h-4 w-4 text-[#1B9E00]" aria-hidden="true" />
-                        <span>Withdraw to {userCountryMeta.name} Bank Account</span>
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Landmark className="h-4 w-4 shrink-0 text-[#1B9E00]" aria-hidden="true" />
+                        <span className="truncate">
+                          {activeProfile?.savedBankDetails
+                            ? `Saved Bank: ${activeProfile.savedBankDetails.bankName} (${maskAccount(activeProfile.savedBankDetails.accountNumber)})`
+                            : activeProfile?.savedUpiId
+                              ? `Saved UPI: ${activeProfile.savedUpiId}`
+                              : `Save & Withdraw (${userCountryMeta.name} Bank)`}
+                        </span>
                       </span>
-                      <ChevronRight className="h-4 w-4 text-slate-400" />
+                      <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
                     </button>
                     <button
                       type="button"
@@ -1091,6 +1212,15 @@ export function ReferralModal({
                       </div>
                     )}
 
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600 ring-1 ring-slate-200 dark:bg-white/5 dark:text-neutral-300 dark:ring-white/10">
+                      <span className="flex items-center gap-1.5">
+                        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#1B9E00]" aria-hidden="true" />
+                        <span>
+                          One bank account / UPI ID can only be linked to <strong>one</strong> account on this website.
+                        </span>
+                      </span>
+                    </div>
+
                     <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-[11px] text-slate-600 dark:text-neutral-300">
                       <input
                         type="checkbox"
@@ -1098,7 +1228,7 @@ export function ReferralModal({
                         onChange={(e) => setSaveDetails(e.target.checked)}
                         className="h-3.5 w-3.5 rounded accent-[#1B9E00]"
                       />
-                      <span>Save these bank details on this device for next withdrawal</span>
+                      <span>Save these bank details to my profile for future withdrawals</span>
                     </label>
 
                     {wdMsg && (
@@ -1113,18 +1243,32 @@ export function ReferralModal({
                       </p>
                     )}
 
-                    <button
-                      type="submit"
-                      disabled={wdSubmitting || balance < minWithdrawInr}
-                      className="flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#1B9E00] px-5 py-2 text-xs font-bold text-white hover:bg-[#158000] disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <Landmark className="h-4 w-4" aria-hidden="true" />
-                      <span>
-                        {wdSubmitting
-                          ? 'Submitting Request...'
-                          : `Request Withdrawal (${bankConfig.countryName})`}
-                      </span>
-                    </button>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveBankToProfile()}
+                        disabled={savingBank || wdSubmitting}
+                        className="flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 rounded-full border border-[#0284C7] bg-sky-50 px-4 py-2 text-xs font-bold text-[#0284C7] transition-colors hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#29B6F6]/60 dark:bg-sky-500/15 dark:text-[#29B6F6] dark:hover:bg-sky-500/25"
+                      >
+                        <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                        <span>
+                          {savingBank ? 'Saving to Profile...' : 'Save Bank Details'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="submit"
+                        disabled={wdSubmitting || savingBank || balance < minWithdrawInr}
+                        className="flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#1B9E00] px-5 py-2 text-xs font-bold text-white hover:bg-[#158000] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <Landmark className="h-4 w-4" aria-hidden="true" />
+                        <span>
+                          {wdSubmitting
+                            ? 'Submitting...'
+                            : `Withdraw (${bankConfig.countryName})`}
+                        </span>
+                      </button>
+                    </div>
                   </form>
 
                   {/* Withdrawal History */}

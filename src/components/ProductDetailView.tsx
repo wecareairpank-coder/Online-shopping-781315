@@ -67,6 +67,7 @@ interface ProductDetailViewProps {
   currentUserName?: string;
   currentUserEmail?: string;
   incomingReseller?: ResellerContext | null;
+  isResellerBlocked?: boolean;
   onWalletUpdated?: (wallet: WalletRecord) => void;
   onSignIn?: () => void;
   onBack: () => void;
@@ -108,6 +109,7 @@ export function ProductDetailView({
   currentUserName,
   currentUserEmail,
   incomingReseller,
+  isResellerBlocked = false,
   onWalletUpdated,
   onSignIn,
   onBack,
@@ -179,7 +181,7 @@ export function ProductDetailView({
         resellerName: activeIncomingReseller.resellerName,
         resellerMarginInr: activeIncomingReseller.marginInr,
       }
-    : resellOpen && parsedDraftMargin > 0 && currentUserId
+    : !isResellerBlocked && resellOpen && parsedDraftMargin > 0 && currentUserId
       ? {
           resellerId: currentUserId,
           resellerName: currentUserName || 'Reseller',
@@ -816,36 +818,56 @@ export function ProductDetailView({
 
           {/* Resell & Earn Margin (hidden when viewing someone else's resell link) */}
           {!activeIncomingReseller && !product.isDigital && (
-            <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 dark:border-emerald-500/30 dark:bg-emerald-500/10">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <TrendingUp className="h-4 w-4 shrink-0 text-[#15803D] dark:text-emerald-400" aria-hidden="true" />
+            <div
+              className={`mt-4 rounded-xl border p-3.5 ${
+                isResellerBlocked
+                  ? 'border-red-200 bg-red-50/70 dark:border-red-500/30 dark:bg-red-500/10'
+                  : 'border-emerald-200 bg-emerald-50/60 dark:border-emerald-500/30 dark:bg-emerald-500/10'
+              }`}
+            >
+              {isResellerBlocked ? (
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
                   <div>
-                    <p className="text-xs font-bold text-emerald-950 dark:text-emerald-200">
-                      Resell &amp; Earn Margin
+                    <p className="text-xs font-bold text-red-800 dark:text-red-300">
+                      Reselling Disabled on Your Account
                     </p>
-                    <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
-                      Add your margin — credited to your wallet 7 days after delivery!
+                    <p className="mt-0.5 text-[11px] text-red-700/90 dark:text-red-300/80">
+                      The store admin has paused reselling access for your account. You can still buy products normally.
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!currentUserId && onSignIn) {
-                      onSignIn();
-                      return;
-                    }
-                    setResellOpen((v) => !v);
-                  }}
-                  className="cursor-pointer rounded-full bg-[#15803D] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#166534]"
-                >
-                  {resellOpen ? 'Close' : currentUserId ? 'Add Margin' : 'Sign in to Resell'}
-                </button>
-              </div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <TrendingUp className="h-4 w-4 shrink-0 text-[#15803D] dark:text-emerald-400" aria-hidden="true" />
+                      <div>
+                        <p className="text-xs font-bold text-emerald-950 dark:text-emerald-200">
+                          Resell &amp; Earn Margin
+                        </p>
+                        <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
+                          Add your margin — credited to your wallet 7 days after delivery!
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!currentUserId && onSignIn) {
+                          onSignIn();
+                          return;
+                        }
+                        setResellOpen((v) => !v);
+                      }}
+                      className="cursor-pointer rounded-full bg-[#15803D] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#166534]"
+                    >
+                      {resellOpen ? 'Close' : currentUserId ? 'Add Margin' : 'Sign in to Resell'}
+                    </button>
+                  </div>
 
-              {resellOpen && currentUserId && (
-                <div className="mt-3 space-y-2.5 border-t border-emerald-200 pt-3 dark:border-emerald-500/25">
+                  {resellOpen && currentUserId && (
+                    <div className="mt-3 space-y-2.5 border-t border-emerald-200 pt-3 dark:border-emerald-500/25">
                   <div className="flex items-center gap-2">
                     <label htmlFor="resell-margin" className="text-[11px] font-bold text-emerald-950 dark:text-emerald-100">
                       Your Margin (INR / item)
@@ -900,7 +922,9 @@ export function ProductDetailView({
                       </p>
                     </>
                   )}
-                </div>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}

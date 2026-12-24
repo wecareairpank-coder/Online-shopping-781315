@@ -249,6 +249,55 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "userId", "productId", "reviewId", "rewardAmountInr", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private customer profile containing presence heartbeat, saved unique bank details, and admin-controlled reseller access flag.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "country": { "type": "string", "maxLength": 12 },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "payoutCountry": { "type": "string", "maxLength": 12 },
+        "payoutMethod": { "type": "string", "enum": ["UPI", "Bank"] },
+        "savedUpiId": { "type": "string", "maxLength": 120 },
+        "savedBankDetails": { "type": "object" },
+        "resellerBlocked": { "type": "boolean" },
+        "resellerBlockedAt": { "type": "string", "format": "date-time" },
+        "resellerBlockReason": { "type": "string", "maxLength": 240 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "updatedAt"]
+    },
+    "BankAccountLock": {
+      "title": "BankAccountLock",
+      "description": "One-way SHA-256 hash lock guaranteeing a bank account or UPI ID cannot be reused across multiple customer accounts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["bank", "upi"] },
+        "country": { "type": "string", "maxLength": 12 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "type", "createdAt", "updatedAt"]
+    },
+    "ResellerBlock": {
+      "title": "ResellerBlock",
+      "description": "Non-PII admin-managed flag indicating whether a user is blocked from reselling.",
+      "type": "object",
+      "properties": {
+        "resellerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "blocked": { "type": "boolean" },
+        "reason": { "type": "string", "maxLength": 240 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["resellerId", "blocked", "updatedAt"]
     }
   },
   "firestore": {
@@ -303,6 +352,18 @@
     "/reviewRewards/{claimId}": {
       "schema": { "$ref": "#/entities/ReviewReward" },
       "description": "Immutable one-time review reward receipts used to verify atomic wallet credits."
+    },
+    "/userProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private customer profiles, online heartbeat timestamps, and saved bank payout details."
+    },
+    "/bankAccountLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/BankAccountLock" },
+      "description": "One-way hash locks enforcing one bank account / UPI ID per customer account."
+    },
+    "/resellerBlocks/{resellerId}": {
+      "schema": { "$ref": "#/entities/ResellerBlock" },
+      "description": "Public non-PII reseller block flags managed by verified admins."
     }
   }
 }

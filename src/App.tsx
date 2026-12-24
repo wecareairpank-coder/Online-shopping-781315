@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   Copy,
   CreditCard,
-  Globe,
   Mail,
   MessageCircle,
   RotateCcw,
@@ -29,13 +28,11 @@ import { ProductDetailView, type ResellerContext } from './components/ProductDet
 import { ReferralModal } from './components/ReferralModal';
 import { WishlistDrawer } from './components/WishlistDrawer';
 import {
-  COUNTRIES,
   DEFAULT_STORE_SETTINGS,
   fetchLiveExchangeRates,
   formatMoney,
   getCountryByCode,
   isProductCodEligible,
-  SUPPORTED_CURRENCIES,
 } from './catalog/pricing';
 import { HERO_POSTER, hydrateProductImages, PRODUCTS } from './catalog/products';
 import {
@@ -56,6 +53,7 @@ import {
   fetchCloudSettings,
   fetchCloudWishlist,
   fetchWallet,
+  isResellerBlocked,
   markReferralProcessingOnOrder,
   registerPendingReferral,
   saveCloudOrder,
@@ -64,6 +62,7 @@ import {
   subscribeCloudSettings,
   toggleCloudProductLike,
   toggleCloudWishlist,
+  upsertMyUserProfile,
 } from './lib/firestoreStore';
 import {
   CartItem,
@@ -76,6 +75,7 @@ import {
   ProductStats,
   StoreNotification,
   StoreSettings,
+  UserProfileRecord,
   WalletRecord,
 } from './types';
 import { detectVisitorCountryCode, guessInitialCountryCode } from './utils/countryDetect';
@@ -96,7 +96,7 @@ const ORDERS_STORAGE_KEY = 'saidul_store_orders_v1';
 const PROMO_STORAGE_KEY = 'saidul_store_promo_v1';
 const COUNTRY_STORAGE_KEY = 'saidul_store_country_v1';
 const CURRENCY_STORAGE_KEY = 'saidul_store_currency_v1';
-const COUNTRY_MANUAL_KEY = 'brand_store_country_manual_v1';
+const ADMIN_PREVIEW_COUNTRY_KEY = 'brand_store_admin_country_override_v1';
 const THEME_STORAGE_KEY = 'brand_store_theme_v1';
 const WISHLIST_STORAGE_KEY = 'brand_store_wishlist_v1';
 const LIKES_STORAGE_KEY = 'brand_store_likes_v1';
@@ -145,27 +145,10 @@ export default function App() {
   const [appliedPromo, setAppliedPromo] = useState<string>(() =>
     readStorage<string>(PROMO_STORAGE_KEY, '')
   );
-  const [country, setCountry] = useState<string>(() => {
-    try {
-      if (localStorage.getItem(COUNTRY_MANUAL_KEY) === 'true') {
-        return readStorage<string>(COUNTRY_STORAGE_KEY, guessInitialCountryCode());
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return guessInitialCountryCode();
-  });
-  const [currency, setCurrency] = useState<CurrencyCode>(() => {
-    try {
-      if (localStorage.getItem(COUNTRY_MANUAL_KEY) === 'true') {
-        const fallbackMeta = getCountryByCode(guessInitialCountryCode());
-        return readStorage<CurrencyCode>(CURRENCY_STORAGE_KEY, fallbackMeta.currency);
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return getCountryByCode(guessInitialCountryCode()).currency;
-  });
+  const [country, setCountry] = useState<string>(() => guessInitialCountryCode());
+  const [currency, setCurrency] = useState<CurrencyCode>(
+    () => getCountryByCode(guessInitialCountryCode()).currency
+  );
   const [fxVersion, setFxVersion] = useState(0);
   const [bagOpen, setBagOpen] = useState(false);
   const [wishlistOpen, setWishlistOpen] = useState(false);
@@ -226,6 +209,9 @@ export default function App() {
   const [newProductAlert, setNewProductAlert] = useState<Product | null>(null);
   const [referralOpen, setReferralOpen] = useState(false);
   const [wallet, setWallet] = useState<WalletRecord | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfileRecord | null>(null);
+  const countryRef = useRef<string>(country);
+  const lastHeartbeatRef = useRef<number>(0);
   const [notificationsList, setNotificationsList] = useState<StoreNotification[]>([]);
   const [lastSeenNotifId, setLastSeenNotifId] = useState<string>(() => {
     try {
@@ -312,6 +298,10 @@ export default function App() {
     currencyRef.current = currency;
   }, [currency]);
 
+  useEffect(() => {
+    countryRef.current = country;
+  }, [country]);
+
   // Silently unlock audio context on first interaction so new-product chimes can play automatically
   // and gently prompt for browser notification permission once when alerts are ON
   useEffect(() => {
@@ -330,7 +320,7 @@ export default function App() {
     return () => window.removeEventListener('pointerdown', unlock);
   }, []);
 
-  // Load live INR exchange rates and auto-detect visitor country/currency if not manually chosen
+  // Load live INR exchange rates and always auto-detect visitor country/currency on load
   useEffect(() => {
     let active = true;
     void fetchLiveExchangeRates().then((updated) => {
@@ -338,25 +328,29 @@ export default function App() {
         setFxVersion((v) => v + 1);
       }
     });
-    let isManual = false;
-    try {
-      isManual = localStorage.getItem(COUNTRY_MANUAL_KEY) === 'true';
-    } catch {
-      isManual = false;
-    }
-    if (!isManual) {
-      void detectVisitorCountryCode().then((detectedCode) => {
-        if (!active || !detectedCode) return;
-        try {
-          if (localStorage.getItem(COUNTRY_MANUAL_KEY) === 'true') return;
-        } catch {
-          // ignore storage errors
+    void detectVisitorCountryCode().then((detectedCode) => {
+      if (!active || !detectedCode) return;
+      // Preserve manual preview override only if the signed-in user is a verified admin
+      try {
+        if (
+          isVerifiedAdminEmail(auth.currentUser) &&
+          localStorage.getItem(ADMIN_PREVIEW_COUNTRY_KEY) === 'true'
+        ) {
+          const saved = readStorage<string>(COUNTRY_STORAGE_KEY, '');
+          if (saved) {
+            const adminMeta = getCountryByCode(saved);
+            setCountry(adminMeta.code);
+            setCurrency(adminMeta.currency);
+            return;
+          }
         }
-        const meta = getCountryByCode(detectedCode);
-        setCountry(meta.code);
-        setCurrency(meta.currency);
-      });
-    }
+      } catch {
+        // ignore storage errors
+      }
+      const meta = getCountryByCode(detectedCode);
+      setCountry(meta.code);
+      setCurrency(meta.currency);
+    });
     return () => {
       active = false;
     };
@@ -605,14 +599,33 @@ export default function App() {
       setFirebaseUser(user);
       if (!user) {
         setWallet(null);
+        setUserProfile(null);
         if (viewRef.current === 'admin') {
           setView('store');
         }
         return;
       }
       if (!user.emailVerified) return;
+      if (isVerifiedAdminEmail(user)) {
+        try {
+          if (localStorage.getItem(ADMIN_PREVIEW_COUNTRY_KEY) === 'true') {
+            const saved = readStorage<string>(COUNTRY_STORAGE_KEY, '');
+            if (saved) {
+              const adminMeta = getCountryByCode(saved);
+              setCountry(adminMeta.code);
+              setCurrency(adminMeta.currency);
+            }
+          }
+        } catch {
+          // ignore storage errors
+        }
+      }
       fetchWallet(user.uid).then((w) => {
         if (active) setWallet(w);
+      });
+      lastHeartbeatRef.current = Date.now();
+      upsertMyUserProfile(countryRef.current).then((prof) => {
+        if (active && prof) setUserProfile(prof);
       });
       try {
         const pendingRef = localStorage.getItem(PENDING_REF_KEY);
@@ -788,10 +801,18 @@ export default function App() {
         Number.isFinite(rawMargin) &&
         rawMargin > 0
       ) {
-        setIncomingReseller({
+        const candidate: ResellerContext = {
           resellerId: resellerUid,
           marginInr: Math.min(50000, Math.round(rawMargin)),
           resellerName,
+        };
+        setIncomingReseller(candidate);
+        void isResellerBlocked(resellerUid).then((blocked) => {
+          if (blocked) {
+            setIncomingReseller((curr) =>
+              curr && curr.resellerId === resellerUid ? null : curr
+            );
+          }
         });
       } else {
         setIncomingReseller(null);
@@ -802,6 +823,29 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, [catalog]);
+
+  // Keep verified customer online presence heartbeat updated (every 2 minutes while tab visible)
+  useEffect(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified) return;
+    const pingPresence = (force = false) => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (!force && now - lastHeartbeatRef.current < 110_000) return;
+      lastHeartbeatRef.current = now;
+      void upsertMyUserProfile(countryRef.current).then((prof) => {
+        if (prof) setUserProfile(prof);
+      });
+    };
+    const intervalId = window.setInterval(() => pingPresence(true), 120_000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') pingPresence(false);
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [firebaseUser?.uid, firebaseUser?.emailVerified]);
 
   useEffect(() => {
     try {
@@ -1352,7 +1396,7 @@ export default function App() {
       }
       return next;
     });
-    void saveCloudOrder(orderWithUser);
+    const orderSavePromise = saveCloudOrder(orderWithUser);
     if (orderWithUser.walletUsedInr && orderWithUser.walletUsedInr > 0) {
       void deductWalletForOrder(orderWithUser.walletUsedInr).then((nextWallet) => {
         if (nextWallet) setWallet(nextWallet);
@@ -1377,11 +1421,14 @@ export default function App() {
           };
         });
       if (resellerEntries.length > 0) {
-        void createResellerOrdersForOrder(
-          orderWithUser.orderNumber,
-          orderWithUser.customer.fullName,
-          resellerEntries
-        );
+        void orderSavePromise.then((saved) => {
+          if (!saved) return;
+          return createResellerOrdersForOrder(
+            orderWithUser.orderNumber,
+            orderWithUser.customer.fullName,
+            resellerEntries
+          );
+        });
       }
     }
     setIncomingReseller(null);
@@ -1395,11 +1442,13 @@ export default function App() {
   const whatsappDigits = (settings.supportWhatsapp || '').replace(/\D/g, '');
   const activeCountryMeta = getCountryByCode(country);
 
-  const handleCountryChange = (nextCode: string) => {
-    try {
-      localStorage.setItem(COUNTRY_MANUAL_KEY, 'true');
-    } catch {
-      // ignore storage errors
+  const handleCountryChange = (nextCode: string, fromAdminPanel = false) => {
+    if (fromAdminPanel) {
+      try {
+        localStorage.setItem(ADMIN_PREVIEW_COUNTRY_KEY, 'true');
+      } catch {
+        // ignore storage errors
+      }
     }
     setCountry(nextCode);
     const meta = getCountryByCode(nextCode);
@@ -1415,6 +1464,25 @@ export default function App() {
       setView('store');
       window.history.replaceState({ view: 'store', productId: null, seq: currentSeqRef.current }, '');
     }
+  };
+
+  const handleAutoDetectCountry = () => {
+    try {
+      localStorage.removeItem(ADMIN_PREVIEW_COUNTRY_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    const guessed = guessInitialCountryCode();
+    const guessedMeta = getCountryByCode(guessed);
+    setCountry(guessedMeta.code);
+    setCurrency(guessedMeta.currency);
+    void detectVisitorCountryCode().then((detectedCode) => {
+      const code = detectedCode || guessedMeta.code;
+      const meta = getCountryByCode(code);
+      setCountry(meta.code);
+      setCurrency(meta.currency);
+      setToast({ text: `Auto-detected: ${meta.name} (${meta.currency})` });
+    });
   };
 
   const isAdmin = isVerifiedAdminEmail(firebaseUser);
@@ -1586,80 +1654,6 @@ export default function App() {
         onSignOut={handleGoogleSignOut}
       />
 
-      {/* Sleek Worldwide Country & Currency Bar */}
-      <div className="border-b border-slate-200 bg-white print:hidden dark:border-white/10 dark:bg-[#0A0A0A]">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs text-slate-600 sm:px-6 lg:px-8 dark:text-neutral-300">
-          <div className="flex items-center gap-1.5 font-medium text-[#111827] dark:text-white">
-            <Globe className="h-3.5 w-3.5 text-[#0284C7] dark:text-[#29B6F6]" aria-hidden="true" />
-            <span>Worldwide shipping to {activeCountryMeta.name === 'Other Country (Worldwide)' ? 'all countries' : `${activeCountryMeta.name} & worldwide`}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <label htmlFor="global-country" className="sr-only">
-              Ship to country
-            </label>
-            <select
-              id="global-country"
-              value={country}
-              onChange={(e) => handleCountryChange(e.target.value)}
-              className="h-8 max-w-[145px] cursor-pointer rounded-md border border-slate-300 bg-slate-50 px-2 text-xs font-medium text-[#111827] focus:border-[#0284C7] focus:outline-none dark:border-white/15 dark:bg-[#161616] dark:text-white dark:focus:border-[#29B6F6]"
-            >
-              {COUNTRIES.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => {
-                try {
-                  localStorage.removeItem(COUNTRY_MANUAL_KEY);
-                } catch {
-                  // ignore storage errors
-                }
-                const guessed = guessInitialCountryCode();
-                const guessedMeta = getCountryByCode(guessed);
-                setCountry(guessedMeta.code);
-                setCurrency(guessedMeta.currency);
-                void detectVisitorCountryCode().then((detectedCode) => {
-                  const code = detectedCode || guessedMeta.code;
-                  const meta = getCountryByCode(code);
-                  setCountry(meta.code);
-                  setCurrency(meta.currency);
-                  setToast({ text: `Auto-detected: ${meta.name} (${meta.currency})` });
-                });
-              }}
-              title="Auto-detect my country & currency"
-              className="h-8 shrink-0 cursor-pointer rounded-md border border-slate-300 bg-slate-50 px-2 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50 dark:border-white/15 dark:bg-[#161616] dark:text-[#29B6F6] dark:hover:bg-[#1f2a30]"
-            >
-              Auto
-            </button>
-            <label htmlFor="global-currency" className="sr-only">
-              Display currency
-            </label>
-            <select
-              id="global-currency"
-              value={currency}
-              onChange={(e) => {
-                try {
-                  localStorage.setItem(COUNTRY_MANUAL_KEY, 'true');
-                } catch {
-                  // ignore storage errors
-                }
-                setCurrency(e.target.value as CurrencyCode);
-              }}
-              className="h-8 cursor-pointer rounded-md border border-slate-300 bg-slate-50 px-2 text-xs font-semibold text-[#111827] focus:border-[#0284C7] focus:outline-none dark:border-white/15 dark:bg-[#161616] dark:text-white dark:focus:border-[#29B6F6]"
-            >
-              {SUPPORTED_CURRENCIES.map((cur) => (
-                <option key={cur.code} value={cur.code}>
-                  {cur.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      </div>
-
       <main className="relative flex-1">
         {isRefreshingPage && (
           <div
@@ -1672,6 +1666,18 @@ export default function App() {
         {view === 'admin' ? (
           isAdmin ? (
             <AdminPanel
+              country={country}
+              currency={currency}
+              onCountryChange={(nextCode) => handleCountryChange(nextCode, true)}
+              onAutoDetectCountry={handleAutoDetectCountry}
+              onCurrencyChange={(nextCur) => {
+                try {
+                  localStorage.setItem(ADMIN_PREVIEW_COUNTRY_KEY, 'true');
+                } catch {
+                  // ignore storage errors
+                }
+                setCurrency(nextCur);
+              }}
               onCatalogUpdated={(nextProducts, nextSettings) => {
                 setCatalog(nextProducts);
                 setSettings(nextSettings);
@@ -1778,6 +1784,7 @@ export default function App() {
             currentUserName={firebaseUser?.displayName || undefined}
             currentUserEmail={firebaseUser?.email || undefined}
             incomingReseller={incomingReseller}
+            isResellerBlocked={Boolean(userProfile?.resellerBlocked)}
             onWalletUpdated={(nextWallet) => setWallet(nextWallet)}
             onSignIn={handleGoogleSignIn}
             freeShippingLabel={`Worldwide shipping · Free ${country === 'IN' ? 'domestic' : 'worldwide'} shipping over ${formatMoney(country === 'IN' ? settings.freeShippingThresholdInr : settings.freeInternationalShippingThresholdInr, currency)}`}
@@ -2236,11 +2243,13 @@ export default function App() {
         country={country}
         currency={currency}
         wallet={wallet}
+        userProfile={userProfile}
         catalog={catalog}
         orders={orders}
         wishlistCount={wishlistIds.length}
         reviewsMap={reviewsMap}
         onWalletUpdated={setWallet}
+        onProfileUpdated={setUserProfile}
         onOpenProduct={(p) => handleOpenProduct(p)}
         onOpenOrders={() => handleNavigate('orders')}
         onOpenWishlist={() => setWishlistOpen(true)}

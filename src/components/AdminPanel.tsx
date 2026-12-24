@@ -1,5 +1,6 @@
-import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Ban,
   Bell,
   Check,
   Cloud,
@@ -7,6 +8,7 @@ import {
   Download,
   FileText,
   Gift,
+  Globe,
   ImagePlus,
   Lock,
   LogOut,
@@ -21,16 +23,19 @@ import {
   ShieldCheck,
   Trash2,
   TrendingUp,
+  Users,
   Video,
   Wallet,
   X,
 } from 'lucide-react';
 import {
   ALL_PAYMENT_METHODS,
+  COUNTRIES,
   DEFAULT_STORE_SETTINGS,
   formatInr,
   getCountryByCode,
   SEED_PRODUCTS,
+  SUPPORTED_CURRENCIES,
 } from '../catalog/pricing';
 import { hydrateProductImages } from '../catalog/products';
 import {
@@ -51,11 +56,14 @@ import {
   creditResellerOrderMargin,
   deleteCloudProduct,
   fetchAllReferrals,
+  fetchAllResellerBlocks,
   fetchAllResellerOrders,
   fetchCloudOrders,
   saveCloudOrder,
   saveCloudProduct,
   saveCloudSettings,
+  setResellerBlockedStatus,
+  subscribeAllUserProfiles,
   subscribeAllWithdrawals,
   subscribeCloudSettings,
   syncAllCatalogToCloud,
@@ -63,15 +71,18 @@ import {
 } from '../lib/firestoreStore';
 import { InvoiceModal } from './InvoiceModal';
 import {
+  CurrencyCode,
   OrderFulfillmentStatus,
   OrderRecord,
   Product,
   ProductCategory,
   RazorpayMethod,
   ReferralRecord,
+  ResellerBlockRecord,
   ResellerOrderRecord,
   ReturnRequestStatus,
   StoreSettings,
+  UserProfileRecord,
   WithdrawalRequest,
 } from '../types';
 import { playNotificationChime } from '../utils/productAlerts';
@@ -106,11 +117,16 @@ import {
 } from '../utils/sizeHelpers';
 
 interface AdminPanelProps {
+  country?: string;
+  currency?: CurrencyCode;
+  onCountryChange?: (countryCode: string) => void;
+  onAutoDetectCountry?: () => void;
+  onCurrencyChange?: (currency: CurrencyCode) => void;
   onCatalogUpdated: (products: Product[], settings: StoreSettings) => void;
   onOrdersUpdated?: (orders: OrderRecord[]) => void;
 }
 
-type AdminTab = 'products' | 'payments' | 'orders' | 'rewards';
+type AdminTab = 'products' | 'payments' | 'orders' | 'rewards' | 'customers';
 
 interface AuthStatus {
   loading: boolean;
@@ -285,7 +301,15 @@ async function compressImageToDataUrl(file: File, compactForMulti = false): Prom
   return encodeHdDataUrl(rawUrl, file.type, 1920, 0.90);
 }
 
-export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProps) {
+export function AdminPanel({
+  country = 'IN',
+  currency = 'INR',
+  onCountryChange,
+  onAutoDetectCountry,
+  onCurrencyChange,
+  onCatalogUpdated,
+  onOrdersUpdated,
+}: AdminPanelProps) {
   const [authStatus, setAuthStatus] = useState<AuthStatus>({
     loading: true,
     serverAvailable: true,
@@ -352,9 +376,19 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
   const [busyWithdrawalId, setBusyWithdrawalId] = useState<string | null>(null);
   const [busyReferralId, setBusyReferralId] = useState<string | null>(null);
   const [busyResellerId, setBusyResellerId] = useState<string | null>(null);
+  const [userProfiles, setUserProfiles] = useState<UserProfileRecord[]>([]);
+  const [resellerBlocks, setResellerBlocks] = useState<Record<string, ResellerBlockRecord>>({});
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [busyBlockUserId, setBusyBlockUserId] = useState<string | null>(null);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [announcementTitle, setAnnouncementTitle] = useState('');
   const [announcementMsg, setAnnouncementMsg] = useState('');
   const [sendingAnnouncement, setSendingAnnouncement] = useState(false);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => setCloudUser(u));
@@ -366,6 +400,8 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       setWithdrawals([]);
       setReferrals([]);
       setResellerOrders([]);
+      setUserProfiles([]);
+      setResellerBlocks({});
       return;
     }
     let initialLoaded = false;
@@ -388,11 +424,16 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
       setWithdrawals(list);
     });
 
+    const unsubProfiles = subscribeAllUserProfiles((list) => {
+      setUserProfiles(list);
+    });
+
     setRewardsLoading(true);
-    Promise.all([fetchAllReferrals(), fetchAllResellerOrders()])
-      .then(async ([refList, resellerList]) => {
+    Promise.all([fetchAllReferrals(), fetchAllResellerOrders(), fetchAllResellerBlocks()])
+      .then(async ([refList, resellerList, blockMap]) => {
         setReferrals(refList);
         setResellerOrders(resellerList);
+        setResellerBlocks(blockMap);
         const autoCount = await autoCreditEligibleResellerMargins();
         if (autoCount > 0) {
           const refreshed = await fetchAllResellerOrders();
@@ -407,6 +448,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
 
     return () => {
       unsubWithdrawals();
+      unsubProfiles();
     };
   }, [cloudUser]);
 
@@ -1916,6 +1958,56 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
         </div>
       )}
 
+      {/* Admin-Only Store Country & Currency Preview */}
+      {onCountryChange && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-2.5 text-xs dark:border-sky-500/30 dark:bg-sky-950/25">
+          <div className="flex items-center gap-2 font-semibold text-[#0284C7] dark:text-[#29B6F6]">
+            <Globe className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Admin Country Preview (Customers see auto-detected country only)</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="admin-preview-country" className="sr-only">
+              Preview country
+            </label>
+            <select
+              id="admin-preview-country"
+              value={country}
+              onChange={(e) => onCountryChange(e.target.value)}
+              className="h-8 max-w-[170px] cursor-pointer rounded-md border border-slate-300 bg-white px-2 text-xs font-medium text-[#111827] focus:border-[#0284C7] focus:outline-none dark:border-white/15 dark:bg-[#161616] dark:text-white dark:focus:border-[#29B6F6]"
+            >
+              {COUNTRIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            {onAutoDetectCountry && (
+              <button
+                type="button"
+                onClick={onAutoDetectCountry}
+                className="h-8 shrink-0 cursor-pointer rounded-md border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-100 dark:border-white/15 dark:bg-[#161616] dark:text-[#29B6F6]"
+              >
+                Auto
+              </button>
+            )}
+            {onCurrencyChange && (
+              <select
+                aria-label="Preview currency"
+                value={currency}
+                onChange={(e) => onCurrencyChange(e.target.value as CurrencyCode)}
+                className="h-8 cursor-pointer rounded-md border border-slate-300 bg-white px-2 text-xs font-semibold text-[#111827] focus:border-[#0284C7] focus:outline-none dark:border-white/15 dark:bg-[#161616] dark:text-white dark:focus:border-[#29B6F6]"
+              >
+                {SUPPORTED_CURRENCIES.map((cur) => (
+                  <option key={cur.code} value={cur.code}>
+                    {cur.label}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Navigation Tabs */}
       <div className="mt-6 flex w-full items-center gap-1 overflow-x-auto rounded-xl bg-neutral-100 p-1 sm:w-fit dark:bg-[#1A1A1A]" role="tablist">
         {(
@@ -1929,6 +2021,10 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                 withdrawals.filter((w) => w.status === 'Pending').length > 0
                   ? `Referrals & Payouts (${withdrawals.filter((w) => w.status === 'Pending').length}!)`
                   : 'Referrals & Payouts',
+            },
+            {
+              id: 'customers',
+              label: `Customers & Resellers (${userProfiles.length})`,
             },
           ] as Array<{ id: AdminTab; label: string }>
         ).map((tab) => {
@@ -3167,7 +3263,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                               }}
                               className="cursor-pointer rounded-lg bg-[#1B9E00] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#158000] disabled:opacity-60"
                             >
-                              Mark Paid
+                              Approve &amp; Mark Paid
                             </button>
                             <button
                               type="button"
@@ -3184,7 +3280,7 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
                               }}
                               className="cursor-pointer rounded-lg bg-red-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-60"
                             >
-                              Reject (Refund)
+                              Reject &amp; Refund
                             </button>
                           </div>
                         </div>
@@ -3448,6 +3544,394 @@ export function AdminPanel({ onCatalogUpdated, onOrdersUpdated }: AdminPanelProp
           </div>
         </div>
       )}
+
+      {/* TAB 5: CUSTOMERS, ONLINE PRESENCE & RESELLERS */}
+      {activeTab === 'customers' && (() => {
+        const ONLINE_THRESHOLD_MS = 5 * 60 * 1000;
+        const isUserOnline = (iso?: string) => {
+          if (!iso) return false;
+          const ms = Date.parse(iso);
+          return Number.isFinite(ms) && nowTick - ms <= ONLINE_THRESHOLD_MS;
+        };
+        const onlineCount = userProfiles.filter((p) => isUserOnline(p.lastSeenAt)).length;
+        const pendingWdCount = withdrawals.filter((w) => w.status === 'Pending').length;
+
+        const profileById = new Map<string, UserProfileRecord>();
+        for (const p of userProfiles) profileById.set(p.userId, p);
+
+        type AggReseller = {
+          userId: string;
+          name: string;
+          email: string;
+          ordersCount: number;
+          creditedInr: number;
+          pendingInr: number;
+          blocked: boolean;
+        };
+        const resellerMap = new Map<string, AggReseller>();
+        for (const rs of resellerOrders) {
+          const prof = profileById.get(rs.resellerId);
+          const blockFlag = Boolean(
+            resellerBlocks[rs.resellerId]?.blocked || prof?.resellerBlocked
+          );
+          const prev = resellerMap.get(rs.resellerId) || {
+            userId: rs.resellerId,
+            name: prof?.displayName || rs.resellerName || 'Reseller',
+            email: prof?.email || rs.resellerEmail || '',
+            ordersCount: 0,
+            creditedInr: 0,
+            pendingInr: 0,
+            blocked: blockFlag,
+          };
+          prev.ordersCount += 1;
+          if (rs.status === 'Credited') prev.creditedInr += rs.totalMarginInr;
+          else if (rs.status === 'Pending' || rs.status === 'Processing') {
+            prev.pendingInr += rs.totalMarginInr;
+          }
+          prev.blocked = blockFlag;
+          resellerMap.set(rs.resellerId, prev);
+        }
+        // Also include any user who was explicitly blocked even without orders yet
+        for (const [uid, blk] of Object.entries(resellerBlocks)) {
+          if (blk?.blocked && !resellerMap.has(uid)) {
+            const prof = profileById.get(uid);
+            resellerMap.set(uid, {
+              userId: uid,
+              name: prof?.displayName || 'Customer',
+              email: prof?.email || '',
+              ordersCount: 0,
+              creditedInr: 0,
+              pendingInr: 0,
+              blocked: true,
+            });
+          }
+        }
+        const resellerList = Array.from(resellerMap.values()).sort(
+          (a, b) => b.ordersCount - a.ordersCount || Number(a.blocked) - Number(b.blocked)
+        );
+        const activeResellersCount = resellerList.filter((r) => !r.blocked).length;
+
+        const q = customerSearch.trim().toLowerCase();
+        const filteredCustomers = userProfiles.filter((p) => {
+          if (!q) return true;
+          return (
+            (p.displayName || '').toLowerCase().includes(q) ||
+            (p.email || '').toLowerCase().includes(q) ||
+            (p.country || '').toLowerCase().includes(q)
+          );
+        });
+
+        const handleToggleResellerBlock = async (targetUserId: string, nextBlocked: boolean, label: string) => {
+          setBusyBlockUserId(targetUserId);
+          const ok = await setResellerBlockedStatus(
+            targetUserId,
+            nextBlocked,
+            nextBlocked ? 'Disabled by store admin' : undefined
+          );
+          setBusyBlockUserId(null);
+          if (ok) {
+            const nowIso = new Date().toISOString();
+            setResellerBlocks((prev) => ({
+              ...prev,
+              [targetUserId]: {
+                resellerId: targetUserId,
+                blocked: nextBlocked,
+                reason: nextBlocked ? 'Disabled by store admin' : undefined,
+                updatedAt: nowIso,
+              },
+            }));
+            setUserProfiles((prev) =>
+              prev.map((p) =>
+                p.userId === targetUserId
+                  ? { ...p, resellerBlocked: nextBlocked, updatedAt: nowIso }
+                  : p
+              )
+            );
+            setNotice({
+              type: 'ok',
+              text: nextBlocked
+                ? `Reselling stopped for ${label}.`
+                : `Reselling re-enabled for ${label}.`,
+            });
+          } else {
+            setNotice({
+              type: 'error',
+              text: 'Could not update reseller status. Please try again.',
+            });
+          }
+        };
+
+        return (
+          <div className="mt-6 space-y-6">
+            {/* Live KPI Cards */}
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12">
+                <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-neutral-400">
+                  <span className="inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.75)]" aria-hidden="true" />
+                  Online Now
+                </p>
+                <p className="mt-1.5 font-mono text-3xl font-extrabold text-[#15803D] tabular-nums dark:text-emerald-400">
+                  {onlineCount}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-neutral-400">
+                  Active in last 5 min
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12">
+                <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-neutral-400">
+                  <Users className="h-3.5 w-3.5 text-[#0284C7]" aria-hidden="true" />
+                  Joined Customers
+                </p>
+                <p className="mt-1.5 font-mono text-3xl font-extrabold text-[#111827] tabular-nums dark:text-white">
+                  {userProfiles.length}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-neutral-400">
+                  Verified Google accounts
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12">
+                <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-neutral-400">
+                  <TrendingUp className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                  Active Resellers
+                </p>
+                <p className="mt-1.5 font-mono text-3xl font-extrabold text-[#0284C7] tabular-nums dark:text-[#29B6F6]">
+                  {activeResellersCount}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-neutral-400">
+                  {resellerList.filter((r) => r.blocked).length} blocked
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('rewards')}
+                className="cursor-pointer rounded-xl bg-white p-4 text-left shadow-sm ring-1 ring-black/10 transition-colors hover:bg-amber-50/70 dark:bg-[#121212] dark:ring-white/12 dark:hover:bg-amber-950/20"
+              >
+                <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-neutral-400">
+                  <Wallet className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+                  Pending Withdrawals
+                </p>
+                <p className="mt-1.5 font-mono text-3xl font-extrabold text-amber-600 tabular-nums dark:text-amber-400">
+                  {pendingWdCount}
+                </p>
+                <p className="mt-0.5 text-[11px] font-semibold text-[#0284C7] dark:text-[#29B6F6]">
+                  Review &amp; Approve →
+                </p>
+              </button>
+            </div>
+
+            {/* Resellers Management List */}
+            <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-black/10 sm:p-6 dark:bg-[#121212] dark:ring-white/12">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[#111827] dark:text-white">
+                  <TrendingUp className="h-5 w-5 text-[#15803D] dark:text-emerald-400" aria-hidden="true" />
+                  <h2 className="font-display text-lg font-bold">
+                    Resellers ({resellerList.length})
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setRewardsLoading(true);
+                    const [rsList, blockMap] = await Promise.all([
+                      fetchAllResellerOrders(),
+                      fetchAllResellerBlocks(),
+                    ]);
+                    setResellerOrders(rsList);
+                    setResellerBlocks(blockMap);
+                    setRewardsLoading(false);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-[#111827] hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${rewardsLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <span>Refresh</span>
+                </button>
+              </div>
+
+              {resellerList.length === 0 ? (
+                <p className="mt-4 rounded-lg bg-slate-50 px-4 py-6 text-center text-xs text-slate-500 dark:bg-[#1A1A1A] dark:text-neutral-400">
+                  No resellers have placed margin orders yet. You can also block any customer from reselling in the list below.
+                </p>
+              ) : (
+                <div className="mt-4 space-y-2.5">
+                  {resellerList.map((r) => (
+                    <div
+                      key={r.userId}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs dark:border-white/10 dark:bg-[#181818]"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-bold text-[#111827] dark:text-white">{r.name}</p>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              r.blocked
+                                ? 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300'
+                                : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                            }`}
+                          >
+                            {r.blocked ? 'Reselling Blocked' : 'Active Reseller'}
+                          </span>
+                        </div>
+                        <p className="truncate text-[11px] text-slate-500 dark:text-neutral-400">
+                          {r.email || r.userId}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-600 dark:text-neutral-300">
+                          {r.ordersCount} resell order(s) · Credited:{' '}
+                          <strong className="font-mono text-[#15803D] dark:text-emerald-400">
+                            ₹{r.creditedInr}
+                          </strong>{' '}
+                          · Pending:{' '}
+                          <strong className="font-mono text-[#0284C7] dark:text-[#29B6F6]">
+                            ₹{r.pendingInr}
+                          </strong>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyBlockUserId === r.userId}
+                        onClick={() => void handleToggleResellerBlock(r.userId, !r.blocked, r.name)}
+                        className={`inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-white transition-colors disabled:opacity-60 ${
+                          r.blocked
+                            ? 'bg-[#1B9E00] hover:bg-[#158000]'
+                            : 'bg-red-600 hover:bg-red-700'
+                        }`}
+                      >
+                        <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{r.blocked ? 'Allow Reselling' : 'Block Reselling'}</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* All Joined Customers List */}
+            <div className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-black/10 sm:p-6 dark:bg-[#121212] dark:ring-white/12">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-[#111827] dark:text-white">
+                  <Users className="h-5 w-5 text-[#0284C7]" aria-hidden="true" />
+                  <h2 className="font-display text-lg font-bold">
+                    Joined Customers ({filteredCustomers.length})
+                  </h2>
+                </div>
+                <div className="relative w-full sm:w-64">
+                  <Search
+                    className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    value={customerSearch}
+                    onChange={(e) => setCustomerSearch(e.target.value)}
+                    placeholder="Search name, email, country..."
+                    className="w-full rounded-lg border border-black/15 bg-slate-50 py-1.5 pr-3 pl-8 text-xs text-[#111827] focus:border-[#29B6F6] focus:outline-none dark:border-white/20 dark:bg-[#181818] dark:text-white"
+                  />
+                </div>
+              </div>
+
+              {filteredCustomers.length === 0 ? (
+                <p className="mt-4 rounded-lg bg-slate-50 px-4 py-6 text-center text-xs text-slate-500 dark:bg-[#1A1A1A] dark:text-neutral-400">
+                  No customers found.
+                </p>
+              ) : (
+                <div className="mt-4 space-y-2">
+                  {filteredCustomers.map((prof) => {
+                    const online = isUserOnline(prof.lastSeenAt);
+                    const blocked = Boolean(
+                      resellerBlocks[prof.userId]?.blocked || prof.resellerBlocked
+                    );
+                    const hasBank = Boolean(prof.savedBankDetails || prof.savedUpiId);
+                    const initial = (prof.displayName || prof.email || 'U')
+                      .trim()
+                      .charAt(0)
+                      .toUpperCase();
+                    return (
+                      <div
+                        key={prof.userId}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-white/10 dark:bg-[#181818]"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          {prof.photoURL ? (
+                            <img
+                              src={prof.photoURL}
+                              alt={prof.displayName || 'Customer'}
+                              referrerPolicy="no-referrer"
+                              className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-slate-300 dark:ring-white/20"
+                            />
+                          ) : (
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0284C7] text-xs font-bold text-white">
+                              {initial}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="truncate font-bold text-[#111827] dark:text-white">
+                                {prof.displayName || 'Customer'}
+                              </p>
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  online
+                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                    : 'bg-slate-200 text-slate-600 dark:bg-white/10 dark:text-neutral-300'
+                                }`}
+                              >
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${
+                                    online ? 'bg-emerald-500' : 'bg-slate-400'
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                {online ? 'Online' : 'Offline'}
+                              </span>
+                              {hasBank && (
+                                <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-[#0284C7] dark:bg-sky-500/20 dark:text-[#29B6F6]">
+                                  Bank Saved
+                                </span>
+                              )}
+                              {blocked && (
+                                <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700 dark:bg-red-500/20 dark:text-red-300">
+                                  Resell Blocked
+                                </span>
+                              )}
+                            </div>
+                            <p className="truncate text-[11px] text-slate-500 dark:text-neutral-400">
+                              {prof.email} {prof.country ? `· ${getCountryByCode(prof.country).name}` : ''}
+                              {prof.joinedAt
+                                ? ` · Joined ${new Date(prof.joinedAt).toLocaleDateString('en-IN')}`
+                                : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busyBlockUserId === prof.userId}
+                          onClick={() =>
+                            void handleToggleResellerBlock(
+                              prof.userId,
+                              !blocked,
+                              prof.displayName || prof.email || 'customer'
+                            )
+                          }
+                          className={`inline-flex min-h-[32px] shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors disabled:opacity-60 ${
+                            blocked
+                              ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-300'
+                              : 'bg-red-50 text-red-700 ring-1 ring-red-200 hover:bg-red-100 dark:bg-red-500/15 dark:text-red-300 dark:ring-red-500/30'
+                          }`}
+                        >
+                          <Ban className="h-3 w-3" aria-hidden="true" />
+                          <span>{blocked ? 'Allow Resell' : 'Block Resell'}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Product Upload / Edit Modal */}
       {formOpen && (

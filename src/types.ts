@@ -275,3 +275,37 @@ export interface ResellerOrderRecord {
   updatedAt: string;
 }
 
+export interface SavedBankDetails {
+  country: string;
+  bankAccountHolder: string;
+  bankName: string;
+  accountNumber: string;
+  ifscCode: string;
+  upiId?: string;
+}
+
+export interface UserProfileRecord {
+  userId: string;
+  displayName: string;
+  email: string;
+  photoURL?: string;
+  country?: string;
+  joinedAt: string;
+  lastSeenAt: string;
+  payoutCountry?: string;
+  payoutMethod?: 'UPI' | 'Bank';
+  savedUpiId?: string;
+  savedBankDetails?: SavedBankDetails;
+  resellerBlocked?: boolean;
+  resellerBlockedAt?: string;
+  resellerBlockReason?: string;
+  updatedAt: string;
+}
+
+export interface ResellerBlockRecord {
+  resellerId: string;
+  blocked: boolean;
+  reason?: string;
+  updatedAt: string;
+}
+

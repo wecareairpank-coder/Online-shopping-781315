@@ -121,6 +121,20 @@ export function Header({
     };
   }, [accountOpen, notifOpen]);
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileOpen(false);
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [mobileOpen]);
+
   const handleLink = (view: AppView, sectionId?: string) => {
     setMobileOpen(false);
     setAccountOpen(false);
@@ -132,7 +146,21 @@ export function Header({
   const userInitial = (currentUser?.displayName || currentUser?.email || 'U').trim().charAt(0).toUpperCase();
 
   return (
-    <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 text-[#111827] backdrop-blur-sm transition-colors print:hidden dark:border-white/10 dark:bg-black/95 dark:text-white">
+    <>
+      {mobileOpen && (
+        <div
+          aria-hidden="true"
+          onClick={() => setMobileOpen(false)}
+          className="fixed inset-0 z-40 bg-black/45 backdrop-blur-md transition-opacity md:hidden"
+        />
+      )}
+      <header
+        className={`sticky top-0 border-b border-slate-200 text-[#111827] transition-colors print:hidden dark:border-white/10 dark:text-white ${
+          mobileOpen
+            ? 'z-50 bg-white dark:bg-[#0D0D0D]'
+            : 'z-40 bg-white/95 backdrop-blur-sm dark:bg-black/95'
+        }`}
+      >
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 px-3 sm:gap-6 sm:px-6 lg:px-8">
         {/* Zone 1: Menu (mobile) + Store Name + Light/Dark Mode Toggle right next to store name */}
         <div className="flex min-w-0 items-center gap-2">
@@ -499,7 +527,7 @@ export function Header({
       {/* Mobile navigation drawer */}
       {mobileOpen && (
         <nav
-          className="border-t border-slate-200 bg-white px-4 py-3 md:hidden dark:border-white/10 dark:bg-[#0D0D0D]"
+          className="relative z-50 border-t border-slate-200 bg-white px-4 py-3 shadow-2xl md:hidden dark:border-white/10 dark:bg-[#0D0D0D]"
           aria-label="Mobile"
         >
           <div className="flex flex-col gap-1 text-sm font-medium text-slate-800 dark:text-neutral-100">
@@ -602,5 +630,6 @@ export function Header({
         </nav>
       )}
     </header>
+    </>
   );
 }
