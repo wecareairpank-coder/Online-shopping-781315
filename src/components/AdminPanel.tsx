@@ -1,8 +1,10 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Banknote,
   Bell,
   Check,
+  ChevronRight,
   Cloud,
   Copy,
   Download,
@@ -21,6 +23,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   TrendingUp,
   Users,
@@ -367,6 +370,8 @@ export function AdminPanel({
     'All' | OrderFulfillmentStatus | 'Returns'
   >('All');
   const [orderDateFilter, setOrderDateFilter] = useState<'all' | 'today' | '7d' | '30d'>('all');
+  const [orderFiltersOpen, setOrderFiltersOpen] = useState(false);
+  const [selectedAdminOrderNumber, setSelectedAdminOrderNumber] = useState<string | null>(null);
   const [invoiceOrder, setInvoiceOrder] = useState<OrderRecord | null>(null);
   const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
   const [resellerOrders, setResellerOrders] = useState<ResellerOrderRecord[]>([]);
@@ -2666,126 +2671,325 @@ export function AdminPanel({
           URL.revokeObjectURL(url);
         };
 
+        const productThumbMap = new Map<string, string>();
+        for (const p of products) {
+          const thumb = (p.imageUrl || p.images?.[0] || '').trim();
+          if (thumb) productThumbMap.set(p.id, thumb);
+        }
+
+        const formatShortDate = (iso?: string): string => {
+          if (!iso) return '';
+          const d = new Date(iso);
+          if (Number.isNaN(d.getTime())) return '';
+          return d.toLocaleDateString('en-US', {
+            month: 'short',
+            day: '2-digit',
+            year: 'numeric',
+          });
+        };
+
+        const getAdminOrderHeadline = (order: OrderRecord): string => {
+          const st: OrderFulfillmentStatus = order.fulfillmentStatus || 'Confirmed';
+          if (order.returnRequest?.status === 'Refunded') return 'Refund Completed';
+          if (st === 'Cancelled') {
+            const dt = formatShortDate(order.cancelledAt || order.updatedAt || order.createdAt);
+            return dt ? `Cancelled on ${dt}` : 'Order Cancelled';
+          }
+          if (st === 'Delivered') {
+            const dt = formatShortDate(order.deliveredAt || order.updatedAt || order.createdAt);
+            return dt ? `Delivered on ${dt}` : 'Delivered';
+          }
+          if (st === 'Shipped') {
+            const dt = formatShortDate(order.updatedAt || order.createdAt);
+            return dt ? `Shipped on ${dt}` : 'Shipped';
+          }
+          if (st === 'Packed') {
+            const dt = formatShortDate(order.updatedAt || order.createdAt);
+            return dt ? `Packed on ${dt}` : 'Packed';
+          }
+          const dt = formatShortDate(order.createdAt);
+          return dt ? `Ordered on ${dt}` : 'Order Confirmed';
+        };
+
+        const selectedOrder = selectedAdminOrderNumber
+          ? orders.find((o) => o.orderNumber === selectedAdminOrderNumber) ?? null
+          : null;
+
+        const hasActiveFilter = orderStatusFilter !== 'All' || orderDateFilter !== 'all';
+
         return (
         <div className="mt-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-display text-xl font-semibold text-[#111827] dark:text-white">
-              Customer Orders &amp; Sales
-            </h2>
-            {orders.length > 0 && (
-              <button
-                type="button"
-                onClick={handleExportOrdersCsv}
-                className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg bg-slate-100 px-3.5 py-1.5 text-xs font-semibold text-[#111827] ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white dark:ring-white/10"
-              >
-                <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Export CSV</span>
-              </button>
-            )}
-          </div>
-
-          {/* Sales Summary KPI Cards */}
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12">
-              <p className="text-[11px] font-semibold text-slate-500 dark:text-neutral-400">
-                Total Revenue
-              </p>
-              <p className="mt-1 font-mono text-lg font-bold text-[#1B9E00] tabular-nums sm:text-xl">
-                {formatInr(totalRevenue)}
-              </p>
-            </div>
-            <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12">
-              <p className="text-[11px] font-semibold text-slate-500 dark:text-neutral-400">
-                Total Orders
-              </p>
-              <p className="mt-1 font-mono text-lg font-bold text-[#111827] tabular-nums sm:text-xl dark:text-white">
-                {orders.length}
-              </p>
-            </div>
-            <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12">
-              <p className="text-[11px] font-semibold text-slate-500 dark:text-neutral-400">
-                Pending Dispatch
-              </p>
-              <p className="mt-1 font-mono text-lg font-bold text-[#0284C7] tabular-nums sm:text-xl dark:text-[#29B6F6]">
-                {pendingCount}
-              </p>
-            </div>
-            <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12">
-              <p className="text-[11px] font-semibold text-slate-500 dark:text-neutral-400">
-                Delivered / Returns
-              </p>
-              <p className="mt-1 font-mono text-lg font-bold text-[#111827] tabular-nums sm:text-xl dark:text-white">
-                {deliveredCount} / <span className="text-amber-600 dark:text-amber-400">{returnCount}</span>
-              </p>
-            </div>
-          </div>
-
-          {/* Search & Filter Toolbar */}
-          {orders.length > 0 && (
-            <div className="mt-4 flex flex-col gap-3 rounded-xl bg-white p-3.5 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12">
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <div className="relative flex-1">
-                  <Search
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="search"
-                    value={orderSearch}
-                    onChange={(e) => setOrderSearch(e.target.value)}
-                    placeholder="Search Order ID, customer name, phone, email, or product..."
-                    className="min-h-[38px] w-full rounded-lg border border-black/15 bg-white pl-9 pr-3 text-xs text-[#111827] placeholder:text-slate-400 focus:border-[#29B6F6] focus:outline-none dark:border-white/15 dark:bg-[#181818] dark:text-white"
-                  />
-                </div>
-                <select
-                  value={orderDateFilter}
-                  onChange={(e) =>
-                    setOrderDateFilter(e.target.value as 'all' | 'today' | '7d' | '30d')
-                  }
-                  aria-label="Filter orders by date"
-                  className="min-h-[38px] cursor-pointer rounded-lg border border-black/15 bg-white px-3 text-xs font-semibold text-[#111827] focus:border-[#29B6F6] focus:outline-none dark:border-white/15 dark:bg-[#181818] dark:text-white"
-                >
-                  <option value="all">All dates</option>
-                  <option value="today">Today</option>
-                  <option value="7d">Last 7 days</option>
-                  <option value="30d">Last 30 days</option>
-                </select>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {(['All', 'Confirmed', 'Packed', 'Shipped', 'Delivered', 'Cancelled', 'Returns'] as const).map(
-                  (f) => {
-                    const active = orderStatusFilter === f;
-                    return (
-                      <button
-                        key={f}
-                        type="button"
-                        onClick={() => setOrderStatusFilter(f)}
-                        className={`cursor-pointer rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
-                          active
-                            ? 'bg-[#0284C7] text-white dark:bg-[#29B6F6] dark:text-black'
-                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-neutral-300 dark:hover:bg-[#262626]'
-                        }`}
-                      >
-                        {f}
-                      </button>
-                    );
-                  }
+          {!selectedOrder && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="font-display text-xl font-semibold text-[#111827] dark:text-white">
+                  Customer Orders &amp; Sales
+                </h2>
+                {orders.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleExportOrdersCsv}
+                    className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg bg-slate-100 px-3.5 py-1.5 text-xs font-semibold text-[#111827] ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white dark:ring-white/10"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Export CSV</span>
+                  </button>
                 )}
               </div>
-            </div>
+
+              {/* Sales Summary KPI Cards */}
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12">
+                  <p className="text-[11px] font-semibold text-slate-500 dark:text-neutral-400">
+                    Total Revenue
+                  </p>
+                  <p className="mt-1 font-mono text-lg font-bold text-[#1B9E00] tabular-nums sm:text-xl">
+                    {formatInr(totalRevenue)}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12">
+                  <p className="text-[11px] font-semibold text-slate-500 dark:text-neutral-400">
+                    Total Orders
+                  </p>
+                  <p className="mt-1 font-mono text-lg font-bold text-[#111827] tabular-nums sm:text-xl dark:text-white">
+                    {orders.length}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12">
+                  <p className="text-[11px] font-semibold text-slate-500 dark:text-neutral-400">
+                    Pending Dispatch
+                  </p>
+                  <p className="mt-1 font-mono text-lg font-bold text-[#0284C7] tabular-nums sm:text-xl dark:text-[#29B6F6]">
+                    {pendingCount}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/12">
+                  <p className="text-[11px] font-semibold text-slate-500 dark:text-neutral-400">
+                    Delivered / Returns
+                  </p>
+                  <p className="mt-1 font-mono text-lg font-bold text-[#111827] tabular-nums sm:text-xl dark:text-white">
+                    {deliveredCount} / <span className="text-amber-600 dark:text-amber-400">{returnCount}</span>
+                  </p>
+                </div>
+              </div>
+
+              {/* Compact Search + Filters Bar */}
+              <div className="mt-4 overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200 dark:bg-[#121212] dark:ring-white/12">
+                {orders.length > 0 && (
+                  <div className="border-b border-slate-200 px-4 py-3.5 dark:border-white/10">
+                    <div className="flex items-center gap-3">
+                      <div className="relative flex-1">
+                        <Search
+                          className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-neutral-500"
+                          aria-hidden="true"
+                        />
+                        <input
+                          type="search"
+                          value={orderSearch}
+                          onChange={(e) => setOrderSearch(e.target.value)}
+                          placeholder="Search orders, customer, or product..."
+                          aria-label="Search orders"
+                          className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white pl-10 pr-8 text-sm text-[#111827] placeholder:text-slate-400 focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#0284C7]/20 dark:border-white/20 dark:bg-[#181818] dark:text-white dark:placeholder:text-neutral-500 dark:focus:border-[#29B6F6]"
+                        />
+                        {orderSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setOrderSearch('')}
+                            aria-label="Clear order search"
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded-full p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-white"
+                          >
+                            <X className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setOrderFiltersOpen((v) => !v)}
+                        aria-expanded={orderFiltersOpen}
+                        className={`inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2 rounded-xl px-3 text-sm font-semibold transition-colors ${
+                          hasActiveFilter || orderFiltersOpen
+                            ? 'bg-sky-50 text-[#0284C7] ring-1 ring-sky-200 dark:bg-sky-500/15 dark:text-[#29B6F6] dark:ring-sky-500/30'
+                            : 'text-[#111827] hover:bg-slate-100 dark:text-white dark:hover:bg-white/10'
+                        }`}
+                      >
+                        <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+                        <span>Filters</span>
+                        {hasActiveFilter && (
+                          <span className="h-2 w-2 rounded-full bg-[#0284C7] dark:bg-[#29B6F6]" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+
+                    {orderFiltersOpen && (
+                      <div className="mt-3 space-y-2.5 pt-1">
+                        <div className="flex flex-wrap gap-1.5">
+                          {(['All', 'Confirmed', 'Packed', 'Shipped', 'Delivered', 'Cancelled', 'Returns'] as const).map(
+                            (f) => {
+                              const active = orderStatusFilter === f;
+                              return (
+                                <button
+                                  key={f}
+                                  type="button"
+                                  onClick={() => setOrderStatusFilter(f)}
+                                  className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                                    active
+                                      ? 'bg-[#111827] text-white dark:bg-white dark:text-black'
+                                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-neutral-300 dark:hover:bg-[#2A2A2A]'
+                                  }`}
+                                >
+                                  {f}
+                                </button>
+                              );
+                            }
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            value={orderDateFilter}
+                            onChange={(e) =>
+                              setOrderDateFilter(e.target.value as 'all' | 'today' | '7d' | '30d')
+                            }
+                            aria-label="Filter orders by date"
+                            className="min-h-[36px] cursor-pointer rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-[#111827] focus:border-[#0284C7] focus:outline-none dark:border-white/15 dark:bg-[#181818] dark:text-white"
+                          >
+                            <option value="all">All dates</option>
+                            <option value="today">Today</option>
+                            <option value="7d">Last 7 days</option>
+                            <option value="30d">Last 30 days</option>
+                          </select>
+                          {hasActiveFilter && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOrderStatusFilter('All');
+                                setOrderDateFilter('all');
+                              }}
+                              className="cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#0284C7] hover:bg-sky-50 dark:text-[#29B6F6] dark:hover:bg-white/5"
+                            >
+                              Clear filters
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {orders.length === 0 ? (
+                  <div className="px-6 py-14 text-center text-sm text-neutral-600 dark:text-neutral-400">
+                    Orders placed via Razorpay or Cash on Delivery will appear here automatically with product photos, customer address, and refund bank details if cancelled or returned.
+                  </div>
+                ) : filteredOrders.length === 0 ? (
+                  <div className="px-6 py-10 text-center text-sm text-neutral-600 dark:text-neutral-400">
+                    <p>No orders match your current search or filter.</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrderSearch('');
+                        setOrderStatusFilter('All');
+                        setOrderDateFilter('all');
+                      }}
+                      className="mt-3 cursor-pointer rounded-full bg-slate-100 px-4 py-1.5 text-xs font-semibold text-[#111827] hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white"
+                    >
+                      Reset Search &amp; Filter
+                    </button>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-200 dark:divide-white/10">
+                    {filteredOrders.map((order) => {
+                      const firstItem = order.items[0];
+                      const totalQty = order.items.reduce((sum, i) => sum + (i.quantity || 1), 0);
+                      const thumb = firstItem ? productThumbMap.get(firstItem.productId) : undefined;
+                      const headline = getAdminOrderHeadline(order);
+                      const st: OrderFulfillmentStatus = order.fulfillmentStatus || 'Confirmed';
+                      const itemLabel = firstItem
+                        ? order.items.length > 1
+                          ? `${firstItem.name} (+${order.items.length - 1} more)`
+                          : firstItem.name
+                        : order.orderNumber;
+                      const subtitle =
+                        st === 'Cancelled' && order.cancelReason
+                          ? `${order.cancelReason} · ${order.customer.fullName}`
+                          : `${itemLabel} · ${order.customer.fullName} · ${formatInr(order.totalInr)}`;
+
+                      return (
+                        <button
+                          key={order.orderNumber}
+                          type="button"
+                          onClick={() => {
+                            setSelectedAdminOrderNumber(order.orderNumber);
+                            window.scrollTo({ top: 0, behavior: 'auto' });
+                          }}
+                          className="flex w-full cursor-pointer items-center gap-4 px-4 py-4 text-left transition-colors hover:bg-slate-50 active:bg-slate-100 sm:px-6 dark:hover:bg-white/5 dark:active:bg-white/10"
+                        >
+                          <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-slate-100 ring-1 ring-slate-200/80 dark:bg-[#1E1E1E] dark:ring-white/10">
+                            {thumb ? (
+                              <img
+                                src={thumb}
+                                alt={firstItem?.name || 'Ordered product'}
+                                referrerPolicy="no-referrer"
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center text-slate-400 dark:text-neutral-500">
+                                <Package className="h-7 w-7" aria-hidden="true" />
+                              </div>
+                            )}
+                            {totalQty > 1 && (
+                              <span className="absolute top-1 left-1 rounded-md bg-black/80 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                                x{totalQty}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="truncate text-[15px] font-bold text-[#111827] dark:text-white">
+                                {headline}
+                              </p>
+                              {order.paymentMethod === 'COD' && (
+                                <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-[#15803D] dark:bg-emerald-500/20 dark:text-emerald-300">
+                                  COD
+                                </span>
+                              )}
+                              {order.returnRequest && (
+                                <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                                  Return
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 truncate text-[13px] text-slate-500 dark:text-neutral-400">
+                              {subtitle}
+                            </p>
+                          </div>
+
+                          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400 dark:text-neutral-500" aria-hidden="true" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </>
           )}
 
-          {orders.length === 0 ? (
-            <div className="mt-4 rounded-xl bg-white px-6 py-14 text-center text-sm text-neutral-600 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:text-neutral-400 dark:shadow-none dark:ring-white/12">
-              Orders placed via Razorpay or Cash on Delivery will appear here automatically with full customer address, items, and refund bank details if cancelled or returned.
-            </div>
-          ) : filteredOrders.length === 0 ? (
-            <div className="mt-4 rounded-xl bg-white px-6 py-10 text-center text-sm text-neutral-600 shadow-sm ring-1 ring-black/10 dark:bg-[#121212] dark:text-neutral-400 dark:ring-white/12">
-              No orders match your current search or filter.
-            </div>
-          ) : (
-            <div className="mt-4 space-y-4">
-              {filteredOrders.map((order) => {
+          {selectedOrder && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-white px-4 py-3 shadow-sm ring-1 ring-slate-200 dark:bg-[#121212] dark:ring-white/12">
+                <button
+                  type="button"
+                  onClick={() => setSelectedAdminOrderNumber(null)}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-sm font-bold text-[#111827] hover:bg-slate-100 dark:text-white dark:hover:bg-white/10"
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  <span>Back to Orders ({orders.length})</span>
+                </button>
+                <span className="font-mono text-xs font-semibold text-slate-500 dark:text-neutral-400">
+                  {selectedOrder.orderNumber}
+                </span>
+              </div>
+
+              {[selectedOrder].map((order) => {
                 const draft = getOrderDraft(order);
                 const customerWaUrl = settings ? buildCustomerWhatsAppUrl(order, settings) : null;
                 const isCodOrder = order.paymentMethod === 'COD';
@@ -2841,20 +3045,42 @@ export function AdminPanel({
 
                       <div className="rounded-lg bg-neutral-50 p-3.5 text-xs text-neutral-700 ring-1 ring-black/10 dark:bg-[#181818] dark:text-neutral-200 dark:ring-white/10">
                         <p className="font-semibold text-[#111827] dark:text-white">Ordered Products</p>
-                        <ul className="mt-1.5 space-y-1.5">
-                          {order.items.map((item) => (
-                            <li
-                              key={`${order.orderNumber}-${item.productId}-${item.variant}`}
-                              className="flex items-start justify-between gap-2"
-                            >
-                              <span>
-                                <strong>{item.name}</strong> ({item.variant}) ×{item.quantity}
-                              </span>
-                              <span className="font-mono font-medium text-[#111827] tabular-nums dark:text-white">
-                                {formatInr(item.lineTotalInr)}
-                              </span>
-                            </li>
-                          ))}
+                        <ul className="mt-2 space-y-2">
+                          {order.items.map((item) => {
+                            const itemThumb = productThumbMap.get(item.productId);
+                            return (
+                              <li
+                                key={`${order.orderNumber}-${item.productId}-${item.variant}`}
+                                className="flex items-center justify-between gap-2.5"
+                              >
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-slate-100 ring-1 ring-black/10 dark:bg-[#121212] dark:ring-white/10">
+                                    {itemThumb ? (
+                                      <img
+                                        src={itemThumb}
+                                        alt={item.name}
+                                        referrerPolicy="no-referrer"
+                                        className="h-full w-full object-cover"
+                                      />
+                                    ) : (
+                                      <div className="flex h-full w-full items-center justify-center text-slate-400">
+                                        <Package className="h-4 w-4" aria-hidden="true" />
+                                      </div>
+                                    )}
+                                  </div>
+                                  <span className="min-w-0">
+                                    <strong className="block truncate">{item.name}</strong>
+                                    <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                                      {item.variant} · ×{item.quantity}
+                                    </span>
+                                  </span>
+                                </div>
+                                <span className="shrink-0 font-mono font-medium text-[#111827] tabular-nums dark:text-white">
+                                  {formatInr(item.lineTotalInr)}
+                                </span>
+                              </li>
+                            );
+                          })}
                         </ul>
                         {order.discountInr && order.discountInr > 0 ? (
                           <p className="mt-2 border-t border-black/10 pt-1.5 text-emerald-700 dark:border-white/12 dark:text-[#4ADE80]">
