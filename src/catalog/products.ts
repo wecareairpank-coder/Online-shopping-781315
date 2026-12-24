@@ -35,41 +35,42 @@ export function hydrateProductImages(products: Product[]): Product[] {
           .filter((src) => src.length > 0)
       : [];
     const explicitPrimary = typeof product.imageUrl === 'string' ? product.imageUrl.trim() : '';
-    const merged: string[] = [];
-    if (explicitPrimary) merged.push(explicitPrimary);
-    for (const src of cleanImages) {
-      if (!merged.includes(src)) merged.push(src);
-    }
-    if (merged.length === 0 && fallback) {
-      merged.push(fallback);
+
+    // Preserve exact saved array order so variantImageIndices / color links stay aligned 1-to-1
+    let merged: string[];
+    if (cleanImages.length > 0) {
+      merged = cleanImages.slice(0, 30);
+    } else if (explicitPrimary) {
+      merged = [explicitPrimary];
+    } else if (fallback) {
+      merged = [fallback];
+    } else {
+      merged = [];
     }
 
     return {
       ...product,
       imageUrl: merged[0],
-      images: merged.slice(0, 5),
+      images: merged,
     };
   });
 }
 
 export function getProductGallery(product: Product): string[] {
-  const list: string[] = [];
-  if (product.imageUrl?.trim()) {
-    list.push(product.imageUrl.trim());
-  }
-  if (Array.isArray(product.images)) {
-    for (const url of product.images) {
-      const clean = typeof url === 'string' ? url.trim() : '';
-      if (clean && !list.includes(clean)) {
-        list.push(clean);
-      }
+  if (Array.isArray(product.images) && product.images.length > 0) {
+    const ordered = product.images
+      .map((url) => (typeof url === 'string' ? url.trim() : ''))
+      .filter((url) => url.length > 0)
+      .slice(0, 30);
+    if (ordered.length > 0) {
+      return ordered;
     }
   }
-  const fallback = DEFAULT_PRODUCT_IMAGES[product.id];
-  if (list.length === 0 && fallback) {
-    list.push(fallback);
+  if (product.imageUrl?.trim()) {
+    return [product.imageUrl.trim()];
   }
-  return list.slice(0, 5);
+  const fallback = DEFAULT_PRODUCT_IMAGES[product.id];
+  return fallback ? [fallback] : [];
 }
 
 export function getDiscountPercent(mrpInr: number | undefined, priceInr: number): number {

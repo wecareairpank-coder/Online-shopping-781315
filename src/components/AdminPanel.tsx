@@ -1376,30 +1376,42 @@ export function AdminPanel({
         const savedTarget = isEdit
           ? hydrated.find((p) => p.id === form.id)
           : hydrated[0];
+        let cloudSynced = false;
+        let attemptedCloud = false;
         if (savedTarget && isVerifiedAdminEmail(auth.currentUser)) {
-          void saveCloudProduct(savedTarget);
-          void broadcastStoreNotification({
-            title: isEdit ? 'Product Updated!' : 'New Product Added!',
-            message: `${savedTarget.name} · ${formatInr(savedTarget.priceInr)}${isEdit ? ' has been updated.' : ' is now live in the store!'}`,
-            type: isEdit ? 'product_update' : 'product',
-            targetProductId: savedTarget.id,
-            imageUrl: savedTarget.imageUrl,
-          });
+          attemptedCloud = true;
+          cloudSynced = await saveCloudProduct(savedTarget);
+          if (cloudSynced) {
+            void broadcastStoreNotification({
+              title: isEdit ? 'Product Updated!' : 'New Product Added!',
+              message: `${savedTarget.name} · ${formatInr(savedTarget.priceInr)}${isEdit ? ' has been updated.' : ' is now live in the store!'}`,
+              type: isEdit ? 'product_update' : 'product',
+              targetProductId: savedTarget.id,
+              imageUrl: savedTarget.imageUrl,
+            });
+          }
         }
         setProducts(hydrated);
         onCatalogUpdated(hydrated, settings);
         setImageUrlDraft('');
         setFormOpen(false);
-        setNotice({
-          type: 'ok',
-          text: isVerifiedAdminEmail(auth.currentUser)
-            ? isEdit
-              ? 'Product updated & synced to Firebase Cloud!'
-              : 'Product uploaded & synced to Firebase Cloud!'
-            : isEdit
-              ? 'Product updated in this browser.'
-              : 'Product added in this browser.',
-        });
+        setNotice(
+          attemptedCloud && !cloudSynced
+            ? {
+                type: 'error',
+                text: 'Saved in this browser, but Firebase Cloud sync failed. Try smaller photos or https:// image links.',
+              }
+            : {
+                type: 'ok',
+                text: cloudSynced
+                  ? isEdit
+                    ? 'Product updated & synced to Firebase Cloud!'
+                    : 'Product uploaded & synced to Firebase Cloud!'
+                  : isEdit
+                    ? 'Product updated in this browser.'
+                    : 'Product added in this browser.',
+              }
+        );
         return;
       }
 
@@ -1423,20 +1435,32 @@ export function AdminPanel({
       const savedTarget = isEdit
         ? hydrated.find((p) => p.id === form.id)
         : hydrated[0];
+      let cloudSynced = false;
+      let attemptedCloud = false;
       if (savedTarget && isVerifiedAdminEmail(auth.currentUser)) {
-        void saveCloudProduct(savedTarget);
-        void broadcastStoreNotification({
-          title: isEdit ? 'Product Updated!' : 'New Product Added!',
-          message: `${savedTarget.name} · ${formatInr(savedTarget.priceInr)}${isEdit ? ' has been updated.' : ' is now live in the store!'}`,
-          type: isEdit ? 'product_update' : 'product',
-          targetProductId: savedTarget.id,
-          imageUrl: savedTarget.imageUrl,
-        });
+        attemptedCloud = true;
+        cloudSynced = await saveCloudProduct(savedTarget);
+        if (cloudSynced) {
+          void broadcastStoreNotification({
+            title: isEdit ? 'Product Updated!' : 'New Product Added!',
+            message: `${savedTarget.name} · ${formatInr(savedTarget.priceInr)}${isEdit ? ' has been updated.' : ' is now live in the store!'}`,
+            type: isEdit ? 'product_update' : 'product',
+            targetProductId: savedTarget.id,
+            imageUrl: savedTarget.imageUrl,
+          });
+        }
       }
       setProducts(hydrated);
       onCatalogUpdated(hydrated, settings);
       setFormOpen(false);
-      setNotice({ type: 'ok', text: isEdit ? 'Product updated.' : 'Product added to store.' });
+      setNotice(
+        attemptedCloud && !cloudSynced
+          ? {
+              type: 'error',
+              text: 'Saved on server, but Firebase Cloud sync failed. Try smaller photos or https:// links.',
+            }
+          : { type: 'ok', text: isEdit ? 'Product updated.' : 'Product added to store.' }
+      );
     } catch {
       setNotice({ type: 'error', text: 'Network error while saving product.' });
     } finally {

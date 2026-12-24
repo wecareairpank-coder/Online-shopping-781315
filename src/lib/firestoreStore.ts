@@ -59,28 +59,36 @@ export function sanitizeDocId(raw: string): string {
 async function compressDataUrlForFirestore(
   dataUrl: string,
   maxWidth = 1080,
-  quality = 0.78
+  quality = 0.78,
+  targetMaxBytes = 220_000
 ): Promise<string> {
   if (!dataUrl.startsWith('data:image/')) return dataUrl;
-  if (dataUrl.length <= 220_000) return dataUrl;
+  if (dataUrl.length <= targetMaxBytes) return dataUrl;
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
-      const scale = Math.min(1, maxWidth / Math.max(1, img.width));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        resolve(dataUrl.slice(0, 390_000));
-        return;
+      const attemptEncode = (sideLimit: number, q: number): string => {
+        const scale = Math.min(1, sideLimit / Math.max(1, img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return dataUrl.slice(0, 390_000);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL('image/jpeg', q);
+      };
+
+      let out = attemptEncode(maxWidth, quality);
+      if (out.length > targetMaxBytes) {
+        out = attemptEncode(Math.min(maxWidth, 640), Math.min(quality, 0.56));
       }
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      let out = canvas.toDataURL('image/jpeg', quality);
-      if (out.length > 350_000) {
-        out = canvas.toDataURL('image/jpeg', 0.62);
+      if (out.length > targetMaxBytes) {
+        out = attemptEncode(Math.min(maxWidth, 480), 0.44);
+      }
+      if (out.length > targetMaxBytes) {
+        out = attemptEncode(380, 0.36);
       }
       resolve(out);
     };
@@ -247,8 +255,13 @@ export async function saveCloudProduct(product: Product): Promise<boolean> {
             : validRawImages.length > 6
               ? 0.66
               : 0.78;
+  const inlineCount = validRawImages.filter((img) => img.startsWith('data:image/')).length;
+  const perImageBudget =
+    inlineCount > 0
+      ? Math.max(20_000, Math.min(220_000, Math.floor(maxInlineImageBytes / inlineCount)))
+      : 220_000;
   for (const img of validRawImages) {
-    const compressed = await compressDataUrlForFirestore(img, maxWidth, quality);
+    const compressed = await compressDataUrlForFirestore(img, maxWidth, quality, perImageBudget);
     if (compressed.startsWith('data:') && runningBytes + compressed.length > maxInlineImageBytes) {
       break;
     }
