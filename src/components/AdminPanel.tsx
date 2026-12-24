@@ -13,7 +13,6 @@ import {
   Globe,
   ImagePlus,
   Lock,
-  LogOut,
   Mail,
   MessageCircle,
   Package,
@@ -1756,32 +1755,14 @@ export function AdminPanel({
 
   return (
     <section className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-black/10 pb-6 dark:border-white/12">
-        <div>
-          <h1 className="font-display text-3xl font-bold tracking-tight text-[#111827] dark:text-white">
-            Admin Panel
-          </h1>
-          <p className="mt-0.5 text-sm text-neutral-600 dark:text-neutral-400">
-            Upload products, configure Razorpay &amp; Cash on Delivery, and track customer orders.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-neutral-100 px-4 py-2 text-xs font-semibold text-[#111827] transition-colors hover:bg-neutral-200 dark:bg-[#1E1E1E] dark:text-neutral-100 dark:hover:bg-[#262626]"
-        >
-          <LogOut className="h-3.5 w-3.5" />
-          Sign Out
-        </button>
+      <div className="border-b border-black/10 pb-5 dark:border-white/12">
+        <h1 className="font-display text-3xl font-bold tracking-tight text-[#111827] dark:text-white">
+          Admin Panel
+        </h1>
+        <p className="mt-0.5 text-sm text-neutral-600 dark:text-neutral-400">
+          Upload products, configure Razorpay &amp; Cash on Delivery, and track customer orders.
+        </p>
       </div>
-
-      {/* Static GitHub Pages Mode Notice */}
-      {!authStatus.serverAvailable && (
-        <div className="mt-5 rounded-xl bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-900 ring-1 ring-amber-200 dark:bg-[#1F1707] dark:text-amber-200 dark:ring-amber-500/35">
-          <strong className="font-semibold">GitHub Pages Browser Mode:</strong> You can upload products, edit pricing, promo codes, shipping, and support details right here — saved immediately in this browser. For permanent updates visible to every visitor worldwide, click <strong>Export JSON</strong> below and update <code className="font-mono">src/catalog/pricing.ts</code> in GitHub (or deploy <code className="font-mono">server.ts</code> to Render/Railway).
-        </div>
-      )}
 
       {/* Inline feedback banner */}
       {notice && (
@@ -1805,34 +1786,10 @@ export function AdminPanel({
         </div>
       )}
 
-      {/* Firebase Cloud Database Sync Bar */}
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-white/12 dark:bg-[#121212]">
-        <div className="flex items-center gap-2.5 text-xs">
-          <Cloud
-            className={`h-4 w-4 shrink-0 ${
-              isVerifiedAdminEmail(cloudUser)
-                ? 'text-[#1B9E00]'
-                : 'text-slate-400 dark:text-neutral-500'
-            }`}
-            aria-hidden="true"
-          />
-          <div>
-            <p className="font-semibold text-[#111827] dark:text-white">
-              {isVerifiedAdminEmail(cloudUser)
-                ? `Firebase Cloud Connected (${cloudUser?.email})`
-                : cloudUser
-                  ? `Signed in as ${cloudUser.email} (not an admin email)`
-                  : 'Online Database (Firebase) — Sign in with Google to sync all devices'}
-            </p>
-            <p className="text-[11px] text-slate-500 dark:text-neutral-400">
-              {isVerifiedAdminEmail(cloudUser)
-                ? 'All product, stock, settings, and order changes sync live across every phone & laptop.'
-                : 'Sync your uploaded products and orders online so every customer sees live updates.'}
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {!cloudUser ? (
+      {/* Compact Admin Action Bar: Sync Catalog, Pull Orders, Sign out */}
+      <div className="mt-5 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-white/12 dark:bg-[#121212]">
+        {!cloudUser ? (
+          <>
             <button
               type="button"
               disabled={cloudBusy}
@@ -1874,71 +1831,79 @@ export function AdminPanel({
               <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{cloudBusy ? 'Connecting...' : 'Connect Google Cloud'}</span>
             </button>
-          ) : (
-            <>
-              {isVerifiedAdminEmail(cloudUser) && settings && (
-                <>
-                  <button
-                    type="button"
-                    disabled={cloudBusy}
-                    onClick={async () => {
-                      setCloudBusy(true);
-                      const res = await syncAllCatalogToCloud(products, settings);
-                      setCloudBusy(false);
-                      setNotice(
-                        res.ok
-                          ? { type: 'ok', text: `Synced ${res.syncedCount} products & settings to Firebase Cloud!` }
-                          : { type: 'error', text: 'Cloud sync failed. Check connection and try again.' }
-                      );
-                    }}
-                    className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full bg-[#1B9E00] px-3.5 py-1 text-xs font-bold text-white hover:bg-[#158000] disabled:opacity-60"
-                  >
-                    <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{cloudBusy ? 'Syncing...' : 'Sync Catalog'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={cloudBusy}
-                    onClick={async () => {
-                      setCloudBusy(true);
-                      const cloudOrders = await fetchCloudOrders();
-                      setCloudBusy(false);
-                      if (!cloudOrders) {
-                        setNotice({ type: 'error', text: 'Could not pull orders from Firebase.' });
-                        return;
-                      }
-                      const map = new Map<string, OrderRecord>();
-                      for (const o of cloudOrders) map.set(o.orderNumber, o);
-                      for (const o of orders) {
-                        if (!map.has(o.orderNumber)) map.set(o.orderNumber, o);
-                      }
-                      const merged = Array.from(map.values()).sort((a, b) =>
-                        (b.createdAt || '').localeCompare(a.createdAt || '')
-                      );
-                      setOrders(merged);
-                      onOrdersUpdated?.(merged);
-                      setNotice({ type: 'ok', text: `Synced ${cloudOrders.length} cloud orders.` });
-                    }}
-                    className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-[#111827] ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white dark:ring-white/10"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${cloudBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
-                    <span>Pull Orders</span>
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={async () => {
-                  await signOutFirebase();
-                  setNotice({ type: 'ok', text: 'Disconnected from Google Cloud.' });
-                }}
-                className="inline-flex min-h-[34px] cursor-pointer items-center rounded-full px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-neutral-400 dark:hover:bg-[#262626]"
-              >
-                Sign out
-              </button>
-            </>
-          )}
-        </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex min-h-[34px] cursor-pointer items-center rounded-full px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-neutral-400 dark:hover:bg-[#262626]"
+            >
+              Sign out
+            </button>
+          </>
+        ) : (
+          <>
+            {isVerifiedAdminEmail(cloudUser) && settings && (
+              <>
+                <button
+                  type="button"
+                  disabled={cloudBusy}
+                  onClick={async () => {
+                    setCloudBusy(true);
+                    const res = await syncAllCatalogToCloud(products, settings);
+                    setCloudBusy(false);
+                    setNotice(
+                      res.ok
+                        ? { type: 'ok', text: `Synced ${res.syncedCount} products & settings to Firebase Cloud!` }
+                        : { type: 'error', text: 'Cloud sync failed. Check connection and try again.' }
+                    );
+                  }}
+                  className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full bg-[#1B9E00] px-3.5 py-1 text-xs font-bold text-white hover:bg-[#158000] disabled:opacity-60"
+                >
+                  <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{cloudBusy ? 'Syncing...' : 'Sync Catalog'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={cloudBusy}
+                  onClick={async () => {
+                    setCloudBusy(true);
+                    const cloudOrders = await fetchCloudOrders();
+                    setCloudBusy(false);
+                    if (!cloudOrders) {
+                      setNotice({ type: 'error', text: 'Could not pull orders from Firebase.' });
+                      return;
+                    }
+                    const map = new Map<string, OrderRecord>();
+                    for (const o of cloudOrders) map.set(o.orderNumber, o);
+                    for (const o of orders) {
+                      if (!map.has(o.orderNumber)) map.set(o.orderNumber, o);
+                    }
+                    const merged = Array.from(map.values()).sort((a, b) =>
+                      (b.createdAt || '').localeCompare(a.createdAt || '')
+                    );
+                    setOrders(merged);
+                    onOrdersUpdated?.(merged);
+                    setNotice({ type: 'ok', text: `Synced ${cloudOrders.length} cloud orders.` });
+                  }}
+                  className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-[#111827] ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white dark:ring-white/10"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${cloudBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <span>Pull Orders</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={async () => {
+                await signOutFirebase();
+                await handleLogout();
+                setNotice({ type: 'ok', text: 'Signed out.' });
+              }}
+              className="inline-flex min-h-[34px] cursor-pointer items-center rounded-full px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-neutral-400 dark:hover:bg-[#262626]"
+            >
+              Sign out
+            </button>
+          </>
+        )}
       </div>
 
       {/* Live 24h Pending Withdrawal Alert */}
