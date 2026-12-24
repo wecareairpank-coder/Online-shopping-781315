@@ -21,6 +21,7 @@ import {
   OperationType,
 } from './firebase';
 import type {
+  CustomerDetails,
   OrderRecord,
   Product,
   ProductReview,
@@ -28,6 +29,7 @@ import type {
   ReferralRecord,
   ResellerBlockRecord,
   ResellerOrderRecord,
+  SavedAddressRecord,
   SavedBankDetails,
   StoreNotification,
   StoreNotificationType,
@@ -1780,5 +1782,127 @@ export async function setResellerBlockedStatus(
   }
 }
 
+/* ==================== SAVED DELIVERY ADDRESSES ==================== */
 
+export function buildSavedAddressId(customer: CustomerDetails): string {
+  const key = [
+    (customer.country || 'IN').trim().toUpperCase(),
+    customer.fullName.trim().toLowerCase().replace(/\s+/g, ' '),
+    customer.phone.replace(/[^\d+]/g, ''),
+    customer.address.trim().toLowerCase().replace(/\s+/g, ' '),
+    customer.city.trim().toLowerCase().replace(/\s+/g, ' '),
+    customer.state.trim().toLowerCase().replace(/\s+/g, ' '),
+    customer.pincode.trim().toUpperCase().replace(/\s+/g, ''),
+  ].join('|');
 
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5 ^ 0x9e3779b9;
+  for (let i = 0; i < key.length; i++) {
+    const ch = key.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  const part1 = (h1 >>> 0).toString(16).padStart(8, '0');
+  const part2 = (h2 >>> 0).toString(16).padStart(8, '0');
+  return `addr_${part1}${part2}`;
+}
+
+export async function fetchCloudSavedAddresses(): Promise<SavedAddressRecord[] | null> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return null;
+  try {
+    const q = query(collection(db, 'users', user.uid, 'addresses'), limit(20));
+    const snap = await getDocs(q);
+    const list: SavedAddressRecord[] = [];
+    snap.forEach((docSnap) => {
+      const data = docSnap.data() as SavedAddressRecord;
+      if (data && data.id && data.address && data.city && data.pincode) {
+        list.push(data);
+      }
+    });
+    list.sort((a, b) => (b.lastUsedAt || b.updatedAt || '').localeCompare(a.lastUsedAt || a.updatedAt || ''));
+    return list;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.LIST, `users/${user.uid}/addresses`);
+    return null;
+  }
+}
+
+export async function saveCloudSavedAddress(
+  customer: CustomerDetails
+): Promise<SavedAddressRecord | null> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return null;
+  const cleanAddress = customer.address.trim().slice(0, 400);
+  const cleanCity = customer.city.trim().slice(0, 100);
+  const cleanState = customer.state.trim().slice(0, 100);
+  const cleanPincode = customer.pincode.trim().slice(0, 20);
+  const cleanName = customer.fullName.trim().slice(0, 120);
+  const cleanPhone = customer.phone.replace(/[^\d+]/g, '').slice(0, 32);
+  const cleanCountry = (customer.country || 'IN').trim().toUpperCase().slice(0, 12);
+  if (!cleanName || !cleanPhone || !cleanAddress || !cleanCity || !cleanState || !cleanPincode || cleanCountry.length < 2) {
+    return null;
+  }
+
+  const id = sanitizeDocId(
+    buildSavedAddressId({
+      ...customer,
+      fullName: cleanName,
+      phone: cleanPhone,
+      country: cleanCountry,
+      address: cleanAddress,
+      city: cleanCity,
+      state: cleanState,
+      pincode: cleanPincode,
+    })
+  );
+  const ref = doc(db, 'users', user.uid, 'addresses', id);
+  const nowIso = new Date().toISOString();
+
+  try {
+    let createdAt = nowIso;
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      const prev = existingSnap.data() as Partial<SavedAddressRecord>;
+      if (prev.createdAt) createdAt = prev.createdAt;
+    }
+    const cleanEmail = (customer.email || '').trim().slice(0, 160);
+    const cleanLandmark = (customer.landmark || '').trim().slice(0, 200);
+    const payload: SavedAddressRecord = stripUndefined({
+      id,
+      userId: user.uid,
+      fullName: cleanName,
+      email: cleanEmail || undefined,
+      phone: cleanPhone,
+      country: cleanCountry,
+      address: cleanAddress,
+      landmark: cleanLandmark || undefined,
+      city: cleanCity,
+      state: cleanState,
+      pincode: cleanPincode,
+      createdAt,
+      updatedAt: nowIso,
+      lastUsedAt: nowIso,
+    }) as unknown as SavedAddressRecord;
+    await setDoc(ref, payload);
+    return payload;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.WRITE, `users/${user.uid}/addresses/${id}`);
+    return null;
+  }
+}
+
+export async function deleteCloudSavedAddress(addressId: string): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+  const aid = sanitizeDocId(addressId);
+  try {
+    await deleteDoc(doc(db, 'users', user.uid, 'addresses', aid));
+    return true;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.DELETE, `users/${user.uid}/addresses/${aid}`);
+    return false;
+  }
+}

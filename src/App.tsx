@@ -44,11 +44,14 @@ import {
   type User,
 } from './lib/firebase';
 import {
+  buildSavedAddressId,
   createResellerOrdersForOrder,
   deductWalletForOrder,
+  deleteCloudSavedAddress,
   fetchCloudCatalog,
   fetchCloudOrders,
   fetchCloudProductStats,
+  fetchCloudSavedAddresses,
   fetchCloudSettings,
   fetchCloudWishlist,
   fetchWallet,
@@ -56,6 +59,7 @@ import {
   markReferralProcessingOnOrder,
   registerPendingReferral,
   saveCloudOrder,
+  saveCloudSavedAddress,
   subscribeCloudNotifications,
   subscribeCloudProducts,
   subscribeCloudSettings,
@@ -72,6 +76,7 @@ import {
   ProductCategory,
   ProductReview,
   ProductStats,
+  SavedAddressRecord,
   StoreNotification,
   StoreSettings,
   UserProfileRecord,
@@ -105,6 +110,8 @@ const REVIEWS_STORAGE_KEY = 'brand_store_reviews_v1';
 const ALERTS_STORAGE_KEY = 'brand_store_alerts_v2';
 const LAST_SEEN_NOTIF_KEY = 'brand_store_last_seen_notif_v1';
 const PENDING_REF_KEY = 'brand_store_pending_ref_v1';
+const SAVED_ADDRESSES_STORAGE_KEY = 'brand_store_saved_addresses_v1';
+const DELETED_ADDRESS_IDS_KEY = 'brand_store_deleted_address_ids_v1';
 
 const CATEGORIES: ProductCategory[] = [
   'All',
@@ -143,6 +150,9 @@ export default function App() {
   const activeCheckoutItems = buyNowItems ?? cart;
   const [orders, setOrders] = useState<OrderRecord[]>(() =>
     readStorage<OrderRecord[]>(ORDERS_STORAGE_KEY, [])
+  );
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddressRecord[]>(() =>
+    readStorage<SavedAddressRecord[]>(SAVED_ADDRESSES_STORAGE_KEY, [])
   );
   const [appliedPromo, setAppliedPromo] = useState<string>(() =>
     readStorage<string>(PROMO_STORAGE_KEY, '')
@@ -607,6 +617,7 @@ export default function App() {
       if (!user) {
         setWallet(null);
         setUserProfile(null);
+        setSavedAddresses([]);
         if (viewRef.current === 'admin') {
           setView('store');
         }
@@ -654,6 +665,24 @@ export default function App() {
       fetchCloudWishlist().then((cloudIds) => {
         if (!active || !cloudIds) return;
         setWishlistIds((prev) => Array.from(new Set([...prev, ...cloudIds])));
+      });
+      fetchCloudSavedAddresses().then((cloudAddrs) => {
+        if (!active || !cloudAddrs) return;
+        const deletedIds = new Set(readStorage<string[]>(DELETED_ADDRESS_IDS_KEY, []));
+        setSavedAddresses((prev) => {
+          const map = new Map<string, SavedAddressRecord>();
+          for (const a of cloudAddrs) {
+            if (!deletedIds.has(a.id)) map.set(a.id, a);
+          }
+          for (const a of prev) {
+            if (deletedIds.has(a.id)) continue;
+            if (a.userId && a.userId !== user.uid) continue;
+            if (!map.has(a.id)) map.set(a.id, a);
+          }
+          return Array.from(map.values())
+            .sort((a, b) => (b.lastUsedAt || b.updatedAt || '').localeCompare(a.lastUsedAt || a.updatedAt || ''))
+            .slice(0, 15);
+        });
       });
       fetchCloudOrders().then((cloudOrders) => {
         if (!active || !cloudOrders || cloudOrders.length === 0) return;
@@ -905,6 +934,61 @@ export default function App() {
       // ignore storage errors
     }
   }, [orders]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAVED_ADDRESSES_STORAGE_KEY, JSON.stringify(savedAddresses));
+    } catch {
+      // ignore storage errors
+    }
+  }, [savedAddresses]);
+
+  const visibleSavedAddresses = useMemo(() => {
+    const deletedIds = new Set(readStorage<string[]>(DELETED_ADDRESS_IDS_KEY, []));
+    const uid = firebaseUser?.uid;
+    const map = new Map<string, SavedAddressRecord>();
+    for (const addr of savedAddresses) {
+      if (deletedIds.has(addr.id)) continue;
+      if (uid && addr.userId && addr.userId !== uid) continue;
+      map.set(addr.id, addr);
+    }
+    // Also surface previous non-digital order addresses so returning customers see them right away
+    for (const ord of orders) {
+      if (ord.shippingZone === 'digital') continue;
+      if (uid && ord.userId && ord.userId !== uid) continue;
+      if (!ord.customer?.address || ord.customer.address.trim().length < 8) continue;
+      if (!ord.customer.city || !ord.customer.state || !ord.customer.pincode) continue;
+      const addrId = buildSavedAddressId(ord.customer);
+      if (deletedIds.has(addrId) || map.has(addrId)) continue;
+      map.set(addrId, {
+        ...ord.customer,
+        id: addrId,
+        userId: ord.userId || uid,
+        createdAt: ord.createdAt,
+        updatedAt: ord.updatedAt || ord.createdAt,
+        lastUsedAt: ord.createdAt,
+      });
+    }
+    return Array.from(map.values())
+      .sort((a, b) => (b.lastUsedAt || b.updatedAt || '').localeCompare(a.lastUsedAt || a.updatedAt || ''))
+      .slice(0, 15);
+  }, [savedAddresses, orders, firebaseUser?.uid]);
+
+  const handleDeleteSavedAddress = (addressId: string) => {
+    try {
+      const prevDeleted = readStorage<string[]>(DELETED_ADDRESS_IDS_KEY, []);
+      if (!prevDeleted.includes(addressId)) {
+        localStorage.setItem(DELETED_ADDRESS_IDS_KEY, JSON.stringify([...prevDeleted, addressId].slice(-50)));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    setSavedAddresses((prev) => prev.filter((a) => a.id !== addressId));
+    if (auth.currentUser?.emailVerified) {
+      void deleteCloudSavedAddress(addressId);
+    }
+    setToast({ text: 'Saved address removed' });
+  };
 
   useEffect(() => {
     try {
@@ -1431,6 +1515,39 @@ export default function App() {
       }
       return next;
     });
+    if (
+      orderWithUser.shippingZone !== 'digital' &&
+      orderWithUser.customer.address.trim().length >= 8
+    ) {
+      const nowIso = new Date().toISOString();
+      const addrId = buildSavedAddressId(orderWithUser.customer);
+      try {
+        const prevDeleted = readStorage<string[]>(DELETED_ADDRESS_IDS_KEY, []);
+        if (prevDeleted.includes(addrId)) {
+          localStorage.setItem(
+            DELETED_ADDRESS_IDS_KEY,
+            JSON.stringify(prevDeleted.filter((id) => id !== addrId))
+          );
+        }
+      } catch {
+        // ignore storage errors
+      }
+      setSavedAddresses((prev) => {
+        const existing = prev.find((a) => a.id === addrId);
+        const entry: SavedAddressRecord = {
+          ...orderWithUser.customer,
+          id: addrId,
+          userId: orderWithUser.userId,
+          createdAt: existing?.createdAt || nowIso,
+          updatedAt: nowIso,
+          lastUsedAt: nowIso,
+        };
+        return [entry, ...prev.filter((a) => a.id !== addrId)].slice(0, 15);
+      });
+      if (auth.currentUser?.emailVerified) {
+        void saveCloudSavedAddress(orderWithUser.customer);
+      }
+    }
     const orderSavePromise = saveCloudOrder(orderWithUser);
     if (orderWithUser.walletUsedInr && orderWithUser.walletUsedInr > 0) {
       void deductWalletForOrder(orderWithUser.walletUsedInr).then((nextWallet) => {
@@ -1791,6 +1908,8 @@ export default function App() {
             defaultEmail={firebaseUser?.email || ''}
             walletBalanceInr={wallet?.balanceInr || 0}
             resellerCodDisabled={cartResellerCodDisabled || cartResellerCodChecking}
+            savedAddresses={visibleSavedAddresses}
+            onDeleteSavedAddress={handleDeleteSavedAddress}
           />
         ) : view === 'product' && selectedProduct ? (
           <ProductDetailView
@@ -1852,6 +1971,7 @@ export default function App() {
         ) : view === 'orders' ? (
           <OrdersView
             orders={orders}
+            catalog={catalog}
             settings={settings}
             highlightedOrderNumber={highlightedOrder}
             onBackToStore={() => {
@@ -1860,6 +1980,10 @@ export default function App() {
             }}
             onRefreshOrders={refreshOrders}
             onOrderUpdated={handleOrderUpdated}
+            onOpenProduct={(productId) => {
+              const found = catalog.find((p) => p.id === productId);
+              if (found) handleOpenProduct(found);
+            }}
           />
         ) : (
           <>

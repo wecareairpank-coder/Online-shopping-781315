@@ -116,6 +116,14 @@ export interface CustomerDetails {
   pincode: string;
 }
 
+export interface SavedAddressRecord extends CustomerDetails {
+  id: string;
+  userId?: string;
+  createdAt: string;
+  updatedAt: string;
+  lastUsedAt: string;
+}
+
 export type OrderFulfillmentStatus = 'Confirmed' | 'Packed' | 'Shipped' | 'Delivered' | 'Cancelled';
 
 export type ReturnRequestStatus = 'Requested' | 'Approved' | 'Rejected' | 'Refunded';

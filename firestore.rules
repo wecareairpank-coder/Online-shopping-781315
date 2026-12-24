@@ -422,6 +422,33 @@ service cloud.firestore {
         data.updatedAt is string && data.updatedAt.size() <= 64;
     }
 
+    function isValidSavedAddress(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'fullName', 'phone', 'country',
+          'address', 'city', 'state', 'pincode',
+          'createdAt', 'updatedAt', 'lastUsedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'fullName', 'email', 'phone', 'country',
+          'address', 'landmark', 'city', 'state', 'pincode',
+          'createdAt', 'updatedAt', 'lastUsedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        isValidOptionalString(data, 'email', 160) &&
+        data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 32 &&
+        data.country is string && data.country.size() >= 2 && data.country.size() <= 12 &&
+        data.address is string && data.address.size() >= 1 && data.address.size() <= 400 &&
+        isValidOptionalString(data, 'landmark', 200) &&
+        data.city is string && data.city.size() >= 1 && data.city.size() <= 100 &&
+        data.state is string && data.state.size() >= 1 && data.state.size() <= 100 &&
+        data.pincode is string && data.pincode.size() >= 1 && data.pincode.size() <= 20 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        data.lastUsedAt is string && data.lastUsedAt.size() <= 64;
+    }
+
     // Health check document (read-only)
     match /test/connection {
       allow get: if false;
@@ -538,6 +565,25 @@ service cloud.firestore {
         incoming().userId == request.auth.uid && incoming().productId == productId;
       allow update: if false;
       allow delete: if isValidId(userId) && isValidId(productId) && isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // Private per-user saved delivery addresses (STRICT PII ISOLATION: owner only)
+    match /users/{userId}/addresses/{addressId} {
+      allow get: if isValidId(userId) && isValidId(addressId) && isVerifiedUser() && request.auth.uid == userId;
+      allow list: if isValidId(userId) && isVerifiedUser() && request.auth.uid == userId;
+      allow create: if isValidId(userId) && isValidId(addressId) && isVerifiedUser() &&
+        request.auth.uid == userId && isValidSavedAddress(incoming()) &&
+        incoming().userId == request.auth.uid && incoming().id == addressId;
+      allow update: if isValidId(userId) && isValidId(addressId) && isVerifiedUser() &&
+        request.auth.uid == userId && isValidSavedAddress(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'email', 'phone', 'country', 'address', 'landmark',
+          'city', 'state', 'pincode', 'updatedAt', 'lastUsedAt'
+        ]);
+      allow delete: if isValidId(userId) && isValidId(addressId) && isVerifiedUser() && request.auth.uid == userId;
     }
 
     // Referrals (readable by referrer, referred friend, or admin; created by referred friend on sign-in)

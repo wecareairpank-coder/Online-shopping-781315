@@ -1,7 +1,9 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Check,
   CheckCircle2,
+  ChevronRight,
   Copy,
   FileText,
   Mail,
@@ -12,12 +14,14 @@ import {
   RotateCcw,
   Search,
   ShoppingBag,
+  SlidersHorizontal,
   Truck,
+  X,
   XCircle,
 } from 'lucide-react';
 import { formatInr, getCountryByCode } from '../catalog/pricing';
 import { saveCloudOrder } from '../lib/firestoreStore';
-import { BankRefundDetails, OrderFulfillmentStatus, OrderRecord, ReturnRequest, StoreSettings } from '../types';
+import { BankRefundDetails, OrderFulfillmentStatus, OrderRecord, Product, ReturnRequest, StoreSettings } from '../types';
 import { InvoiceModal } from './InvoiceModal';
 import { getBankFieldConfig, validateCountryBankDetails } from '../utils/bankValidation';
 import {
@@ -33,11 +37,13 @@ import { getDeliveryEstimate } from '../utils/variantAndDelivery';
 
 interface OrdersViewProps {
   orders: OrderRecord[];
+  catalog?: Product[];
   settings: StoreSettings;
   highlightedOrderNumber: string | null;
   onBackToStore: () => void;
   onRefreshOrders: () => Promise<void> | void;
   onOrderUpdated: (updated: OrderRecord) => void;
+  onOpenProduct?: (productId: string) => void;
 }
 
 interface TrackLookupResult {
@@ -62,6 +68,51 @@ interface TrackLookupResult {
   totalInr: number;
   items: Array<{ name: string; variant: string; quantity: number; lineTotalInr: number }>;
   destination: { city: string; state: string; country: string };
+}
+
+const STATUS_FILTERS: Array<'All' | OrderFulfillmentStatus> = [
+  'All',
+  'Confirmed',
+  'Packed',
+  'Shipped',
+  'Delivered',
+  'Cancelled',
+];
+
+function formatShortOrderDate(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: '2-digit',
+    year: 'numeric',
+  });
+}
+
+function getOrderListHeadline(order: OrderRecord): string {
+  const status: OrderFulfillmentStatus = order.fulfillmentStatus || 'Confirmed';
+  if (order.returnRequest?.status === 'Refunded') {
+    return 'Refund Completed';
+  }
+  if (status === 'Cancelled') {
+    const dt = formatShortOrderDate(order.cancelledAt || order.updatedAt || order.createdAt);
+    return dt ? `Cancelled on ${dt}` : 'Order Cancelled';
+  }
+  if (status === 'Delivered') {
+    const dt = formatShortOrderDate(order.deliveredAt || order.updatedAt || order.createdAt);
+    return dt ? `Delivered on ${dt}` : 'Delivered';
+  }
+  if (status === 'Shipped') {
+    const dt = formatShortOrderDate(order.updatedAt || order.createdAt);
+    return dt ? `Shipped on ${dt}` : 'Shipped';
+  }
+  if (status === 'Packed') {
+    const dt = formatShortOrderDate(order.updatedAt || order.createdAt);
+    return dt ? `Packed on ${dt}` : 'Packed';
+  }
+  const dt = formatShortOrderDate(order.createdAt);
+  return dt ? `Ordered on ${dt}` : 'Order Confirmed';
 }
 
 const RETURN_REASONS = [
@@ -266,13 +317,18 @@ function BankDetailsFields({
 
 export function OrdersView({
   orders,
+  catalog = [],
   settings,
   highlightedOrderNumber,
   onBackToStore,
   onRefreshOrders,
   onOrderUpdated,
+  onOpenProduct,
 }: OrdersViewProps) {
-  const [trackInput, setTrackInput] = useState('');
+  const [selectedOrderNumber, setSelectedOrderNumber] = useState<string | null>(null);
+  const [listSearch, setListSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'All' | OrderFulfillmentStatus>('All');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [trackLoading, setTrackLoading] = useState(false);
   const [trackError, setTrackError] = useState<string | null>(null);
   const [trackResult, setTrackResult] = useState<TrackLookupResult | null>(null);
@@ -280,6 +336,31 @@ export function OrdersView({
   const [refreshing, setRefreshing] = useState(false);
   const [actionMsg, setActionMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [invoiceOrder, setInvoiceOrder] = useState<OrderRecord | null>(null);
+
+  const catalogImageMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of catalog) {
+      const thumb = (p.imageUrl || p.images?.[0] || '').trim();
+      if (thumb) map.set(p.id, thumb);
+    }
+    return map;
+  }, [catalog]);
+
+  const filteredOrders = useMemo(() => {
+    const q = listSearch.trim().toLowerCase();
+    return orders.filter((order) => {
+      const status: OrderFulfillmentStatus = order.fulfillmentStatus || 'Confirmed';
+      if (statusFilter !== 'All' && status !== statusFilter) return false;
+      if (!q) return true;
+      const inOrderNum = order.orderNumber.toLowerCase().includes(q);
+      const inStatus = status.toLowerCase().includes(q);
+      const inReason = (order.cancelReason || '').toLowerCase().includes(q);
+      const inItems = order.items.some(
+        (i) => i.name.toLowerCase().includes(q) || (i.variant || '').toLowerCase().includes(q)
+      );
+      return inOrderNum || inStatus || inReason || inItems;
+    });
+  }, [orders, listSearch, statusFilter]);
 
   // Cancel order inline state
   const [cancellingId, setCancellingId] = useState<string | null>(null);
@@ -326,101 +407,6 @@ export function OrdersView({
     if (patch.confirmAccountNumber !== undefined) setConfirmAccountNumber(patch.confirmAccountNumber);
     if (patch.ifscCode !== undefined) setIfscCode(patch.ifscCode);
     if (patch.upiId !== undefined) setUpiId(patch.upiId);
-  };
-
-  const handleTrackSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    const id = trackInput.trim().toUpperCase();
-    setTrackError(null);
-    setTrackResult(null);
-    if (id.length < 4) {
-      setTrackError('Enter your Order ID (example: BRAND-123456).');
-      return;
-    }
-
-    setTrackLoading(true);
-    try {
-      const res = await fetch(`./api/orders/track/${encodeURIComponent(id)}`, {
-        headers: { Accept: 'application/json' },
-      });
-      const ct = res.headers.get('content-type') || '';
-      if (res.ok && ct.includes('application/json')) {
-        const data = (await res.json()) as TrackLookupResult;
-        setTrackResult(data);
-        setTrackLoading(false);
-        return;
-      }
-      const localMatch = orders.find((o) => o.orderNumber.toUpperCase() === id);
-      if (localMatch) {
-        setTrackResult({
-          orderNumber: localMatch.orderNumber,
-          fulfillmentStatus: localMatch.fulfillmentStatus || 'Confirmed',
-          courierName: localMatch.courierName,
-          trackingNumber: localMatch.trackingNumber,
-          statusNote: localMatch.statusNote,
-          deliveredAt: localMatch.deliveredAt,
-          cancelledAt: localMatch.cancelledAt,
-          cancelReason: localMatch.cancelReason,
-          returnSummary: localMatch.returnRequest
-            ? {
-                requestedAt: localMatch.returnRequest.requestedAt,
-                reason: localMatch.returnRequest.reason,
-                status: localMatch.returnRequest.status,
-                adminNote: localMatch.returnRequest.adminNote,
-              }
-            : null,
-          updatedAt: localMatch.updatedAt || localMatch.createdAt,
-          createdAt: localMatch.createdAt,
-          paymentMethod: localMatch.paymentMethod,
-          paymentStatus: localMatch.paymentStatus,
-          totalInr: localMatch.totalInr,
-          items: localMatch.items.map((i) => ({
-            name: i.name,
-            variant: i.variant,
-            quantity: i.quantity,
-            lineTotalInr: i.lineTotalInr,
-          })),
-          destination: {
-            city: localMatch.customer.city,
-            state: localMatch.customer.state,
-            country: localMatch.customer.country,
-          },
-        });
-      } else {
-        setTrackError('No order found with that Order ID. Check your receipt or message WhatsApp Support.');
-      }
-    } catch {
-      const localMatch = orders.find((o) => o.orderNumber.toUpperCase() === id);
-      if (localMatch) {
-        setTrackResult({
-          orderNumber: localMatch.orderNumber,
-          fulfillmentStatus: localMatch.fulfillmentStatus || 'Confirmed',
-          courierName: localMatch.courierName,
-          trackingNumber: localMatch.trackingNumber,
-          statusNote: localMatch.statusNote,
-          updatedAt: localMatch.updatedAt || localMatch.createdAt,
-          createdAt: localMatch.createdAt,
-          paymentMethod: localMatch.paymentMethod,
-          paymentStatus: localMatch.paymentStatus,
-          totalInr: localMatch.totalInr,
-          items: localMatch.items.map((i) => ({
-            name: i.name,
-            variant: i.variant,
-            quantity: i.quantity,
-            lineTotalInr: i.lineTotalInr,
-          })),
-          destination: {
-            city: localMatch.customer.city,
-            state: localMatch.customer.state,
-            country: localMatch.customer.country,
-          },
-        });
-      } else {
-        setTrackError('No order found with that Order ID.');
-      }
-    } finally {
-      setTrackLoading(false);
-    }
   };
 
   const handleConfirmCancel = async (e: FormEvent, order: OrderRecord) => {
@@ -612,19 +598,54 @@ export function OrdersView({
     }
   };
 
-  const recentConfirmedOrder = highlightedOrderNumber
+  const selectedOrder = selectedOrderNumber
+    ? orders.find((o) => o.orderNumber === selectedOrderNumber) ?? null
+    : null;
+
+  const recentConfirmedOrder = highlightedOrderNumber && !selectedOrder
     ? orders.find(
         (o) => o.orderNumber === highlightedOrderNumber && (o.fulfillmentStatus || 'Confirmed') !== 'Cancelled'
       ) ?? null
     : null;
   const recentOwnerWaUrl = recentConfirmedOrder ? buildOwnerWhatsAppUrl(recentConfirmedOrder, settings) : null;
 
+  const handleListSearchSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const id = listSearch.trim().toUpperCase();
+    if (id.length >= 4 && !orders.some((o) => o.orderNumber.toUpperCase() === id)) {
+      await handleTrackSubmitById(id);
+    }
+  };
+
+  const handleTrackSubmitById = async (rawId: string) => {
+    const id = rawId.trim().toUpperCase();
+    setTrackError(null);
+    setTrackResult(null);
+    if (id.length < 4) return;
+    setTrackLoading(true);
+    try {
+      const res = await fetch(`./api/orders/track/${encodeURIComponent(id)}`, {
+        headers: { Accept: 'application/json' },
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('application/json')) {
+        setTrackResult((await res.json()) as TrackLookupResult);
+      } else {
+        setTrackError('No order found with that Order ID.');
+      }
+    } catch {
+      setTrackError('No order found with that Order ID.');
+    } finally {
+      setTrackLoading(false);
+    }
+  };
+
   return (
-    <section className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
+    <section className="mx-auto max-w-3xl px-0 py-0 sm:px-6 sm:py-8 lg:px-8">
       {recentConfirmedOrder && (
         <div
           role="status"
-          className="mb-7 rounded-2xl bg-white px-6 py-8 text-center shadow-sm ring-2 ring-emerald-500/70 print:hidden sm:px-8 sm:py-10 dark:bg-[#0D1A12] dark:ring-emerald-500/50"
+          className="mx-3 mt-4 mb-2 rounded-2xl bg-white px-5 py-6 text-center shadow-sm ring-2 ring-emerald-500/70 print:hidden sm:mx-0 sm:mt-0 sm:mb-6 sm:px-8 sm:py-8 dark:bg-[#0D1A12] dark:ring-emerald-500/50"
         >
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-400">
             <CheckCircle2 className="h-9 w-9" aria-hidden="true" />
@@ -662,43 +683,141 @@ export function OrdersView({
         </div>
       )}
 
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="font-display text-3xl font-bold tracking-tight text-[#111827] dark:text-white">
-            Orders &amp; Tracking
-          </h1>
-          <p className="mt-1 text-sm text-slate-600 dark:text-neutral-400">
-            Track delivery status, cancel before packing, or request a return within 6 days of delivery.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 print:hidden">
-          {orders.length > 0 && (
-            <>
+      {/* Header Bar — flips between "My Orders" list and single "Order Details" view */}
+      <div className="bg-white px-4 pt-4 pb-3 sm:rounded-t-2xl sm:border sm:border-b-0 sm:border-slate-200 sm:px-6 dark:bg-[#121212] sm:dark:border-white/12">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                if (selectedOrder) {
+                  setSelectedOrderNumber(null);
+                  setCancellingId(null);
+                  setReturnOpenId(null);
+                  setActionMsg(null);
+                  window.scrollTo({ top: 0, behavior: 'auto' });
+                } else {
+                  onBackToStore();
+                }
+              }}
+              aria-label={selectedOrder ? 'Back to My Orders' : 'Back to Store'}
+              className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#111827] transition-colors hover:bg-slate-100 dark:text-white dark:hover:bg-white/10"
+            >
+              <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+            </button>
+            <h1 className="truncate font-display text-xl font-bold tracking-tight text-[#111827] sm:text-2xl dark:text-white">
+              {selectedOrder ? 'Order Details' : 'My Orders'}
+            </h1>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 print:hidden">
+            {orders.length > 0 && (
               <button
                 type="button"
                 onClick={handleRefresh}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] ring-1 ring-slate-200 transition-colors hover:bg-slate-100 dark:bg-[#1E1E1E] dark:text-white dark:ring-white/10 dark:hover:bg-[#262626]"
+                aria-label="Refresh order status"
+                title="Refresh Status"
+                className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-slate-100 text-[#111827] transition-colors hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white dark:hover:bg-[#262626]"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
-                Refresh Status
+                <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
               </button>
+            )}
+            {selectedOrder && (
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] ring-1 ring-slate-200 transition-colors hover:bg-slate-100 dark:bg-[#1E1E1E] dark:text-white dark:ring-white/10 dark:hover:bg-[#262626]"
+                aria-label="Print order"
+                title="Print"
+                className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-slate-100 text-[#111827] transition-colors hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white dark:hover:bg-[#262626]"
               >
-                <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-                Print
+                <Printer className="h-4 w-4" aria-hidden="true" />
               </button>
-            </>
-          )}
+            )}
+          </div>
         </div>
+
+        {/* Search + Filters Bar (visible in list view) */}
+        {!selectedOrder && (
+          <div className="mt-3 print:hidden">
+            <form onSubmit={handleListSearchSubmit} className="flex items-center gap-3">
+              <div className="relative flex-1">
+                <Search
+                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-neutral-500"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={listSearch}
+                  onChange={(e) => {
+                    setListSearch(e.target.value);
+                    if (trackResult) setTrackResult(null);
+                    if (trackError) setTrackError(null);
+                  }}
+                  placeholder="Search your order here"
+                  aria-label="Search your orders"
+                  className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white pl-10 pr-8 text-sm text-[#111827] placeholder:text-slate-400 focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#0284C7]/20 dark:border-white/20 dark:bg-[#181818] dark:text-white dark:placeholder:text-neutral-500 dark:focus:border-[#29B6F6]"
+                />
+                {listSearch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setListSearch('');
+                      setTrackResult(null);
+                      setTrackError(null);
+                    }}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded-full p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-white"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setFiltersOpen((v) => !v)}
+                aria-expanded={filtersOpen}
+                className={`inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2 rounded-xl px-3 text-sm font-semibold transition-colors ${
+                  statusFilter !== 'All' || filtersOpen
+                    ? 'bg-sky-50 text-[#0284C7] ring-1 ring-sky-200 dark:bg-sky-500/15 dark:text-[#29B6F6] dark:ring-sky-500/30'
+                    : 'text-[#111827] hover:bg-slate-100 dark:text-white dark:hover:bg-white/10'
+                }`}
+              >
+                <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+                <span>Filters</span>
+                {statusFilter !== 'All' && (
+                  <span className="h-2 w-2 rounded-full bg-[#0284C7] dark:bg-[#29B6F6]" aria-hidden="true" />
+                )}
+              </button>
+            </form>
+
+            {filtersOpen && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {STATUS_FILTERS.map((st) => {
+                  const active = statusFilter === st;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setStatusFilter(st)}
+                      className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                        active
+                          ? 'bg-[#111827] text-white dark:bg-white dark:text-black'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-neutral-300 dark:hover:bg-[#2A2A2A]'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {actionMsg && (
         <div
           role="status"
-          className={`mt-5 rounded-xl px-4 py-3 text-xs font-semibold ${
+          className={`mx-3 mt-3 rounded-xl px-4 py-3 text-xs font-semibold sm:mx-0 ${
             actionMsg.type === 'ok'
               ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 dark:bg-[#072111] dark:text-emerald-200 dark:ring-emerald-500/35'
               : 'bg-red-50 text-red-700 ring-1 ring-red-200 dark:bg-[#260B0D] dark:text-red-300 dark:ring-red-500/35'
@@ -708,123 +827,191 @@ export function OrdersView({
         </div>
       )}
 
-      {/* Order Tracking Lookup Box */}
-      <div className="mt-6 rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 print:hidden dark:bg-[#121212] dark:shadow-none dark:ring-white/12">
-        <div className="flex items-center gap-2 text-sm font-semibold text-[#111827] dark:text-white">
-          <Truck className="h-4 w-4 text-[#0284C7] dark:text-[#29B6F6]" aria-hidden="true" />
-          <span>Track Your Order by Order ID</span>
-        </div>
-        <form onSubmit={handleTrackSubmit} className="mt-3 flex flex-col gap-2.5 sm:flex-row">
-          <div className="relative flex-1">
-            <Search
-              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-neutral-500"
-              aria-hidden="true"
-            />
-            <input
-              type="text"
-              value={trackInput}
-              onChange={(e) => setTrackInput(e.target.value)}
-              placeholder="Enter Order ID (e.g., BRAND-123456)"
-              aria-label="Order ID for tracking"
-              className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white pl-10 pr-4 font-mono text-xs uppercase text-[#111827] placeholder:font-sans placeholder:normal-case placeholder:text-slate-400 focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#0284C7]/25 dark:border-white/20 dark:bg-[#121212] dark:text-white dark:placeholder:text-neutral-500 dark:focus:border-[#29B6F6] dark:focus:ring-[#29B6F6]/25"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={trackLoading}
-            className="inline-flex min-h-[42px] cursor-pointer items-center justify-center rounded-lg bg-[#1B9E00] px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#158000] disabled:opacity-60"
-          >
-            {trackLoading ? 'Checking...' : 'Track Order'}
-          </button>
-        </form>
-
-        {trackError && (
-          <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3.5 py-2 text-xs font-medium text-red-700 dark:bg-[#260B0D] dark:text-red-300">
-            {trackError}
-          </p>
-        )}
-
-        {trackResult && (
-          <div className="mt-4 rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200 dark:bg-[#181818] dark:ring-white/12">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="font-mono text-sm font-semibold text-[#111827] dark:text-white">{trackResult.orderNumber}</p>
-                <p className="text-xs text-slate-500 dark:text-neutral-400">
-                  Destination:{' '}
-                  {[
-                    trackResult.destination.city,
-                    trackResult.destination.state,
-                    getCountryByCode(trackResult.destination.country).name,
-                  ]
-                    .filter(Boolean)
-                    .join(', ')}
-                </p>
+      {!selectedOrder && (trackLoading || trackError || trackResult) && (
+        <div className="mx-3 mt-3 rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200 print:hidden sm:mx-0 dark:bg-[#121212] dark:ring-white/12">
+          {trackLoading && (
+            <p className="text-xs font-medium text-slate-500 dark:text-neutral-400">
+              Looking up order status...
+            </p>
+          )}
+          {!trackLoading && trackError && (
+            <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-300">
+              {trackError}
+            </p>
+          )}
+          {trackResult && (
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-mono text-sm font-semibold text-[#111827] dark:text-white">{trackResult.orderNumber}</p>
+                  <p className="text-xs text-slate-500 dark:text-neutral-400">
+                    Destination:{' '}
+                    {[
+                      trackResult.destination.city,
+                      trackResult.destination.state,
+                      getCountryByCode(trackResult.destination.country).name,
+                    ]
+                      .filter(Boolean)
+                      .join(', ')}
+                  </p>
+                </div>
+                <span
+                  className={`rounded-full px-3 py-1 text-xs font-bold ${
+                    trackResult.fulfillmentStatus === 'Cancelled'
+                      ? 'bg-red-100 text-red-700 dark:bg-[#3A1115] dark:text-red-300'
+                      : 'bg-sky-100 text-[#0284C7] dark:bg-[#29B6F6]/15 dark:text-[#29B6F6]'
+                  }`}
+                >
+                  {trackResult.fulfillmentStatus}
+                </span>
               </div>
-              <span
-                className={`rounded-full px-3 py-1 text-xs font-bold ${
-                  trackResult.fulfillmentStatus === 'Cancelled'
-                    ? 'bg-red-100 text-red-700 dark:bg-[#3A1115] dark:text-red-300'
-                    : 'bg-sky-100 text-[#0284C7] dark:bg-[#29B6F6]/15 dark:text-[#29B6F6]'
-                }`}
-              >
-                {trackResult.fulfillmentStatus}
-              </span>
+              <TrackingStepper status={trackResult.fulfillmentStatus} />
+              {(trackResult.courierName || trackResult.trackingNumber || trackResult.statusNote) && (
+                <div className="mt-3 space-y-1 border-t border-slate-200 pt-3 text-xs text-slate-700 dark:border-white/12 dark:text-neutral-200">
+                  {trackResult.courierName && (
+                    <p><strong>Courier:</strong> {trackResult.courierName}</p>
+                  )}
+                  {trackResult.trackingNumber && (
+                    <p className="flex flex-wrap items-center gap-2">
+                      <span><strong>Tracking ID:</strong> <span className="font-mono">{trackResult.trackingNumber}</span></span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyTracking(trackResult.trackingNumber!)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-[#111827] dark:bg-[#1E1E1E] dark:text-white"
+                      >
+                        <Copy className="h-3 w-3" />
+                        {copiedTracking === trackResult.trackingNumber ? 'Copied' : 'Copy'}
+                      </button>
+                    </p>
+                  )}
+                  {trackResult.statusNote && <p><strong>Update Note:</strong> {trackResult.statusNote}</p>}
+                </div>
+              )}
             </div>
-            <TrackingStepper status={trackResult.fulfillmentStatus} />
-            {(trackResult.courierName || trackResult.trackingNumber || trackResult.statusNote) && (
-              <div className="mt-3 space-y-1 border-t border-slate-200 pt-3 text-xs text-slate-700 dark:border-white/12 dark:text-neutral-200">
-                {trackResult.courierName && (
-                  <p>
-                    <strong>Courier:</strong> {trackResult.courierName}
-                  </p>
-                )}
-                {trackResult.trackingNumber && (
-                  <p className="flex flex-wrap items-center gap-2">
-                    <span>
-                      <strong>Tracking ID:</strong>{' '}
-                      <span className="font-mono">{trackResult.trackingNumber}</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyTracking(trackResult.trackingNumber!)}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-[#111827] ring-1 ring-slate-200 hover:bg-slate-100 dark:bg-[#121212] dark:text-white dark:ring-white/12 dark:hover:bg-[#262626]"
-                    >
-                      <Copy className="h-3 w-3" />
-                      {copiedTracking === trackResult.trackingNumber ? 'Copied' : 'Copy'}
-                    </button>
-                  </p>
-                )}
-                {trackResult.statusNote && (
-                  <p>
-                    <strong>Update Note:</strong> {trackResult.statusNote}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {orders.length === 0 ? (
-        <div className="mt-8 flex flex-col items-center justify-center rounded-2xl bg-white px-6 py-16 text-center shadow-sm ring-1 ring-slate-200 dark:bg-[#121212] dark:shadow-none dark:ring-white/12">
-          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-slate-500 dark:bg-[#1E1E1E] dark:text-neutral-400">
-            <ShoppingBag className="h-6 w-6" aria-hidden="true" />
-          </div>
-          <h2 className="mt-4 font-display text-xl font-semibold text-[#111827] dark:text-white">No orders yet</h2>
-          <p className="mt-1.5 max-w-sm text-sm text-slate-500 dark:text-neutral-400">
-            Completed Razorpay online and Cash on Delivery orders will appear here immediately with live tracking.
-          </p>
-          <button
-            type="button"
-            onClick={onBackToStore}
-            className="mt-6 inline-flex min-h-[44px] cursor-pointer items-center rounded-lg bg-[#1B9E00] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#158000]"
-          >
-            Explore Collection
-          </button>
+          )}
         </div>
-      ) : (
-        <div className="mt-8 space-y-6">
-          {orders.map((order) => {
+      )}
+
+      {/* VIEW 1: Compact Flipkart-style Order List */}
+      {!selectedOrder && (
+        orders.length === 0 ? (
+          <div className="border-t border-slate-200 bg-white px-6 py-16 text-center sm:rounded-b-2xl sm:border sm:border-slate-200 dark:border-white/12 dark:bg-[#121212]">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-slate-500 dark:bg-[#1E1E1E] dark:text-neutral-400">
+              <ShoppingBag className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <h2 className="mt-4 font-display text-xl font-semibold text-[#111827] dark:text-white">No orders yet</h2>
+            <p className="mx-auto mt-1.5 max-w-sm text-sm text-slate-500 dark:text-neutral-400">
+              Completed Razorpay online and Cash on Delivery orders will appear here immediately with live tracking.
+            </p>
+            <button
+              type="button"
+              onClick={onBackToStore}
+              className="mt-6 inline-flex min-h-[44px] cursor-pointer items-center rounded-full bg-[#1B9E00] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#158000]"
+            >
+              Explore Collection
+            </button>
+          </div>
+        ) : filteredOrders.length === 0 ? (
+          <div className="border-t border-slate-200 bg-white px-6 py-12 text-center sm:rounded-b-2xl sm:border sm:border-slate-200 dark:border-white/12 dark:bg-[#121212]">
+            <p className="text-sm font-semibold text-[#111827] dark:text-white">No matching orders found</p>
+            <p className="mt-1 text-xs text-slate-500 dark:text-neutral-400">
+              Try another product name or clear your status filter. Press Enter with an Order ID to look up online.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setListSearch('');
+                setStatusFilter('All');
+              }}
+              className="mt-4 cursor-pointer rounded-full bg-slate-100 px-4 py-2 text-xs font-semibold text-[#111827] hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white"
+            >
+              Reset Search &amp; Filter
+            </button>
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-200 border-y border-slate-200 bg-white sm:rounded-b-2xl sm:border sm:border-slate-200 dark:divide-white/10 dark:border-white/12 dark:bg-[#121212]">
+            {filteredOrders.map((order) => {
+              const firstItem = order.items[0];
+              const totalQty = order.items.reduce((sum, i) => sum + (i.quantity || 1), 0);
+              const thumb = firstItem ? catalogImageMap.get(firstItem.productId) : undefined;
+              const headline = getOrderListHeadline(order);
+              const status: OrderFulfillmentStatus = order.fulfillmentStatus || 'Confirmed';
+              const subtitle =
+                status === 'Cancelled' && order.cancelReason
+                  ? order.cancelReason
+                  : firstItem
+                    ? order.items.length > 1
+                      ? `${firstItem.name} (+${order.items.length - 1} more)`
+                      : firstItem.name
+                    : order.orderNumber;
+              const isRecent = order.orderNumber === highlightedOrderNumber;
+
+              return (
+                <button
+                  key={order.orderNumber}
+                  type="button"
+                  onClick={() => {
+                    setSelectedOrderNumber(order.orderNumber);
+                    setCancellingId(null);
+                    setReturnOpenId(null);
+                    setActionMsg(null);
+                    window.scrollTo({ top: 0, behavior: 'auto' });
+                  }}
+                  className={`flex w-full cursor-pointer items-center gap-4 px-4 py-4 text-left transition-colors hover:bg-slate-50 active:bg-slate-100 sm:px-6 dark:hover:bg-white/5 dark:active:bg-white/10 ${
+                    isRecent ? 'bg-emerald-50/50 dark:bg-emerald-500/10' : ''
+                  }`}
+                >
+                  {/* Left: Square rounded product thumbnail + optional xN count badge */}
+                  <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-slate-100 ring-1 ring-slate-200/80 dark:bg-[#1E1E1E] dark:ring-white/10">
+                    {thumb ? (
+                      <img
+                        src={thumb}
+                        alt={firstItem?.name || 'Ordered product'}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-slate-400 dark:text-neutral-500">
+                        <Package className="h-7 w-7" aria-hidden="true" />
+                      </div>
+                    )}
+                    {totalQty > 1 && (
+                      <span className="absolute top-1 left-1 rounded-md bg-black/80 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                        x{totalQty}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Middle: Status + Date headline & muted single-line subtitle */}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <p className="truncate text-[15px] font-bold text-[#111827] dark:text-white">
+                        {headline}
+                      </p>
+                      {isRecent && (
+                        <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-[#15803D] dark:bg-emerald-500/20 dark:text-emerald-300">
+                          New
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 truncate text-[13px] text-slate-500 dark:text-neutral-400">
+                      {subtitle}
+                    </p>
+                  </div>
+
+                  {/* Right: Chevron */}
+                  <ChevronRight className="h-5 w-5 shrink-0 text-slate-400 dark:text-neutral-500" aria-hidden="true" />
+                </button>
+              );
+            })}
+          </div>
+        )
+      )}
+
+      {/* VIEW 2: Full Order Details (opened when clicking any order row above) */}
+      {selectedOrder && (
+        <div className="bg-white sm:rounded-b-2xl sm:border sm:border-t-0 sm:border-slate-200 dark:bg-[#121212] sm:dark:border-white/12">
+          {[selectedOrder].map((order) => {
             const isRecent = order.orderNumber === highlightedOrderNumber;
             const status: OrderFulfillmentStatus = order.fulfillmentStatus || 'Confirmed';
             const ownerWaUrl = buildOwnerWhatsAppUrl(order, settings);
@@ -842,10 +1029,8 @@ export function OrdersView({
             return (
               <article
                 key={order.orderNumber}
-                className={`rounded-xl bg-white p-6 shadow-sm sm:p-7 dark:bg-[#121212] dark:shadow-none ${
-                  isRecent
-                    ? 'ring-2 ring-emerald-500/70 dark:ring-emerald-400/60'
-                    : 'ring-1 ring-slate-200 dark:ring-white/12'
+                className={`border-t border-slate-200 p-5 sm:p-6 dark:border-white/12 ${
+                  isRecent ? 'bg-emerald-50/20 dark:bg-emerald-500/5' : ''
                 }`}
               >
 
@@ -946,22 +1131,74 @@ export function OrdersView({
                 </div>
 
                 <ul className="divide-y divide-slate-200 py-2 dark:divide-white/10">
-                  {order.items.map((item) => (
-                    <li
-                      key={`${order.orderNumber}-${item.productId}-${item.variant}`}
-                      className="flex items-center justify-between gap-4 py-2.5 text-sm"
-                    >
-                      <span className="text-slate-800 dark:text-neutral-200">
-                        {item.name}
-                        <span className="text-slate-500 dark:text-neutral-400">
-                          {' '}· {item.variant} · ×{item.quantity}
+                  {order.items.map((item) => {
+                    const thumb = catalogImageMap.get(item.productId);
+                    const canOpen = Boolean(onOpenProduct && catalog.some((p) => p.id === item.productId));
+                    return (
+                      <li
+                        key={`${order.orderNumber}-${item.productId}-${item.variant}`}
+                        className="flex items-center justify-between gap-3 py-3 text-sm"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          {canOpen ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenProduct?.(item.productId)}
+                              aria-label={`View ${item.name} details`}
+                              className="h-12 w-12 shrink-0 cursor-pointer overflow-hidden rounded-lg bg-slate-100 ring-1 ring-slate-200/80 transition-opacity hover:opacity-85 dark:bg-[#1E1E1E] dark:ring-white/10"
+                            >
+                              {thumb ? (
+                                <img
+                                  src={thumb}
+                                  alt={item.name}
+                                  referrerPolicy="no-referrer"
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-full w-full items-center justify-center text-slate-400">
+                                  <Package className="h-5 w-5" aria-hidden="true" />
+                                </div>
+                              )}
+                            </button>
+                          ) : (
+                            <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-slate-100 ring-1 ring-slate-200/80 dark:bg-[#1E1E1E] dark:ring-white/10">
+                              {thumb ? (
+                                <img
+                                  src={thumb}
+                                  alt={item.name}
+                                  referrerPolicy="no-referrer"
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-full w-full items-center justify-center text-slate-400">
+                                  <Package className="h-5 w-5" aria-hidden="true" />
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            {canOpen ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenProduct?.(item.productId)}
+                                className="block max-w-full cursor-pointer truncate text-left font-semibold text-[#111827] hover:text-[#0284C7] hover:underline dark:text-white dark:hover:text-[#29B6F6]"
+                              >
+                                {item.name}
+                              </button>
+                            ) : (
+                              <p className="truncate font-semibold text-[#111827] dark:text-white">{item.name}</p>
+                            )}
+                            <p className="text-xs text-slate-500 dark:text-neutral-400">
+                              {item.variant} · Qty ×{item.quantity}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="shrink-0 font-mono font-semibold text-[#111827] tabular-nums dark:text-white">
+                          {formatInr(item.lineTotalInr)}
                         </span>
-                      </span>
-                      <span className="font-mono text-[#111827] tabular-nums dark:text-white">
-                        {formatInr(item.lineTotalInr)}
-                      </span>
-                    </li>
-                  ))}
+                      </li>
+                    );
+                  })}
                 </ul>
 
                 {order.discountInr && order.discountInr > 0 ? (

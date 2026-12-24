@@ -298,6 +298,28 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["resellerId", "blocked", "updatedAt"]
+    },
+    "SavedAddress": {
+      "title": "SavedAddress",
+      "description": "Private saved delivery address owned by a single verified customer for one-tap reuse at checkout.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "country": { "type": "string", "minLength": 2, "maxLength": 12 },
+        "address": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "landmark": { "type": "string", "maxLength": 200 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "state": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "pincode": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastUsedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "fullName", "phone", "country", "address", "city", "state", "pincode", "createdAt", "updatedAt", "lastUsedAt"]
     }
   },
   "firestore": {
@@ -364,6 +386,10 @@
     "/resellerBlocks/{resellerId}": {
       "schema": { "$ref": "#/entities/ResellerBlock" },
       "description": "Public non-PII reseller block flags managed by verified admins."
+    },
+    "/users/{userId}/addresses/{addressId}": {
+      "schema": { "$ref": "#/entities/SavedAddress" },
+      "description": "Private saved delivery addresses owned strictly by the customer."
     }
   }
 }

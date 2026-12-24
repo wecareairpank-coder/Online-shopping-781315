@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,9 +8,11 @@ import {
   CreditCard,
   Lock,
   MapPin,
+  Plus,
   ShieldCheck,
   Smartphone,
   Tag,
+  Trash2,
   Wallet,
   X,
 } from 'lucide-react';
@@ -30,6 +32,7 @@ import {
   PaymentMethod,
   Product,
   RazorpayMethod,
+  SavedAddressRecord,
   StoreSettings,
 } from '../types';
 import {
@@ -58,6 +61,8 @@ interface CheckoutViewProps {
   defaultEmail?: string;
   walletBalanceInr?: number;
   resellerCodDisabled?: boolean;
+  savedAddresses?: SavedAddressRecord[];
+  onDeleteSavedAddress?: (addressId: string) => void;
 }
 
 const INDIAN_STATES = [
@@ -102,6 +107,8 @@ export function CheckoutView({
   defaultEmail = '',
   walletBalanceInr = 0,
   resellerCodDisabled = false,
+  savedAddresses = [],
+  onDeleteSavedAddress,
 }: CheckoutViewProps) {
   const activeMethods = PAYMENT_METHOD_META.filter((m) =>
     settings.enabledPaymentMethods.includes(m.id)
@@ -129,6 +136,70 @@ export function CheckoutView({
   const [config, setConfig] = useState<RazorpayConfigStatus>({ mode: 'preview', keyId: null });
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
   const [previewMethod, setPreviewMethod] = useState<RazorpayMethod>(availableMethods[0].id);
+  const [selectedAddressId, setSelectedAddressId] = useState<string | 'new'>('new');
+  const [editingSavedAddress, setEditingSavedAddress] = useState(false);
+  const didAutoSelectAddressRef = useRef(false);
+
+  const applySavedAddress = (addr: SavedAddressRecord, syncCountry = true) => {
+    const nextCountry = addr.country || country || 'IN';
+    setCustomer({
+      fullName: addr.fullName || defaultName,
+      email: addr.email || defaultEmail,
+      phone: addr.phone || '',
+      country: nextCountry,
+      address: addr.address || '',
+      landmark: addr.landmark || '',
+      city: addr.city || '',
+      state: addr.state || (nextCountry === 'IN' ? 'West Bengal' : ''),
+      pincode: addr.pincode || '',
+    });
+    setSelectedAddressId(addr.id);
+    setEditingSavedAddress(false);
+    setErrorMsg(null);
+    if (syncCountry && nextCountry !== country) {
+      onCountryChange(nextCountry);
+    }
+  };
+
+  const startNewAddress = () => {
+    const currentCountry = country || 'IN';
+    setCustomer({
+      fullName: defaultName,
+      email: defaultEmail,
+      phone: '',
+      country: currentCountry,
+      address: '',
+      landmark: '',
+      city: '',
+      state: currentCountry === 'IN' ? 'West Bengal' : '',
+      pincode: '',
+    });
+    setSelectedAddressId('new');
+    setEditingSavedAddress(false);
+    setErrorMsg(null);
+  };
+
+  useEffect(() => {
+    if (didAutoSelectAddressRef.current) return;
+    if (savedAddresses.length === 0) return;
+    if (customer.address.trim().length > 0) {
+      didAutoSelectAddressRef.current = true;
+      return;
+    }
+    didAutoSelectAddressRef.current = true;
+    applySavedAddress(savedAddresses[0], true);
+  }, [savedAddresses]);
+
+  useEffect(() => {
+    if (selectedAddressId === 'new') return;
+    if (!savedAddresses.some((a) => a.id === selectedAddressId)) {
+      if (savedAddresses.length > 0) {
+        applySavedAddress(savedAddresses[0], true);
+      } else {
+        startNewAddress();
+      }
+    }
+  }, [savedAddresses, selectedAddressId]);
 
   useEffect(() => {
     setCustomer((prev) => ({
@@ -561,6 +632,123 @@ export function CheckoutView({
             <h2 className="font-display text-lg font-semibold text-[#111827] dark:text-white">
               {totals.allDigital ? 'Step 1: Recipient Details' : 'Step 1: Full Delivery Address'}
             </h2>
+
+            {!totals.allDigital && savedAddresses.length > 0 && (
+              <div className="mt-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-neutral-300">
+                    Saved Addresses
+                  </p>
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-neutral-400">
+                    {savedAddresses.length} saved
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  {savedAddresses.map((addr) => {
+                    const isSelected = selectedAddressId === addr.id;
+                    const addrCountry = getCountryByCode(addr.country).name;
+                    const fullLine = [
+                      addr.address,
+                      addr.landmark,
+                      `${addr.city}, ${addr.state} - ${addr.pincode}`,
+                      addrCountry,
+                    ]
+                      .filter(Boolean)
+                      .join(', ');
+                    return (
+                      <div
+                        key={addr.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => applySavedAddress(addr, true)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            applySavedAddress(addr, true);
+                          }
+                        }}
+                        className={`flex cursor-pointer items-start gap-3 rounded-xl p-3.5 text-left transition-colors ${
+                          isSelected
+                            ? 'bg-emerald-50/70 ring-2 ring-[#1B9E00] dark:bg-[#0B1E12] dark:ring-[#22C55E]'
+                            : 'bg-slate-50 ring-1 ring-slate-200 hover:bg-slate-100 dark:bg-[#181818] dark:ring-white/12 dark:hover:bg-[#222222]'
+                        }`}
+                      >
+                        <span
+                          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                            isSelected
+                              ? 'border-[#1B9E00] bg-[#1B9E00] text-white dark:border-[#22C55E] dark:bg-[#22C55E] dark:text-black'
+                              : 'border-slate-300 bg-white dark:border-white/25 dark:bg-transparent'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <p className="text-sm font-bold text-[#111827] dark:text-white">
+                              {addr.fullName}
+                            </p>
+                            <span className="font-mono text-xs text-slate-500 tabular-nums dark:text-neutral-400">
+                              {addr.phone}
+                            </span>
+                            {isSelected && (
+                              <span className="rounded-full bg-[#1B9E00]/15 px-2 py-0.5 text-[10px] font-bold text-[#15803D] dark:bg-[#22C55E]/20 dark:text-[#4ADE80]">
+                                Selected
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-neutral-300">
+                            {fullLine}
+                          </p>
+                          {isSelected && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingSavedAddress((prev) => !prev);
+                              }}
+                              className="mt-2 cursor-pointer text-[11px] font-semibold text-[#0284C7] underline underline-offset-2 hover:text-[#0369A1] dark:text-[#29B6F6]"
+                            >
+                              {editingSavedAddress ? 'Hide address form' : 'Edit this address'}
+                            </button>
+                          )}
+                        </div>
+                        {onDeleteSavedAddress && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteSavedAddress(addr.id);
+                            }}
+                            aria-label={`Remove saved address for ${addr.fullName}`}
+                            title="Remove saved address"
+                            className="shrink-0 cursor-pointer rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15 dark:hover:text-red-400"
+                          >
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={startNewAddress}
+                  className={`flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-2.5 text-xs font-bold transition-colors sm:text-sm ${
+                    selectedAddressId === 'new'
+                      ? 'border-[#0284C7] bg-sky-50 text-[#0284C7] dark:border-[#29B6F6] dark:bg-[#0A161D] dark:text-[#29B6F6]'
+                      : 'border-slate-300 bg-white text-slate-700 hover:border-[#0284C7] hover:text-[#0284C7] dark:border-white/20 dark:bg-[#121212] dark:text-neutral-200 dark:hover:border-[#29B6F6] dark:hover:text-[#29B6F6]'
+                  }`}
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span>Use a Different / New Address</span>
+                </button>
+              </div>
+            )}
+
+            {(totals.allDigital || savedAddresses.length === 0 || selectedAddressId === 'new' || editingSavedAddress) && (
             <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2">
                 <label htmlFor="country" className="block text-xs font-semibold text-slate-700 dark:text-neutral-200">
@@ -734,6 +922,13 @@ export function CheckoutView({
                 </>
               )}
             </div>
+            )}
+
+            {!totals.allDigital && (savedAddresses.length === 0 || selectedAddressId === 'new' || editingSavedAddress) && (
+              <p className="mt-3 text-[11px] text-slate-500 dark:text-neutral-400">
+                This address will be saved automatically for quick selection on your next order.
+              </p>
+            )}
 
             {errorMsg && step === 1 && (
               <p
