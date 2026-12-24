@@ -33,7 +33,7 @@ import {
   getReturnEligibility,
   isPaidOrder,
 } from '../utils/orderHelpers';
-import { getDeliveryEstimate } from '../utils/variantAndDelivery';
+import { getDeliveryEstimate, getVariantThumbnailUrl } from '../utils/variantAndDelivery';
 
 interface OrdersViewProps {
   orders: OrderRecord[];
@@ -337,11 +337,10 @@ export function OrdersView({
   const [actionMsg, setActionMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [invoiceOrder, setInvoiceOrder] = useState<OrderRecord | null>(null);
 
-  const catalogImageMap = useMemo(() => {
-    const map = new Map<string, string>();
+  const catalogProductMap = useMemo(() => {
+    const map = new Map<string, Product>();
     for (const p of catalog) {
-      const thumb = (p.imageUrl || p.images?.[0] || '').trim();
-      if (thumb) map.set(p.id, thumb);
+      map.set(p.id, p);
     }
     return map;
   }, [catalog]);
@@ -933,7 +932,9 @@ export function OrdersView({
             {filteredOrders.map((order) => {
               const firstItem = order.items[0];
               const totalQty = order.items.reduce((sum, i) => sum + (i.quantity || 1), 0);
-              const thumb = firstItem ? catalogImageMap.get(firstItem.productId) : undefined;
+              const thumb = firstItem
+                ? getVariantThumbnailUrl(catalogProductMap.get(firstItem.productId), firstItem.variant)
+                : undefined;
               const headline = getOrderListHeadline(order);
               const status: OrderFulfillmentStatus = order.fulfillmentStatus || 'Confirmed';
               const subtitle =
@@ -1132,7 +1133,10 @@ export function OrdersView({
 
                 <ul className="divide-y divide-slate-200 py-2 dark:divide-white/10">
                   {order.items.map((item) => {
-                    const thumb = catalogImageMap.get(item.productId);
+                    const thumb = getVariantThumbnailUrl(
+                      catalogProductMap.get(item.productId),
+                      item.variant
+                    );
                     const canOpen = Boolean(onOpenProduct && catalog.some((p) => p.id === item.productId));
                     return (
                       <li

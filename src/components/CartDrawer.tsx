@@ -3,7 +3,7 @@ import { Minus, Package, Plus, ShoppingBag, Tag, Trash2, X } from 'lucide-react'
 import { computeOrderTotals, formatMoney, getCountryByCode, isCartCodEligible } from '../catalog/pricing';
 import { getProductById, getUnitPrice } from '../catalog/products';
 import { CartItem, CurrencyCode, Product, StoreSettings } from '../types';
-import { getCartDeliveryEstimate } from '../utils/variantAndDelivery';
+import { getCartDeliveryEstimate, getVariantThumbnailUrl } from '../utils/variantAndDelivery';
 
 interface CartDrawerProps {
   open: boolean;
@@ -140,17 +140,19 @@ export function CartDrawer({
                     ? Math.round(item.resellerMarginInr)
                     : 0);
 
+                const itemThumb = getVariantThumbnailUrl(product, item.variant);
+
                 return (
                   <li key={`${item.productId}-${item.variant}`} className="flex gap-4 py-4">
                     <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-100 dark:bg-[#1A1A1A]">
-                      {product.isDigital && !product.imageUrl ? (
+                      {product.isDigital && !itemThumb ? (
                         <div className="flex h-full w-full items-center justify-center bg-[#18181B] text-[10px] font-semibold text-[#29B6F6]">
                           Gift Card
                         </div>
-                      ) : product.imageUrl ? (
+                      ) : itemThumb ? (
                         <img
-                          src={product.imageUrl}
-                          alt={product.imageAlt}
+                          src={itemThumb}
+                          alt={`${product.name} (${item.variant})`}
                           referrerPolicy="no-referrer"
                           className="h-full w-full object-cover"
                         />

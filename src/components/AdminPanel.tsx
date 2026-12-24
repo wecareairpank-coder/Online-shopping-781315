@@ -97,6 +97,7 @@ import {
 } from '../utils/videoHelpers';
 import {
   getColorHex,
+  getVariantThumbnailUrl,
   isLightSwatchHex,
   parseColorVariants,
   sanitizeVariantImageIndex,
@@ -2636,10 +2637,9 @@ export function AdminPanel({
           URL.revokeObjectURL(url);
         };
 
-        const productThumbMap = new Map<string, string>();
+        const catalogProductMap = new Map<string, Product>();
         for (const p of products) {
-          const thumb = (p.imageUrl || p.images?.[0] || '').trim();
-          if (thumb) productThumbMap.set(p.id, thumb);
+          catalogProductMap.set(p.id, p);
         }
 
         const formatShortDate = (iso?: string): string => {
@@ -2864,7 +2864,9 @@ export function AdminPanel({
                     {filteredOrders.map((order) => {
                       const firstItem = order.items[0];
                       const totalQty = order.items.reduce((sum, i) => sum + (i.quantity || 1), 0);
-                      const thumb = firstItem ? productThumbMap.get(firstItem.productId) : undefined;
+                      const thumb = firstItem
+                        ? getVariantThumbnailUrl(catalogProductMap.get(firstItem.productId), firstItem.variant)
+                        : undefined;
                       const headline = getAdminOrderHeadline(order);
                       const st: OrderFulfillmentStatus = order.fulfillmentStatus || 'Confirmed';
                       const itemLabel = firstItem
@@ -3012,7 +3014,10 @@ export function AdminPanel({
                         <p className="font-semibold text-[#111827] dark:text-white">Ordered Products</p>
                         <ul className="mt-2 space-y-2">
                           {order.items.map((item) => {
-                            const itemThumb = productThumbMap.get(item.productId);
+                            const itemThumb = getVariantThumbnailUrl(
+                              catalogProductMap.get(item.productId),
+                              item.variant
+                            );
                             return (
                               <li
                                 key={`${order.orderNumber}-${item.productId}-${item.variant}`}

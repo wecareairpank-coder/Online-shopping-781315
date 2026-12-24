@@ -1,4 +1,5 @@
 import type { Product, ProductTargetMarket } from '../types';
+import { parseVariantAndSize } from './sizeHelpers';
 
 const COLOR_NAME_MAP: Array<[string, string]> = [
   ['matte black', '#171717'],
@@ -253,6 +254,31 @@ export function getVariantImageIndex(
     if (idx >= 0 && idx < maxLen) return idx;
   }
   return null;
+}
+
+/**
+ * Resolves the best thumbnail image URL for a given product + ordered variant (handles "Color · Size M").
+ */
+export function getVariantThumbnailUrl(
+  product: Pick<Product, 'variantImageIndices' | 'variantImageIndex' | 'images' | 'imageUrl'> | undefined,
+  variant?: string
+): string | undefined {
+  if (!product) return undefined;
+  const images =
+    Array.isArray(product.images) && product.images.length > 0
+      ? product.images.filter((src): src is string => typeof src === 'string' && src.trim().length > 0)
+      : product.imageUrl && product.imageUrl.trim()
+        ? [product.imageUrl.trim()]
+        : [];
+  if (images.length === 0) return undefined;
+  if (variant) {
+    const { baseVariant } = parseVariantAndSize(variant);
+    const indices = getVariantImageIndices(product, baseVariant);
+    if (indices.length > 0 && images[indices[0]]) {
+      return images[indices[0]];
+    }
+  }
+  return images[0];
 }
 
 export interface DeliveryEstimate {

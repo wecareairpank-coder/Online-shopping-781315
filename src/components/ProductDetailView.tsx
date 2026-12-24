@@ -135,9 +135,19 @@ export function ProductDetailView({
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [resellOpen, setResellOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [colorSwitching, setColorSwitching] = useState(false);
   const [marginDraft, setMarginDraft] = useState('');
   const [resellCopied, setResellCopied] = useState(false);
   const touchStartX = useRef<number | null>(null);
+  const colorSwitchTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (colorSwitchTimerRef.current !== null) {
+        window.clearTimeout(colorSwitchTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setSelectedVariant(product.variants[0] || 'Standard');
@@ -229,11 +239,20 @@ export function ProductDetailView({
   }, [activeImage]);
 
   const handleSelectColor = (variant: string) => {
+    if (variant === activeVariant && !showAllPhotos && !showingVideo) return;
+    if (colorSwitchTimerRef.current !== null) {
+      window.clearTimeout(colorSwitchTimerRef.current);
+    }
+    setColorSwitching(true);
     setSelectedVariant(variant);
     setShowAllPhotos(false);
     setShowingVideo(false);
     setImgFailed(false);
     setActiveImgIdx(0);
+    colorSwitchTimerRef.current = window.setTimeout(() => {
+      setColorSwitching(false);
+      colorSwitchTimerRef.current = null;
+    }, 150);
   };
 
   const resellShareLink = useMemo(() => {
@@ -371,13 +390,21 @@ export function ProductDetailView({
                 >
                   <img
                     src={activeImage}
-                    alt={`${product.name} photo ${safeIdx + 1}`}
+                    alt={`${product.name} - ${activeVariant} photo ${safeIdx + 1}`}
                     referrerPolicy="no-referrer"
                     decoding="async"
                     fetchPriority="high"
                     onError={() => setImgFailed(true)}
-                    className="h-full w-full object-contain"
+                    className={`h-full w-full object-contain transition-opacity duration-150 ${
+                      colorSwitching ? 'opacity-40' : 'opacity-100'
+                    }`}
                   />
+                  {colorSwitching && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 top-0 h-[2px] animate-pulse bg-[#0284C7] dark:bg-[#29B6F6]"
+                    />
+                  )}
                   <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-full bg-black/80 px-3 py-1.5 text-[11px] font-semibold text-white ring-1 ring-white/20 backdrop-blur-sm transition-colors group-hover:bg-[#29B6F6] group-hover:text-black">
                     <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>
@@ -440,8 +467,39 @@ export function ProductDetailView({
             )}
           </div>
 
+          {/* Meesho-style centered pagination dots for active color photos */}
+          {gallery.length > 1 && !showingVideo && (
+            <div
+              className="flex items-center justify-center gap-1.5 border-t border-slate-200/70 bg-white px-4 py-2.5 dark:border-white/10 dark:bg-[#121212]"
+              aria-label="Product photo pagination"
+            >
+              {gallery.map((_, idx) => {
+                const active = idx === safeIdx;
+                return (
+                  <button
+                    key={`dot-${activeVariant}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      setShowingVideo(false);
+                      setImgFailed(false);
+                      setActiveImgIdx(idx);
+                    }}
+                    aria-label={`View photo ${idx + 1} of ${gallery.length}`}
+                    aria-current={active ? 'true' : undefined}
+                    className={`h-2 cursor-pointer rounded-full transition-all duration-150 ${
+                      active
+                        ? 'w-5 bg-[#0284C7] dark:bg-[#29B6F6]'
+                        : 'w-2 bg-slate-300 hover:bg-slate-400 dark:bg-white/25 dark:hover:bg-white/45'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          )}
+
+          {/* Small photo thumbnail strip (desktop & video quick access) */}
           {(gallery.length > 1 || hasVideo) && (
-            <div className="flex items-center gap-2.5 overflow-x-auto border-t border-slate-200 bg-white px-4 py-3 dark:border-white/10 dark:bg-[#121212]">
+            <div className="flex items-center gap-2 overflow-x-auto border-t border-slate-200/70 bg-white px-4 py-2.5 dark:border-white/10 dark:bg-[#121212]">
               {gallery.map((src, idx) => {
                 const active = !showingVideo && idx === safeIdx;
                 return (
@@ -454,7 +512,7 @@ export function ProductDetailView({
                       setActiveImgIdx(idx);
                     }}
                     aria-label={`Show photo ${idx + 1}`}
-                    className={`h-16 w-16 shrink-0 cursor-pointer overflow-hidden rounded-lg transition-all ${
+                    className={`h-14 w-14 shrink-0 cursor-pointer overflow-hidden rounded-lg transition-all ${
                       active
                         ? 'opacity-100 ring-2 ring-[#0284C7] dark:ring-[#29B6F6]'
                         : 'opacity-65 hover:opacity-100'
@@ -477,28 +535,28 @@ export function ProductDetailView({
                     setShowingVideo(true);
                   }}
                   aria-label="Play product video"
-                  className={`flex h-16 w-20 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg bg-slate-900 text-white transition-all ${
+                  className={`flex h-14 w-18 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg bg-slate-900 text-white transition-all ${
                     showingVideo
                       ? 'opacity-100 ring-2 ring-[#E51926]'
                       : 'opacity-85 hover:opacity-100'
                   }`}
                 >
-                  <Play className="h-5 w-5 fill-current text-[#E51926]" aria-hidden="true" />
+                  <Play className="h-4 w-4 fill-current text-[#E51926]" aria-hidden="true" />
                   <span className="text-[10px] font-bold uppercase tracking-wide">Video</span>
                 </button>
               )}
             </div>
           )}
 
-          {/* Color Selector Strip right below product photos/thumbnails (filters photos per selected color) */}
+          {/* Meesho-style Color Variant Selector directly below product photos */}
           {showVariantPicker && (
-            <div className="border-t border-slate-200 bg-white px-4 py-3 dark:border-white/10 dark:bg-[#121212]">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold uppercase tracking-wide text-slate-600 dark:text-neutral-300">
+            <div className="border-t border-slate-200 bg-white px-4 py-3.5 dark:border-white/10 dark:bg-[#121212]">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#111827] dark:text-white">
                   {product.category === 'Gift' && product.isDigital
-                    ? 'Values'
-                    : `Colors (${product.variants.length})`}
-                  <span className="ml-1.5 font-semibold normal-case text-[#0284C7] dark:text-[#29B6F6]">
+                    ? `${product.variants.length} Values`
+                    : `${product.variants.length} ${product.variants.length === 1 ? 'Colour' : 'Colours'}`}
+                  <span className="ml-1.5 font-semibold text-[#0284C7] dark:text-[#29B6F6]">
                     · {activeVariant}
                     {isFilteredByColor ? ` (${gallery.length} ${gallery.length === 1 ? 'photo' : 'photos'})` : ''}
                   </span>
@@ -517,7 +575,7 @@ export function ProductDetailView({
                   </button>
                 )}
               </div>
-              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              <div className="flex items-start gap-2.5 overflow-x-auto pb-1">
                 {product.variants.map((variant) => {
                   const active = variant === activeVariant && !showAllPhotos;
                   const swatchHex = getColorHex(variant);
@@ -528,13 +586,21 @@ export function ProductDetailView({
                       key={`under-${variant}`}
                       type="button"
                       onClick={() => handleSelectColor(variant)}
-                      className={`flex shrink-0 cursor-pointer flex-col items-center gap-1 rounded-xl border p-1.5 transition-all ${
+                      aria-pressed={active}
+                      aria-label={`Select colour ${variant}`}
+                      className={`group flex shrink-0 cursor-pointer flex-col items-center gap-1.5 rounded-xl p-1 transition-all ${
                         active
-                          ? 'border-[#0284C7] bg-sky-50 ring-2 ring-[#0284C7]/40 dark:border-[#29B6F6] dark:bg-sky-500/15 dark:ring-[#29B6F6]/40'
-                          : 'border-slate-200 bg-slate-50 hover:border-slate-300 dark:border-white/15 dark:bg-[#1B1B1B] dark:hover:border-white/30'
+                          ? 'bg-sky-50/70 dark:bg-sky-500/10'
+                          : 'hover:bg-slate-50 dark:hover:bg-white/5'
                       }`}
                     >
-                      <div className="relative h-11 w-11 overflow-hidden rounded-lg bg-white dark:bg-[#111]">
+                      <div
+                        className={`relative h-[76px] w-[64px] overflow-hidden rounded-lg bg-slate-100 transition-all dark:bg-[#1A1A1A] ${
+                          active
+                            ? 'ring-2 ring-[#0284C7] ring-offset-1 ring-offset-white dark:ring-[#29B6F6] dark:ring-offset-[#121212]'
+                            : 'ring-1 ring-slate-200 group-hover:ring-slate-400 dark:ring-white/15 dark:group-hover:ring-white/35'
+                        }`}
+                      >
                         {thumb ? (
                           <img
                             src={thumb}
@@ -550,17 +616,23 @@ export function ProductDetailView({
                             style={{ backgroundColor: swatchHex }}
                           />
                         ) : (
-                          <span className="flex h-full w-full items-center justify-center text-[10px] font-bold text-slate-500">
+                          <span className="flex h-full w-full items-center justify-center text-xs font-bold text-slate-500">
                             {variant.slice(0, 2).toUpperCase()}
                           </span>
                         )}
                         {indices.length > 1 && (
-                          <span className="absolute bottom-0.5 right-0.5 rounded bg-black/80 px-1 text-[9px] font-bold text-white tabular-nums">
+                          <span className="absolute right-1 bottom-1 rounded bg-black/75 px-1 py-0.5 text-[9px] font-bold leading-none text-white tabular-nums">
                             {indices.length}
                           </span>
                         )}
                       </div>
-                      <span className="flex max-w-[64px] items-center gap-1 truncate text-[10px] font-bold text-slate-800 dark:text-neutral-200">
+                      <span
+                        className={`flex max-w-[68px] items-center gap-1 truncate text-[11px] leading-tight ${
+                          active
+                            ? 'font-bold text-[#0284C7] dark:text-[#29B6F6]'
+                            : 'font-medium text-slate-700 dark:text-neutral-300'
+                        }`}
+                      >
                         {swatchHex && thumb && (
                           <span
                             className={`h-2 w-2 shrink-0 rounded-full ${
@@ -647,6 +719,22 @@ export function ProductDetailView({
             {product.name}
           </h1>
 
+          {showVariantPicker && (
+            <p className="mt-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-neutral-300">
+              <span>{product.category === 'Gift' && product.isDigital ? 'Value:' : 'Colour:'}</span>
+              {getColorHex(activeVariant) && (
+                <span
+                  className={`inline-block h-3 w-3 shrink-0 rounded-full ${
+                    isLightSwatchHex(getColorHex(activeVariant)!) ? 'ring-1 ring-slate-300 dark:ring-white/40' : ''
+                  }`}
+                  style={{ backgroundColor: getColorHex(activeVariant)! }}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="font-bold text-[#0284C7] dark:text-[#29B6F6]">{activeVariant}</span>
+            </p>
+          )}
+
           <p className="mt-1.5 text-sm font-medium text-[#0284C7] dark:text-[#29B6F6]">{product.subtitle}</p>
 
           <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
@@ -729,64 +817,24 @@ export function ProductDetailView({
             </div>
           )}
 
-          {/* Variants / Colors */}
+          {/* Compact selected colour confirmation (avoids duplicate swatch strip on mobile) */}
           {showVariantPicker && (
-            <div className="mt-5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-700 dark:text-neutral-300">
-                  {product.category === 'Gift' && product.isDigital
-                    ? 'Select value'
-                    : 'Select color / option'}
-                </span>
-                <span className="text-xs font-bold text-[#0284C7] dark:text-[#29B6F6]">
-                  Selected: {activeVariant}
-                </span>
-              </div>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {product.variants.map((variant) => {
-                  const active = variant === activeVariant;
-                  const swatchHex = getColorHex(variant);
-                  const indices = getVariantImageIndices(product, variant);
-                  const mappedThumb = indices.length > 0 ? fullGallery[indices[0]] : undefined;
-                  return (
-                    <button
-                      key={variant}
-                      type="button"
-                      onClick={() => handleSelectColor(variant)}
-                      className={`inline-flex min-h-[42px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
-                        active
-                          ? 'bg-sky-50 text-[#0284C7] ring-2 ring-[#0284C7] dark:bg-sky-500/15 dark:text-[#29B6F6] dark:ring-[#29B6F6]'
-                          : 'bg-slate-100 text-slate-800 ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-[#1F1F1F] dark:text-neutral-200 dark:ring-white/10 dark:hover:bg-[#2A2A2A]'
-                      }`}
-                    >
-                      {mappedThumb ? (
-                        <img
-                          src={mappedThumb}
-                          alt={variant}
-                          referrerPolicy="no-referrer"
-                          className="h-7 w-7 shrink-0 rounded-md object-cover ring-1 ring-black/10 dark:ring-white/20"
-                        />
-                      ) : swatchHex ? (
-                        <span
-                          className={`h-4 w-4 shrink-0 rounded-full ${
-                            isLightSwatchHex(swatchHex)
-                              ? 'ring-1 ring-slate-300 dark:ring-white/40'
-                              : ''
-                          }`}
-                          style={{ backgroundColor: swatchHex }}
-                          aria-hidden="true"
-                        />
-                      ) : null}
-                      <span>{variant}</span>
-                      {indices.length > 1 && (
-                        <span className="rounded bg-black/10 px-1.5 py-0.5 text-[10px] font-bold tabular-nums dark:bg-white/15">
-                          {indices.length}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="mt-4 flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs ring-1 ring-slate-200/80 dark:bg-[#191919] dark:ring-white/10">
+              <span className="font-semibold text-slate-600 dark:text-neutral-300">
+                {product.category === 'Gift' && product.isDigital ? 'Selected value' : 'Selected colour'}
+              </span>
+              <span className="inline-flex items-center gap-1.5 font-bold text-[#111827] dark:text-white">
+                {getColorHex(activeVariant) && (
+                  <span
+                    className={`h-3.5 w-3.5 shrink-0 rounded-full ${
+                      isLightSwatchHex(getColorHex(activeVariant)!) ? 'ring-1 ring-slate-300 dark:ring-white/40' : ''
+                    }`}
+                    style={{ backgroundColor: getColorHex(activeVariant)! }}
+                    aria-hidden="true"
+                  />
+                )}
+                <span>{activeVariant}</span>
+              </span>
             </div>
           )}
 
