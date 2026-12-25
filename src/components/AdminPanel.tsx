@@ -62,6 +62,7 @@ import {
   fetchAllReferrals,
   fetchAllResellerBlocks,
   fetchAllResellerOrders,
+  fetchCloudCatalog,
   fetchCloudOrders,
   saveCloudOrder,
   saveCloudProduct,
@@ -563,6 +564,21 @@ export function AdminPanel({
     setProducts(hydrated);
     setSettings(savedSettings);
     setOrders(Array.isArray(savedOrders) ? savedOrders : []);
+
+    // Always pull the latest catalog from Firebase Cloud so Admin Panel works even when browser cache is cleared
+    void fetchCloudCatalog().then((cloudProducts) => {
+      if (cloudProducts && cloudProducts.length > 0) {
+        const cloudHydrated = hydrateProductImages(cloudProducts);
+        setProducts(cloudHydrated);
+        if (!writeLocalJson(LOCAL_CATALOG_KEY, cloudProducts)) {
+          try {
+            localStorage.removeItem(LOCAL_CATALOG_KEY);
+          } catch {
+            // ignore storage errors
+          }
+        }
+      }
+    });
   }, []);
 
   const loadOverview = useCallback(
@@ -1459,14 +1475,56 @@ export function AdminPanel({
         };
 
         let nextList = buildList(finalImages);
-        let saved = writeLocalJson(LOCAL_CATALOG_KEY, nextList);
+        const isCloudAdmin = isVerifiedAdminEmail(auth.currentUser);
+        let cloudSynced = false;
 
-        // Adaptive HD fallback if browser localStorage quota is tight
+        // Cloud-first save for verified admins: never let the 5 MB browser localStorage limit block uploads
+        if (isCloudAdmin) {
+          const cloudHydrated = hydrateProductImages(nextList);
+          const cloudTarget = isEdit
+            ? cloudHydrated.find((p) => p.id === form.id)
+            : cloudHydrated[0];
+          if (cloudTarget) {
+            cloudSynced = await saveCloudProduct(cloudTarget);
+            if (cloudSynced) {
+              void broadcastStoreNotification({
+                title: isEdit ? 'Product Updated!' : 'New Product Added!',
+                message: `${cloudTarget.name} · ${formatInr(cloudTarget.priceInr)}${isEdit ? ' has been updated.' : ' is now live in the store!'}`,
+                type: isEdit ? 'product_update' : 'product',
+                targetProductId: cloudTarget.id,
+                imageUrl: cloudTarget.imageUrl,
+              });
+              // Best-effort browser cache; clear bloated cache if browser storage is full
+              if (!writeLocalJson(LOCAL_CATALOG_KEY, nextList)) {
+                try {
+                  localStorage.removeItem(LOCAL_CATALOG_KEY);
+                } catch {
+                  // ignore storage errors
+                }
+              }
+              setProducts(cloudHydrated);
+              onCatalogUpdated(cloudHydrated, settings);
+              setImageUrlDraft('');
+              setFormOpen(false);
+              setNotice({
+                type: 'ok',
+                text: isEdit
+                  ? 'Product updated & synced to Firebase Cloud!'
+                  : 'Product uploaded & synced to Firebase Cloud!',
+              });
+              return;
+            }
+          }
+        }
+
+        // Offline / non-cloud fallback: save into browser localStorage with adaptive compression
+        let saved = writeLocalJson(LOCAL_CATALOG_KEY, nextList);
         if (!saved && finalImages.some((u) => u.startsWith('data:image/'))) {
           const steps: Array<[number, number]> = [
             [1440, 0.85],
             [1200, 0.80],
             [960, 0.78],
+            [720, 0.72],
           ];
           for (const [maxSide, quality] of steps) {
             const optimized = await Promise.all(
@@ -1485,48 +1543,29 @@ export function AdminPanel({
         if (!saved) {
           setNotice({
             type: 'error',
-            text: 'Browser storage full — try using https:// image URLs or fewer large photos.',
+            text: isCloudAdmin
+              ? 'Firebase Cloud sync failed — check your internet connection or try smaller photos / https:// links.'
+              : 'Browser storage full — sign in with your Google admin account to save unlimited products to Firebase Cloud.',
           });
           return;
         }
+
         const hydrated = hydrateProductImages(nextList);
-        const savedTarget = isEdit
-          ? hydrated.find((p) => p.id === form.id)
-          : hydrated[0];
-        let cloudSynced = false;
-        let attemptedCloud = false;
-        if (savedTarget && isVerifiedAdminEmail(auth.currentUser)) {
-          attemptedCloud = true;
-          cloudSynced = await saveCloudProduct(savedTarget);
-          if (cloudSynced) {
-            void broadcastStoreNotification({
-              title: isEdit ? 'Product Updated!' : 'New Product Added!',
-              message: `${savedTarget.name} · ${formatInr(savedTarget.priceInr)}${isEdit ? ' has been updated.' : ' is now live in the store!'}`,
-              type: isEdit ? 'product_update' : 'product',
-              targetProductId: savedTarget.id,
-              imageUrl: savedTarget.imageUrl,
-            });
-          }
-        }
         setProducts(hydrated);
         onCatalogUpdated(hydrated, settings);
         setImageUrlDraft('');
         setFormOpen(false);
         setNotice(
-          attemptedCloud && !cloudSynced
+          isCloudAdmin
             ? {
                 type: 'error',
                 text: 'Saved in this browser, but Firebase Cloud sync failed. Try smaller photos or https:// image links.',
               }
             : {
                 type: 'ok',
-                text: cloudSynced
-                  ? isEdit
-                    ? 'Product updated & synced to Firebase Cloud!'
-                    : 'Product uploaded & synced to Firebase Cloud!'
-                  : isEdit
-                    ? 'Product updated in this browser.'
-                    : 'Product added in this browser.',
+                text: isEdit
+                  ? 'Product updated in this browser.'
+                  : 'Product added in this browser.',
               }
         );
         return;
@@ -1589,7 +1628,13 @@ export function AdminPanel({
     if (!token || !settings) return;
     if (!authStatus.serverAvailable) {
       const nextList = products.filter((p) => p.id !== product.id);
-      writeLocalJson(LOCAL_CATALOG_KEY, nextList);
+      if (!writeLocalJson(LOCAL_CATALOG_KEY, nextList)) {
+        try {
+          localStorage.removeItem(LOCAL_CATALOG_KEY);
+        } catch {
+          // ignore storage errors
+        }
+      }
       const hydrated = hydrateProductImages(nextList);
       if (isVerifiedAdminEmail(auth.currentUser)) {
         void deleteCloudProduct(product.id);

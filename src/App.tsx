@@ -1552,7 +1552,11 @@ export default function App() {
       try {
         localStorage.setItem('saidul_store_catalog_v1', JSON.stringify(next));
       } catch {
-        // ignore storage errors
+        try {
+          localStorage.removeItem('saidul_store_catalog_v1');
+        } catch {
+          // ignore storage errors
+        }
       }
       return next;
     });
