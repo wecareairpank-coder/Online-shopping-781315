@@ -1571,11 +1571,7 @@ export default function App() {
       try {
         localStorage.setItem('saidul_store_catalog_v1', JSON.stringify(next));
       } catch {
-        try {
-          localStorage.removeItem('saidul_store_catalog_v1');
-        } catch {
-          // ignore storage errors
-        }
+        // ignore storage quota errors without deleting saved catalog cache
       }
       return next;
     });
@@ -2232,18 +2228,37 @@ export default function App() {
 
               {filteredProducts.length === 0 ? (
                 <div className="mt-6 rounded-xl bg-white px-6 py-14 text-center shadow-sm ring-1 ring-slate-200 dark:bg-[#121212] dark:shadow-none dark:ring-white/12">
-                  <p className="font-display text-lg font-semibold text-[#111827] dark:text-white">No matching products</p>
-                  <p className="mt-1 text-sm text-slate-500 dark:text-neutral-400">Try clearing your search or selecting another category.</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setActiveCategory('All');
-                    }}
-                    className="mt-4 inline-flex min-h-[40px] cursor-pointer items-center rounded-full bg-[#0284C7] px-5 py-2 text-xs font-bold text-white hover:bg-[#0369A1] dark:bg-[#29B6F6] dark:text-black dark:hover:bg-[#7DD3FC]"
-                  >
-                    Reset Filters
-                  </button>
+                  <p className="font-display text-lg font-semibold text-[#111827] dark:text-white">
+                    {catalog.length > 0 && visibleCatalog.length === 0
+                      ? 'No products for detected region'
+                      : 'No matching products'}
+                  </p>
+                  <p className="mt-1 text-sm text-slate-500 dark:text-neutral-400">
+                    {catalog.length > 0 && visibleCatalog.length === 0
+                      ? `Showing region: ${country}. Tap below to view the India store products.`
+                      : 'Try clearing your search or selecting another category.'}
+                  </p>
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                    {catalog.length > 0 && visibleCatalog.length === 0 && country !== 'IN' && (
+                      <button
+                        type="button"
+                        onClick={() => handleCountryChange('IN', false)}
+                        className="inline-flex min-h-[40px] cursor-pointer items-center rounded-full bg-[#1B9E00] px-5 py-2 text-xs font-bold text-white hover:bg-[#158000]"
+                      >
+                        Switch to India Store (IN)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setActiveCategory('All');
+                      }}
+                      className="inline-flex min-h-[40px] cursor-pointer items-center rounded-full bg-[#0284C7] px-5 py-2 text-xs font-bold text-white hover:bg-[#0369A1] dark:bg-[#29B6F6] dark:text-black dark:hover:bg-[#7DD3FC]"
+                    >
+                      Reset Filters
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="mt-5 grid grid-cols-2 gap-2.5 sm:mt-6 sm:gap-5 lg:grid-cols-3 lg:gap-6">

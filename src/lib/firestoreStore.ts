@@ -107,28 +107,43 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
   return clean;
 }
 
-export async function fetchCloudCatalog(): Promise<Product[] | null> {
+export async function fetchCloudCatalogDetailed(): Promise<{
+  products: Product[] | null;
+  error?: string;
+}> {
   const q = query(collection(db, 'products'), limit(100));
+  let lastError = '';
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const snap = await getDocs(q);
-      if (snap.empty) return null;
+      if (snap.empty) return { products: [] };
       const list: Product[] = [];
       snap.forEach((docSnap) => {
-        const data = docSnap.data() as Product;
-        if (data && data.id && data.name) {
-          list.push(data);
+        const raw = docSnap.data() as Partial<Product> | undefined;
+        if (!raw) return;
+        const id =
+          typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : docSnap.id;
+        const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+        if (id && name) {
+          list.push({ ...(raw as Product), id, name });
         }
       });
-      return list.length > 0 ? list : null;
+      return { products: list };
     } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
       logFirestoreWarning(err, OperationType.LIST, 'products');
       if (attempt === 0) {
         await new Promise((r) => window.setTimeout(r, 900));
       }
     }
   }
-  return null;
+  return { products: null, error: lastError || 'Could not load products from Firebase.' };
+}
+
+export async function fetchCloudCatalog(): Promise<Product[] | null> {
+  const res = await fetchCloudCatalogDetailed();
+  if (!res.products || res.products.length === 0) return null;
+  return res.products;
 }
 
 /**
@@ -137,7 +152,8 @@ export async function fetchCloudCatalog(): Promise<Product[] | null> {
  * subsequent genuinely added documents are reported in `newlyAdded`.
  */
 export function subscribeCloudProducts(
-  onUpdate: (products: Product[], newlyAdded: Product[]) => void
+  onUpdate: (products: Product[], newlyAdded: Product[]) => void,
+  onError?: (errorMessage: string) => void
 ): () => void {
   let disposed = false;
   let initializedFromServer = false;
@@ -169,9 +185,13 @@ export function subscribeCloudProducts(
 
         const list: Product[] = [];
         snap.forEach((docSnap) => {
-          const data = docSnap.data() as Product;
-          if (data && data.id && data.name) {
-            list.push(data);
+          const raw = docSnap.data() as Partial<Product> | undefined;
+          if (!raw) return;
+          const id =
+            typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : docSnap.id;
+          const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+          if (id && name) {
+            list.push({ ...(raw as Product), id, name });
           }
         });
 
@@ -192,9 +212,13 @@ export function subscribeCloudProducts(
         if (!fromCache) {
           for (const change of snap.docChanges()) {
             if (change.type === 'added') {
-              const data = change.doc.data() as Product;
-              if (data && data.id && data.name && !seenIds.has(data.id)) {
-                newlyAdded.push(data);
+              const raw = change.doc.data() as Partial<Product> | undefined;
+              if (!raw) continue;
+              const id =
+                typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : change.doc.id;
+              const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+              if (id && name && !seenIds.has(id)) {
+                newlyAdded.push({ ...(raw as Product), id, name });
               }
             }
           }
@@ -205,8 +229,10 @@ export function subscribeCloudProducts(
         }
       },
       (err) => {
+        const msg = err instanceof Error ? err.message : String(err);
         logFirestoreWarning(err, OperationType.LIST, 'products');
         if (disposed) return;
+        onError?.(msg);
         if (currentUnsub) {
           currentUnsub();
           currentUnsub = null;
@@ -483,16 +509,27 @@ export async function saveCloudSettings(settings: StoreSettings): Promise<boolea
 export async function syncAllCatalogToCloud(
   products: Product[],
   settings: StoreSettings
-): Promise<{ syncedCount: number; ok: boolean }> {
+): Promise<{ syncedCount: number; ok: boolean; error?: string }> {
   const user = auth.currentUser;
-  if (!user || !isVerifiedAdminEmail(user)) return { syncedCount: 0, ok: false };
+  if (!user || !isVerifiedAdminEmail(user)) {
+    return { syncedCount: 0, ok: false, error: 'Please sign in with your verified admin Google account.' };
+  }
   let syncedCount = 0;
-  for (const product of products.slice(0, 40)) {
+  for (const product of products.slice(0, 60)) {
     const ok = await saveCloudProduct(product);
     if (ok) syncedCount += 1;
   }
   const settingsOk = await saveCloudSettings(settings);
-  return { syncedCount, ok: settingsOk && syncedCount > 0 };
+  const ok = settingsOk && (products.length === 0 || syncedCount > 0);
+  return {
+    syncedCount,
+    ok,
+    error: ok
+      ? undefined
+      : !settingsOk
+        ? 'Could not save settings to Firebase Cloud.'
+        : 'Could not save products to Firebase Cloud.',
+  };
 }
 
 export async function saveCloudOrder(order: OrderRecord): Promise<boolean> {

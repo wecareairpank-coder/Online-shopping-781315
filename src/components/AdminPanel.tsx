@@ -63,6 +63,7 @@ import {
   fetchAllResellerBlocks,
   fetchAllResellerOrders,
   fetchCloudCatalog,
+  fetchCloudCatalogDetailed,
   fetchCloudOrders,
   saveCloudOrder,
   saveCloudProduct,
@@ -508,19 +509,22 @@ export function AdminPanel({
 
   // Keep Admin product list live-synced directly with Firebase Cloud (auto-retries on reconnect)
   useEffect(() => {
-    const unsubProducts = subscribeCloudProducts((cloudProducts) => {
-      if (cloudProducts.length === 0) return;
-      hasLoadedCloudProductsRef.current = true;
-      const cloudHydrated = hydrateProductImages(cloudProducts);
-      setProducts(cloudHydrated);
-      if (!writeLocalJson(LOCAL_CATALOG_KEY, cloudProducts)) {
-        try {
-          localStorage.removeItem(LOCAL_CATALOG_KEY);
-        } catch {
-          // ignore storage errors
-        }
+    const unsubProducts = subscribeCloudProducts(
+      (cloudProducts) => {
+        if (cloudProducts.length === 0) return;
+        hasLoadedCloudProductsRef.current = true;
+        const cloudHydrated = hydrateProductImages(cloudProducts);
+        setProducts(cloudHydrated);
+        // Best-effort browser cache only — never wipe existing localStorage backup on quota full
+        writeLocalJson(LOCAL_CATALOG_KEY, cloudProducts);
+      },
+      (errMsg) => {
+        setNotice({
+          type: 'error',
+          text: `Cloud catalog read issue: ${errMsg}`,
+        });
       }
-    });
+    );
     return () => unsubProducts();
   }, []);
 
@@ -588,19 +592,13 @@ export function AdminPanel({
     setSettings(savedSettings);
     setOrders(Array.isArray(savedOrders) ? savedOrders : []);
 
-    // Always pull the latest catalog from Firebase Cloud so Admin Panel works even when browser cache is cleared
+    // Always pull the latest catalog from Firebase Cloud so Admin Panel stays up to date
     void fetchCloudCatalog().then((cloudProducts) => {
       if (cloudProducts && cloudProducts.length > 0) {
         hasLoadedCloudProductsRef.current = true;
         const cloudHydrated = hydrateProductImages(cloudProducts);
         setProducts(cloudHydrated);
-        if (!writeLocalJson(LOCAL_CATALOG_KEY, cloudProducts)) {
-          try {
-            localStorage.removeItem(LOCAL_CATALOG_KEY);
-          } catch {
-            // ignore storage errors
-          }
-        }
+        writeLocalJson(LOCAL_CATALOG_KEY, cloudProducts);
       }
     });
   }, []);
@@ -1519,14 +1517,8 @@ export function AdminPanel({
                 targetProductId: cloudTarget.id,
                 imageUrl: cloudTarget.imageUrl,
               });
-              // Best-effort browser cache; clear bloated cache if browser storage is full
-              if (!writeLocalJson(LOCAL_CATALOG_KEY, nextList)) {
-                try {
-                  localStorage.removeItem(LOCAL_CATALOG_KEY);
-                } catch {
-                  // ignore storage errors
-                }
-              }
+              // Best-effort browser cache only — never wipe existing backup if storage is full
+              writeLocalJson(LOCAL_CATALOG_KEY, nextList);
               setProducts(cloudHydrated);
               onCatalogUpdated(cloudHydrated, settings);
               setImageUrlDraft('');
@@ -1653,13 +1645,7 @@ export function AdminPanel({
     if (!token || !settings) return;
     if (!authStatus.serverAvailable) {
       const nextList = products.filter((p) => p.id !== product.id);
-      if (!writeLocalJson(LOCAL_CATALOG_KEY, nextList)) {
-        try {
-          localStorage.removeItem(LOCAL_CATALOG_KEY);
-        } catch {
-          // ignore storage errors
-        }
-      }
+      writeLocalJson(LOCAL_CATALOG_KEY, nextList);
       const hydrated = hydrateProductImages(nextList);
       if (isVerifiedAdminEmail(auth.currentUser)) {
         void deleteCloudProduct(product.id);
@@ -2094,15 +2080,46 @@ export function AdminPanel({
                   disabled={cloudBusy}
                   onClick={async () => {
                     setCloudBusy(true);
-                    const res = await syncAllCatalogToCloud(products, settings);
-                    setCloudBusy(false);
-                    if (res.ok) {
-                      onCatalogUpdated(hydrateProductImages(products), settings);
+                    const cloudFetch = await fetchCloudCatalogDetailed();
+                    if (cloudFetch.error && !cloudFetch.products) {
+                      setCloudBusy(false);
+                      setNotice({
+                        type: 'error',
+                        text: `Could not read Firebase Cloud: ${cloudFetch.error}`,
+                      });
+                      return;
                     }
+                    const cloudList = cloudFetch.products ?? [];
+                    const localCache = readLocalJson<Product[]>(LOCAL_CATALOG_KEY, []);
+                    const mergedMap = new Map<string, Product>();
+                    for (const p of localCache) {
+                      if (p && p.id && p.name) mergedMap.set(p.id, p);
+                    }
+                    for (const p of products) {
+                      if (p && p.id && p.name) mergedMap.set(p.id, p);
+                    }
+                    for (const p of cloudList) {
+                      if (p && p.id && p.name) mergedMap.set(p.id, p);
+                    }
+                    const merged = Array.from(mergedMap.values());
+                    const hydratedMerged = hydrateProductImages(merged);
+                    if (hydratedMerged.length > 0) {
+                      hasLoadedCloudProductsRef.current = cloudList.length > 0;
+                      setProducts(hydratedMerged);
+                      onCatalogUpdated(hydratedMerged, settings);
+                    }
+                    const res = await syncAllCatalogToCloud(merged, settings);
+                    setCloudBusy(false);
                     setNotice(
                       res.ok
-                        ? { type: 'ok', text: `Synced ${res.syncedCount} products & settings to Firebase Cloud!` }
-                        : { type: 'error', text: 'Cloud sync failed. Check connection and try again.' }
+                        ? {
+                            type: 'ok',
+                            text: `Synced ${res.syncedCount} products (Cloud had ${cloudList.length}) & settings!`,
+                          }
+                        : {
+                            type: 'error',
+                            text: res.error || 'Cloud sync failed. Check connection and try again.',
+                          }
                     );
                   }}
                   className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full bg-[#1B9E00] px-3.5 py-1 text-xs font-bold text-white hover:bg-[#158000] disabled:opacity-60"
