@@ -108,38 +108,11 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
 }
 
 export async function fetchCloudCatalog(): Promise<Product[] | null> {
-  try {
-    const q = query(collection(db, 'products'), limit(100));
-    const snap = await getDocs(q);
-    if (snap.empty) return null;
-    const list: Product[] = [];
-    snap.forEach((docSnap) => {
-      const data = docSnap.data() as Product;
-      if (data && data.id && data.name) {
-        list.push(data);
-      }
-    });
-    return list.length > 0 ? list : null;
-  } catch (err) {
-    logFirestoreWarning(err, OperationType.LIST, 'products');
-    return null;
-  }
-}
-
-/**
- * Subscribe to live product changes in Firestore.
- * First snapshot only seeds the current list; subsequent added documents are reported in `newlyAdded`.
- */
-export function subscribeCloudProducts(
-  onUpdate: (products: Product[], newlyAdded: Product[]) => void
-): () => void {
-  let initialized = false;
-  const seenIds = new Set<string>();
   const q = query(collection(db, 'products'), limit(100));
-
-  return onSnapshot(
-    q,
-    (snap) => {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const snap = await getDocs(q);
+      if (snap.empty) return null;
       const list: Product[] = [];
       snap.forEach((docSnap) => {
         const data = docSnap.data() as Product;
@@ -147,32 +120,141 @@ export function subscribeCloudProducts(
           list.push(data);
         }
       });
-
-      if (!initialized) {
-        for (const p of list) seenIds.add(p.id);
-        initialized = true;
-        if (list.length > 0) {
-          onUpdate(list, []);
-        }
-        return;
+      return list.length > 0 ? list : null;
+    } catch (err) {
+      logFirestoreWarning(err, OperationType.LIST, 'products');
+      if (attempt === 0) {
+        await new Promise((r) => window.setTimeout(r, 900));
       }
+    }
+  }
+  return null;
+}
 
-      const newlyAdded: Product[] = [];
-      for (const change of snap.docChanges()) {
-        if (change.type === 'added') {
-          const data = change.doc.data() as Product;
-          if (data && data.id && data.name && !seenIds.has(data.id)) {
-            newlyAdded.push(data);
+/**
+ * Subscribe to live product changes in Firestore with automatic retry/reconnect.
+ * First real snapshot seeds the list without firing "new product" popups;
+ * subsequent genuinely added documents are reported in `newlyAdded`.
+ */
+export function subscribeCloudProducts(
+  onUpdate: (products: Product[], newlyAdded: Product[]) => void
+): () => void {
+  let disposed = false;
+  let initializedFromServer = false;
+  let retryAttempt = 0;
+  let retryTimer: number | null = null;
+  let currentUnsub: (() => void) | null = null;
+  const seenIds = new Set<string>();
+  const q = query(collection(db, 'products'), limit(100));
+
+  const clearRetry = () => {
+    if (retryTimer !== null) {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+
+  const start = () => {
+    if (disposed) return;
+    if (currentUnsub) {
+      currentUnsub();
+      currentUnsub = null;
+    }
+    currentUnsub = onSnapshot(
+      q,
+      (snap) => {
+        if (disposed) return;
+        retryAttempt = 0;
+        clearRetry();
+
+        const list: Product[] = [];
+        snap.forEach((docSnap) => {
+          const data = docSnap.data() as Product;
+          if (data && data.id && data.name) {
+            list.push(data);
+          }
+        });
+
+        const fromCache = Boolean(snap.metadata?.fromCache);
+
+        if (!initializedFromServer) {
+          for (const p of list) seenIds.add(p.id);
+          if (!fromCache) {
+            initializedFromServer = true;
+          }
+          if (list.length > 0) {
+            onUpdate(list, []);
+          }
+          return;
+        }
+
+        const newlyAdded: Product[] = [];
+        if (!fromCache) {
+          for (const change of snap.docChanges()) {
+            if (change.type === 'added') {
+              const data = change.doc.data() as Product;
+              if (data && data.id && data.name && !seenIds.has(data.id)) {
+                newlyAdded.push(data);
+              }
+            }
           }
         }
+        for (const p of list) seenIds.add(p.id);
+        if (list.length > 0 || !fromCache) {
+          onUpdate(list, newlyAdded);
+        }
+      },
+      (err) => {
+        logFirestoreWarning(err, OperationType.LIST, 'products');
+        if (disposed) return;
+        if (currentUnsub) {
+          currentUnsub();
+          currentUnsub = null;
+        }
+        if (retryAttempt < 5) {
+          const delays = [2000, 4000, 8000, 12000, 15000];
+          const delay = delays[retryAttempt] ?? 15000;
+          retryAttempt += 1;
+          clearRetry();
+          retryTimer = window.setTimeout(start, delay);
+        }
       }
-      for (const p of list) seenIds.add(p.id);
-      onUpdate(list, newlyAdded);
-    },
-    (err) => {
-      logFirestoreWarning(err, OperationType.LIST, 'products');
+    );
+  };
+
+  const handleOnline = () => {
+    if (disposed) return;
+    retryAttempt = 0;
+    clearRetry();
+    if (!currentUnsub) {
+      start();
+    } else {
+      void fetchCloudCatalog().then((cloudProducts) => {
+        if (!disposed && cloudProducts && cloudProducts.length > 0) {
+          for (const p of cloudProducts) seenIds.add(p.id);
+          initializedFromServer = true;
+          onUpdate(cloudProducts, []);
+        }
+      });
     }
-  );
+  };
+
+  start();
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', handleOnline);
+  }
+
+  return () => {
+    disposed = true;
+    clearRetry();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', handleOnline);
+    }
+    if (currentUnsub) {
+      currentUnsub();
+      currentUnsub = null;
+    }
+  };
 }
 
 export async function fetchCloudSettings(): Promise<Partial<StoreSettings> | null> {
@@ -336,13 +418,18 @@ export async function saveCloudProduct(product: Product): Promise<boolean> {
     updatedAt: nowIso,
   });
 
-  try {
-    await setDoc(doc(db, 'products', id), payload, { merge: true });
-    return true;
-  } catch (err) {
-    logFirestoreWarning(err, OperationType.WRITE, `products/${id}`);
-    return false;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await setDoc(doc(db, 'products', id), payload, { merge: true });
+      return true;
+    } catch (err) {
+      logFirestoreWarning(err, OperationType.WRITE, `products/${id}`);
+      if (attempt === 0) {
+        await new Promise((r) => window.setTimeout(r, 800));
+      }
+    }
   }
+  return false;
 }
 
 export async function deleteCloudProduct(productId: string): Promise<boolean> {

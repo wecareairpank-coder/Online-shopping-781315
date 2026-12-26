@@ -1,4 +1,4 @@
-import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Banknote,
@@ -70,6 +70,7 @@ import {
   setResellerBlockedStatus,
   subscribeAllUserProfiles,
   subscribeAllWithdrawals,
+  subscribeCloudProducts,
   subscribeCloudSettings,
   syncAllCatalogToCloud,
   updateWithdrawalStatus,
@@ -503,6 +504,26 @@ export function AdminPanel({
     return () => unsubSettings();
   }, []);
 
+  const hasLoadedCloudProductsRef = useRef(false);
+
+  // Keep Admin product list live-synced directly with Firebase Cloud (auto-retries on reconnect)
+  useEffect(() => {
+    const unsubProducts = subscribeCloudProducts((cloudProducts) => {
+      if (cloudProducts.length === 0) return;
+      hasLoadedCloudProductsRef.current = true;
+      const cloudHydrated = hydrateProductImages(cloudProducts);
+      setProducts(cloudHydrated);
+      if (!writeLocalJson(LOCAL_CATALOG_KEY, cloudProducts)) {
+        try {
+          localStorage.removeItem(LOCAL_CATALOG_KEY);
+        } catch {
+          // ignore storage errors
+        }
+      }
+    });
+    return () => unsubProducts();
+  }, []);
+
   const checkStatus = useCallback(async () => {
     const localKeyConfigured = Boolean(import.meta.env.VITE_RAZORPAY_KEY_ID?.trim());
     const localNeedsSetup = !localStorage.getItem(LOCAL_ADMIN_HASH_KEY);
@@ -561,13 +582,16 @@ export function AdminPanel({
     const hydrated = hydrateProductImages(
       Array.isArray(savedProducts) && savedProducts.length > 0 ? savedProducts : SEED_PRODUCTS
     );
-    setProducts(hydrated);
+    if (!hasLoadedCloudProductsRef.current) {
+      setProducts(hydrated);
+    }
     setSettings(savedSettings);
     setOrders(Array.isArray(savedOrders) ? savedOrders : []);
 
     // Always pull the latest catalog from Firebase Cloud so Admin Panel works even when browser cache is cleared
     void fetchCloudCatalog().then((cloudProducts) => {
       if (cloudProducts && cloudProducts.length > 0) {
+        hasLoadedCloudProductsRef.current = true;
         const cloudHydrated = hydrateProductImages(cloudProducts);
         setProducts(cloudHydrated);
         if (!writeLocalJson(LOCAL_CATALOG_KEY, cloudProducts)) {
@@ -603,8 +627,9 @@ export function AdminPanel({
         razorpayConfigured: boolean;
         managedByEnv: boolean;
       };
-      const hydrated = hydrateProductImages(data.products);
-      setProducts(hydrated);
+      if (!hasLoadedCloudProductsRef.current) {
+        setProducts(hydrateProductImages(data.products));
+      }
       setSettings(data.settings);
       setOrders(data.orders);
       setAuthStatus((prev) => ({
@@ -2071,6 +2096,9 @@ export function AdminPanel({
                     setCloudBusy(true);
                     const res = await syncAllCatalogToCloud(products, settings);
                     setCloudBusy(false);
+                    if (res.ok) {
+                      onCatalogUpdated(hydrateProductImages(products), settings);
+                    }
                     setNotice(
                       res.ok
                         ? { type: 'ok', text: `Synced ${res.syncedCount} products & settings to Firebase Cloud!` }

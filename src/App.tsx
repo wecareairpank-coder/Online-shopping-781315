@@ -469,11 +469,26 @@ export default function App() {
   // Sync live catalog and store settings from server (falls back to browser-local Admin edits on static GitHub Pages)
   useEffect(() => {
     let active = true;
+    let hasCloudCatalog = false;
+    const applyCloudCatalog = (cloudProducts: Product[]) => {
+      if (!active || cloudProducts.length === 0) return;
+      hasCloudCatalog = true;
+      const hydrated = hydrateProductImages(cloudProducts);
+      setCatalog(hydrated);
+      // Keep the open product detail page updated live (e.g. new video, price, or stock changes)
+      if (selectedProductRef.current) {
+        const updatedSelected = hydrated.find((p) => p.id === selectedProductRef.current?.id);
+        if (updatedSelected) setSelectedProduct(updatedSelected);
+      }
+    };
+
     const applyLocalFallback = () => {
       if (!active) return;
-      const localProducts = readStorage<Product[] | null>('saidul_store_catalog_v1', null);
-      if (Array.isArray(localProducts) && localProducts.length > 0) {
-        setCatalog(hydrateProductImages(localProducts));
+      if (!hasCloudCatalog) {
+        const localProducts = readStorage<Product[] | null>('saidul_store_catalog_v1', null);
+        if (Array.isArray(localProducts) && localProducts.length > 0) {
+          setCatalog(hydrateProductImages(localProducts));
+        }
       }
       const localSettings = readStorage<Partial<StoreSettings> | null>('saidul_store_settings_v1', null);
       if (localSettings) {
@@ -510,7 +525,8 @@ export default function App() {
         }
         const data = (await res.json()) as { products?: Product[]; settings?: Partial<StoreSettings> };
         if (!active) return;
-        if (Array.isArray(data.products) && data.products.length > 0) {
+        // Never overwrite live Firebase Cloud products with an older server snapshot
+        if (!hasCloudCatalog && Array.isArray(data.products) && data.products.length > 0) {
           setCatalog(hydrateProductImages(data.products));
         }
         if (data.settings) {
@@ -533,18 +549,17 @@ export default function App() {
       .catch(() => {
         applyLocalFallback();
       });
-    // Boot Firebase connectivity check & subscribe to live cloud products
+    // Boot Firebase connectivity check, eager fetch, & subscribe to live cloud products
     void testConnection();
+    void fetchCloudCatalog().then((cloudProducts) => {
+      if (active && cloudProducts && cloudProducts.length > 0) {
+        applyCloudCatalog(cloudProducts);
+      }
+    });
     const unsubProducts = subscribeCloudProducts((cloudProducts, newlyAdded) => {
       if (!active) return;
       if (cloudProducts.length > 0) {
-        const hydrated = hydrateProductImages(cloudProducts);
-        setCatalog(hydrated);
-        // Keep the open product detail page updated live (e.g. new video, price, or stock changes)
-        if (selectedProductRef.current) {
-          const updatedSelected = hydrated.find((p) => p.id === selectedProductRef.current?.id);
-          if (updatedSelected) setSelectedProduct(updatedSelected);
-        }
+        applyCloudCatalog(cloudProducts);
       }
       if (newlyAdded.length > 0) {
         const newest = hydrateProductImages([newlyAdded[0]])[0];
@@ -796,10 +811,12 @@ export default function App() {
         }
       };
       document.addEventListener('visibilitychange', onVisibilityChange);
+      window.addEventListener('online', refreshLatestStoreData);
       return () => {
         active = false;
         window.clearTimeout(doneTimer);
         document.removeEventListener('visibilitychange', onVisibilityChange);
+        window.removeEventListener('online', refreshLatestStoreData);
       };
     } else {
       didInitialViewRefreshRef.current = true;
@@ -811,9 +828,11 @@ export default function App() {
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('online', refreshLatestStoreData);
     return () => {
       active = false;
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('online', refreshLatestStoreData);
     };
   }, [view, selectedProduct?.id]);
 
