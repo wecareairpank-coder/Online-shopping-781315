@@ -49,11 +49,9 @@ import {
   createShortLink,
   deductWalletForOrder,
   deleteCloudSavedAddress,
-  fetchCloudCatalog,
   fetchCloudOrders,
   fetchCloudProductStats,
   fetchCloudSavedAddresses,
-  fetchCloudSettings,
   fetchCloudWishlist,
   fetchWallet,
   isResellerBlocked,
@@ -84,6 +82,7 @@ import {
   UserProfileRecord,
   WalletRecord,
 } from './types';
+import { loadCatalogFromIdb, saveCatalogToIdb } from './utils/catalogIdbCache';
 import { detectVisitorCountryCode, guessInitialCountryCode } from './utils/countryDetect';
 import { buildProductShareUrl, buildShortCodeUrl } from './utils/orderHelpers';
 import {
@@ -475,12 +474,20 @@ export default function App() {
       hasCloudCatalog = true;
       const hydrated = hydrateProductImages(cloudProducts);
       setCatalog(hydrated);
+      void saveCatalogToIdb(cloudProducts);
       // Keep the open product detail page updated live (e.g. new video, price, or stock changes)
       if (selectedProductRef.current) {
         const updatedSelected = hydrated.find((p) => p.id === selectedProductRef.current?.id);
         if (updatedSelected) setSelectedProduct(updatedSelected);
       }
     };
+
+    // Hydrate instantly from IndexedDB (large capacity) so products stay visible offline or during quota resets
+    void loadCatalogFromIdb().then((cached) => {
+      if (active && !hasCloudCatalog && cached && cached.length > 0) {
+        setCatalog(hydrateProductImages(cached));
+      }
+    });
 
     const applyLocalFallback = () => {
       if (!active) return;
@@ -549,13 +556,8 @@ export default function App() {
       .catch(() => {
         applyLocalFallback();
       });
-    // Boot Firebase connectivity check, eager fetch, & subscribe to live cloud products
+    // Boot Firebase connectivity check & single live cloud catalog listener (no duplicate eager getDocs!)
     void testConnection();
-    void fetchCloudCatalog().then((cloudProducts) => {
-      if (active && cloudProducts && cloudProducts.length > 0) {
-        applyCloudCatalog(cloudProducts);
-      }
-    });
     const unsubProducts = subscribeCloudProducts((cloudProducts, newlyAdded) => {
       if (!active) return;
       if (cloudProducts.length > 0) {
@@ -725,56 +727,16 @@ export default function App() {
     };
   }, []);
 
-  // Silently refresh latest store data whenever a page/product opens or tab becomes visible
+  const lastBgRefreshRef = useRef<number>(Date.now());
+
+  // Subtle top loading bar on view change (zero extra Firestore reads — onSnapshot keeps catalog & settings live)
   useEffect(() => {
     let active = true;
-    const refreshLatestStoreData = () => {
-      void fetchCloudCatalog().then((cloudProducts) => {
-        if (!active || !cloudProducts || cloudProducts.length === 0) return;
-        const hydrated = hydrateProductImages(cloudProducts);
-        setCatalog(hydrated);
-        if (selectedProductRef.current) {
-          const updatedSelected = hydrated.find((p) => p.id === selectedProductRef.current?.id);
-          if (updatedSelected) setSelectedProduct(updatedSelected);
-        }
-      });
-      void fetchCloudSettings().then((cloudSettings) => {
-        if (!active || !cloudSettings) return;
-        setSettings((prev) => {
-          const merged: StoreSettings = {
-            ...prev,
-            ...cloudSettings,
-            storeName: cloudSettings.storeName || prev.storeName,
-            promoCode: cloudSettings.promoCode || prev.promoCode,
-            promoDiscountPercent:
-              typeof cloudSettings.promoDiscountPercent === 'number'
-                ? cloudSettings.promoDiscountPercent
-                : prev.promoDiscountPercent,
-            codEnabled:
-              typeof cloudSettings.codEnabled === 'boolean'
-                ? cloudSettings.codEnabled
-                : prev.codEnabled,
-            referralRewardInr:
-              typeof cloudSettings.referralRewardInr === 'number'
-                ? cloudSettings.referralRewardInr
-                : prev.referralRewardInr ?? DEFAULT_STORE_SETTINGS.referralRewardInr,
-            minWithdrawalInr:
-              typeof cloudSettings.minWithdrawalInr === 'number'
-                ? cloudSettings.minWithdrawalInr
-                : prev.minWithdrawalInr ?? DEFAULT_STORE_SETTINGS.minWithdrawalInr,
-            reviewMediaRewardInr:
-              typeof cloudSettings.reviewMediaRewardInr === 'number'
-                ? cloudSettings.reviewMediaRewardInr
-                : prev.reviewMediaRewardInr ?? DEFAULT_STORE_SETTINGS.reviewMediaRewardInr,
-          };
-          try {
-            localStorage.setItem('saidul_store_settings_v1', JSON.stringify(merged));
-          } catch {
-            // ignore storage errors
-          }
-          return merged;
-        });
-      });
+    const refreshBackgroundIfStale = () => {
+      const now = Date.now();
+      // Throttle background refreshes to at most once every 10 minutes to protect free daily Firestore quota
+      if (now - lastBgRefreshRef.current < 10 * 60 * 1000) return;
+      lastBgRefreshRef.current = now;
       void fetchCloudProductStats().then((cloudStats) => {
         if (!active || !cloudStats) return;
         setProductStatsMap((prev) => ({ ...prev, ...cloudStats }));
@@ -799,40 +761,29 @@ export default function App() {
       }
     };
 
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        refreshBackgroundIfStale();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     if (didInitialViewRefreshRef.current) {
       setIsRefreshingPage(true);
-      refreshLatestStoreData();
       const doneTimer = window.setTimeout(() => {
         if (active) setIsRefreshingPage(false);
       }, 180);
-      const onVisibilityChange = () => {
-        if (document.visibilityState === 'visible') {
-          refreshLatestStoreData();
-        }
-      };
-      document.addEventListener('visibilitychange', onVisibilityChange);
-      window.addEventListener('online', refreshLatestStoreData);
       return () => {
         active = false;
         window.clearTimeout(doneTimer);
         document.removeEventListener('visibilitychange', onVisibilityChange);
-        window.removeEventListener('online', refreshLatestStoreData);
       };
-    } else {
-      didInitialViewRefreshRef.current = true;
     }
 
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        refreshLatestStoreData();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('online', refreshLatestStoreData);
+    didInitialViewRefreshRef.current = true;
     return () => {
       active = false;
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('online', refreshLatestStoreData);
     };
   }, [view, selectedProduct?.id]);
 
@@ -1904,6 +1855,8 @@ export default function App() {
             <AdminPanel
               country={country}
               currency={currency}
+              cloudCatalog={catalog}
+              cloudSettings={settings}
               onCountryChange={(nextCode) => handleCountryChange(nextCode, true)}
               onAutoDetectCountry={handleAutoDetectCountry}
               onCurrencyChange={(nextCur) => {
@@ -1917,6 +1870,7 @@ export default function App() {
               onCatalogUpdated={(nextProducts, nextSettings) => {
                 setCatalog(nextProducts);
                 setSettings(nextSettings);
+                void saveCatalogToIdb(nextProducts);
               }}
               onOrdersUpdated={(nextOrders) => {
                 setOrders(nextOrders);

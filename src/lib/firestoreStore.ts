@@ -107,12 +107,37 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
   return clean;
 }
 
+export function isQuotaError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  const lower = raw.toLowerCase();
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '').toLowerCase()
+      : '';
+  return (
+    code.includes('resource-exhausted') ||
+    lower.includes('quota limit exceeded') ||
+    lower.includes('quota exceeded') ||
+    lower.includes('free daily read units') ||
+    lower.includes('resource-exhausted')
+  );
+}
+
+export function formatFirestoreUserError(err: unknown, fallback: string): string {
+  if (isQuotaError(err)) {
+    return 'Daily free Firebase limit reached — your products are safe in the cloud and will load again automatically after the daily quota resets (~1:30 PM IST).';
+  }
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
 export async function fetchCloudCatalogDetailed(): Promise<{
   products: Product[] | null;
   error?: string;
+  quotaExceeded?: boolean;
 }> {
   const q = query(collection(db, 'products'), limit(100));
   let lastError = '';
+  let quotaHit = false;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const snap = await getDocs(q);
@@ -130,14 +155,20 @@ export async function fetchCloudCatalogDetailed(): Promise<{
       });
       return { products: list };
     } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
+      quotaHit = isQuotaError(err);
+      lastError = formatFirestoreUserError(err, 'Could not load products from Firebase.');
       logFirestoreWarning(err, OperationType.LIST, 'products');
+      if (quotaHit) break;
       if (attempt === 0) {
         await new Promise((r) => window.setTimeout(r, 900));
       }
     }
   }
-  return { products: null, error: lastError || 'Could not load products from Firebase.' };
+  return {
+    products: null,
+    error: lastError || 'Could not load products from Firebase.',
+    quotaExceeded: quotaHit,
+  };
 }
 
 export async function fetchCloudCatalog(): Promise<Product[] | null> {
@@ -229,7 +260,8 @@ export function subscribeCloudProducts(
         }
       },
       (err) => {
-        const msg = err instanceof Error ? err.message : String(err);
+        const quotaHit = isQuotaError(err);
+        const msg = formatFirestoreUserError(err, 'Could not sync live catalog.');
         logFirestoreWarning(err, OperationType.LIST, 'products');
         if (disposed) return;
         onError?.(msg);
@@ -237,8 +269,10 @@ export function subscribeCloudProducts(
           currentUnsub();
           currentUnsub = null;
         }
-        if (retryAttempt < 5) {
-          const delays = [2000, 4000, 8000, 12000, 15000];
+        // Never hammer Firestore with retries when the daily free quota is exhausted
+        if (quotaHit) return;
+        if (retryAttempt < 3) {
+          const delays = [3000, 8000, 15000];
           const delay = delays[retryAttempt] ?? 15000;
           retryAttempt += 1;
           clearRetry();
@@ -250,18 +284,11 @@ export function subscribeCloudProducts(
 
   const handleOnline = () => {
     if (disposed) return;
-    retryAttempt = 0;
-    clearRetry();
+    // Only restart if the listener actually dropped — never trigger duplicate full-catalog reads
     if (!currentUnsub) {
+      retryAttempt = 0;
+      clearRetry();
       start();
-    } else {
-      void fetchCloudCatalog().then((cloudProducts) => {
-        if (!disposed && cloudProducts && cloudProducts.length > 0) {
-          for (const p of cloudProducts) seenIds.add(p.id);
-          initializedFromServer = true;
-          onUpdate(cloudProducts, []);
-        }
-      });
     }
   };
 
@@ -450,6 +477,7 @@ export async function saveCloudProduct(product: Product): Promise<boolean> {
       return true;
     } catch (err) {
       logFirestoreWarning(err, OperationType.WRITE, `products/${id}`);
+      if (isQuotaError(err)) break;
       if (attempt === 0) {
         await new Promise((r) => window.setTimeout(r, 800));
       }

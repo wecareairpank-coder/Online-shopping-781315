@@ -62,7 +62,6 @@ import {
   fetchAllReferrals,
   fetchAllResellerBlocks,
   fetchAllResellerOrders,
-  fetchCloudCatalog,
   fetchCloudCatalogDetailed,
   fetchCloudOrders,
   saveCloudOrder,
@@ -71,11 +70,10 @@ import {
   setResellerBlockedStatus,
   subscribeAllUserProfiles,
   subscribeAllWithdrawals,
-  subscribeCloudProducts,
-  subscribeCloudSettings,
   syncAllCatalogToCloud,
   updateWithdrawalStatus,
 } from '../lib/firestoreStore';
+import { loadCatalogFromIdb, saveCatalogToIdb } from '../utils/catalogIdbCache';
 import { InvoiceModal } from './InvoiceModal';
 import {
   CurrencyCode,
@@ -127,6 +125,8 @@ import {
 interface AdminPanelProps {
   country?: string;
   currency?: CurrencyCode;
+  cloudCatalog?: Product[];
+  cloudSettings?: StoreSettings;
   onCountryChange?: (countryCode: string) => void;
   onAutoDetectCountry?: () => void;
   onCurrencyChange?: (currency: CurrencyCode) => void;
@@ -314,6 +314,8 @@ async function compressImageToDataUrl(file: File, compactForMulti = false): Prom
 export function AdminPanel({
   country = 'IN',
   currency = 'INR',
+  cloudCatalog,
+  cloudSettings,
   onCountryChange,
   onAutoDetectCountry,
   onCurrencyChange,
@@ -466,67 +468,22 @@ export function AdminPanel({
     };
   }, [cloudUser]);
 
-  // Keep Admin settings form initialized with latest live cloud values (referral/review rewards, promo, etc.)
+  // Reuse live settings passed from App.tsx (zero duplicate Firestore listeners)
   useEffect(() => {
-    let appliedInitialCloud = false;
-    const unsubSettings = subscribeCloudSettings((cloudSettings) => {
-      if (appliedInitialCloud) return;
-      appliedInitialCloud = true;
-      setSettings((prev) => {
-        const base = prev || DEFAULT_STORE_SETTINGS;
-        return {
-          ...base,
-          ...cloudSettings,
-          storeName: cloudSettings.storeName || base.storeName,
-          promoCode: cloudSettings.promoCode || base.promoCode,
-          promoDiscountPercent:
-            typeof cloudSettings.promoDiscountPercent === 'number'
-              ? cloudSettings.promoDiscountPercent
-              : base.promoDiscountPercent,
-          codEnabled:
-            typeof cloudSettings.codEnabled === 'boolean'
-              ? cloudSettings.codEnabled
-              : base.codEnabled,
-          referralRewardInr:
-            typeof cloudSettings.referralRewardInr === 'number'
-              ? cloudSettings.referralRewardInr
-              : base.referralRewardInr ?? DEFAULT_STORE_SETTINGS.referralRewardInr,
-          minWithdrawalInr:
-            typeof cloudSettings.minWithdrawalInr === 'number'
-              ? cloudSettings.minWithdrawalInr
-              : base.minWithdrawalInr ?? DEFAULT_STORE_SETTINGS.minWithdrawalInr,
-          reviewMediaRewardInr:
-            typeof cloudSettings.reviewMediaRewardInr === 'number'
-              ? cloudSettings.reviewMediaRewardInr
-              : base.reviewMediaRewardInr ?? DEFAULT_STORE_SETTINGS.reviewMediaRewardInr,
-        };
-      });
-    });
-    return () => unsubSettings();
-  }, []);
+    if (!cloudSettings) return;
+    setSettings((prev) => (prev ? prev : cloudSettings));
+  }, [cloudSettings]);
 
   const hasLoadedCloudProductsRef = useRef(false);
 
-  // Keep Admin product list live-synced directly with Firebase Cloud (auto-retries on reconnect)
+  // Reuse live catalog passed from App.tsx & persist to IndexedDB (zero duplicate Firestore reads)
   useEffect(() => {
-    const unsubProducts = subscribeCloudProducts(
-      (cloudProducts) => {
-        if (cloudProducts.length === 0) return;
-        hasLoadedCloudProductsRef.current = true;
-        const cloudHydrated = hydrateProductImages(cloudProducts);
-        setProducts(cloudHydrated);
-        // Best-effort browser cache only — never wipe existing localStorage backup on quota full
-        writeLocalJson(LOCAL_CATALOG_KEY, cloudProducts);
-      },
-      (errMsg) => {
-        setNotice({
-          type: 'error',
-          text: `Cloud catalog read issue: ${errMsg}`,
-        });
-      }
-    );
-    return () => unsubProducts();
-  }, []);
+    if (Array.isArray(cloudCatalog) && cloudCatalog.length > 0) {
+      hasLoadedCloudProductsRef.current = true;
+      setProducts(hydrateProductImages(cloudCatalog));
+      void saveCatalogToIdb(cloudCatalog);
+    }
+  }, [cloudCatalog]);
 
   const checkStatus = useCallback(async () => {
     const localKeyConfigured = Boolean(import.meta.env.VITE_RAZORPAY_KEY_ID?.trim());
@@ -592,15 +549,14 @@ export function AdminPanel({
     setSettings(savedSettings);
     setOrders(Array.isArray(savedOrders) ? savedOrders : []);
 
-    // Always pull the latest catalog from Firebase Cloud so Admin Panel stays up to date
-    void fetchCloudCatalog().then((cloudProducts) => {
-      if (cloudProducts && cloudProducts.length > 0) {
-        hasLoadedCloudProductsRef.current = true;
-        const cloudHydrated = hydrateProductImages(cloudProducts);
-        setProducts(cloudHydrated);
-        writeLocalJson(LOCAL_CATALOG_KEY, cloudProducts);
-      }
-    });
+    // Hydrate from IndexedDB first (zero Firestore reads) if App hasn't already supplied live cloud products
+    if (!hasLoadedCloudProductsRef.current) {
+      void loadCatalogFromIdb().then((cached) => {
+        if (!hasLoadedCloudProductsRef.current && cached && cached.length > 0) {
+          setProducts(hydrateProductImages(cached));
+        }
+      });
+    }
   }, []);
 
   const loadOverview = useCallback(
@@ -1517,7 +1473,8 @@ export function AdminPanel({
                 targetProductId: cloudTarget.id,
                 imageUrl: cloudTarget.imageUrl,
               });
-              // Best-effort browser cache only — never wipe existing backup if storage is full
+              // Save full catalog to IndexedDB (unlimited capacity) + best-effort localStorage cache
+              void saveCatalogToIdb(nextList);
               writeLocalJson(LOCAL_CATALOG_KEY, nextList);
               setProducts(cloudHydrated);
               onCatalogUpdated(cloudHydrated, settings);
@@ -1645,6 +1602,7 @@ export function AdminPanel({
     if (!token || !settings) return;
     if (!authStatus.serverAvailable) {
       const nextList = products.filter((p) => p.id !== product.id);
+      void saveCatalogToIdb(nextList);
       writeLocalJson(LOCAL_CATALOG_KEY, nextList);
       const hydrated = hydrateProductImages(nextList);
       if (isVerifiedAdminEmail(auth.currentUser)) {
@@ -2085,14 +2043,18 @@ export function AdminPanel({
                       setCloudBusy(false);
                       setNotice({
                         type: 'error',
-                        text: `Could not read Firebase Cloud: ${cloudFetch.error}`,
+                        text: cloudFetch.error,
                       });
                       return;
                     }
                     const cloudList = cloudFetch.products ?? [];
+                    const idbCache = (await loadCatalogFromIdb()) ?? [];
                     const localCache = readLocalJson<Product[]>(LOCAL_CATALOG_KEY, []);
                     const mergedMap = new Map<string, Product>();
                     for (const p of localCache) {
+                      if (p && p.id && p.name) mergedMap.set(p.id, p);
+                    }
+                    for (const p of idbCache) {
                       if (p && p.id && p.name) mergedMap.set(p.id, p);
                     }
                     for (const p of products) {
@@ -2107,6 +2069,7 @@ export function AdminPanel({
                       hasLoadedCloudProductsRef.current = cloudList.length > 0;
                       setProducts(hydratedMerged);
                       onCatalogUpdated(hydratedMerged, settings);
+                      void saveCatalogToIdb(merged);
                     }
                     const res = await syncAllCatalogToCloud(merged, settings);
                     setCloudBusy(false);
