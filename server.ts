@@ -19,9 +19,19 @@ import type {
   OrderRecord,
   Product,
   ProductCategory,
+  ProductReview,
+  ProductStats,
   RazorpayMethod,
+  ReferralRecord,
+  ResellerBlockRecord,
+  ResellerOrderRecord,
   ReturnRequestStatus,
+  SavedAddressRecord,
+  StoreNotification,
   StoreSettings,
+  UserProfileRecord,
+  WalletRecord,
+  WithdrawalRequest,
 } from './src/types.ts';
 import {
   sanitizeVariantImageIndex,
@@ -42,20 +52,68 @@ const UPLOADS_DIR = path.resolve(__dirname, 'uploads');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
+interface ServerShortLinkRecord {
+  code: string;
+  ownerId: string;
+  productId: string;
+  resellerId?: string;
+  marginInr?: number;
+  resellerName?: string;
+  createdAt: string;
+}
+
 interface PersistedStore {
   adminHash: string | null;
   products: Product[];
   settings: StoreSettings;
   orders: OrderRecord[];
+  productStats: Record<string, ProductStats>;
+  reviews: Record<string, ProductReview[]>;
+  reviewRewards: Record<string, { claimedAt: string; userId: string }>;
+  wishlists: Record<string, string[]>;
+  addresses: Record<string, SavedAddressRecord[]>;
+  notifications: StoreNotification[];
+  wallets: Record<string, WalletRecord>;
+  referrals: ReferralRecord[];
+  withdrawals: WithdrawalRequest[];
+  resellerOrders: ResellerOrderRecord[];
+  userProfiles: Record<string, UserProfileRecord>;
+  resellerBlocks: Record<string, ResellerBlockRecord>;
+  bankAccountLocks: Record<string, { ownerId: string; lockedAt: string }>;
+  shortLinks: Record<string, ServerShortLinkRecord>;
+}
+
+function emptyStoreDefaults(): PersistedStore {
+  return {
+    adminHash: null,
+    products: SEED_PRODUCTS,
+    settings: DEFAULT_STORE_SETTINGS,
+    orders: [],
+    productStats: {},
+    reviews: {},
+    reviewRewards: {},
+    wishlists: {},
+    addresses: {},
+    notifications: [],
+    wallets: {},
+    referrals: [],
+    withdrawals: [],
+    resellerOrders: [],
+    userProfiles: {},
+    resellerBlocks: {},
+    bankAccountLocks: {},
+    shortLinks: {},
+  };
 }
 
 function loadStore(): PersistedStore {
+  const defaults = emptyStoreDefaults();
   try {
     if (fs.existsSync(STORE_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(STORE_FILE, 'utf8')) as Partial<PersistedStore>;
       return {
         adminHash: typeof parsed.adminHash === 'string' ? parsed.adminHash : null,
-        products: Array.isArray(parsed.products) ? parsed.products : SEED_PRODUCTS,
+        products: Array.isArray(parsed.products) ? parsed.products : defaults.products,
         settings: {
           ...DEFAULT_STORE_SETTINGS,
           ...(parsed.settings ?? {}),
@@ -65,17 +123,34 @@ function loadStore(): PersistedStore {
               : DEFAULT_STORE_SETTINGS.codEnabled,
         },
         orders: Array.isArray(parsed.orders) ? parsed.orders : [],
+        productStats:
+          parsed.productStats && typeof parsed.productStats === 'object' ? parsed.productStats : {},
+        reviews: parsed.reviews && typeof parsed.reviews === 'object' ? parsed.reviews : {},
+        reviewRewards:
+          parsed.reviewRewards && typeof parsed.reviewRewards === 'object' ? parsed.reviewRewards : {},
+        wishlists: parsed.wishlists && typeof parsed.wishlists === 'object' ? parsed.wishlists : {},
+        addresses: parsed.addresses && typeof parsed.addresses === 'object' ? parsed.addresses : {},
+        notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+        wallets: parsed.wallets && typeof parsed.wallets === 'object' ? parsed.wallets : {},
+        referrals: Array.isArray(parsed.referrals) ? parsed.referrals : [],
+        withdrawals: Array.isArray(parsed.withdrawals) ? parsed.withdrawals : [],
+        resellerOrders: Array.isArray(parsed.resellerOrders) ? parsed.resellerOrders : [],
+        userProfiles:
+          parsed.userProfiles && typeof parsed.userProfiles === 'object' ? parsed.userProfiles : {},
+        resellerBlocks:
+          parsed.resellerBlocks && typeof parsed.resellerBlocks === 'object' ? parsed.resellerBlocks : {},
+        bankAccountLocks:
+          parsed.bankAccountLocks && typeof parsed.bankAccountLocks === 'object'
+            ? parsed.bankAccountLocks
+            : {},
+        shortLinks:
+          parsed.shortLinks && typeof parsed.shortLinks === 'object' ? parsed.shortLinks : {},
       };
     }
   } catch (err) {
     console.error('Failed to read store.json, initializing defaults:', err);
   }
-  return {
-    adminHash: null,
-    products: SEED_PRODUCTS,
-    settings: DEFAULT_STORE_SETTINGS,
-    orders: [],
-  };
+  return defaults;
 }
 
 let store: PersistedStore = loadStore();
@@ -968,7 +1043,7 @@ app.post('/api/admin/upload', requireAdmin, (req: Request, res: Response) => {
 // Protected Product CRUD
 app.post('/api/admin/products', requireAdmin, (req: Request, res: Response) => {
   try {
-    const product = validateProductPayload(req.body);
+    const product = normalizeProductImagesOnDisk(validateProductPayload(req.body));
     store.products.unshift(product);
     saveStore();
     res.status(201).json({ product, products: store.products });
@@ -986,7 +1061,7 @@ app.put('/api/admin/products/:id', requireAdmin, (req: Request, res: Response) =
   }
   try {
     const existing = store.products[idx];
-    const updated = validateProductPayload(req.body, id);
+    const updated = normalizeProductImagesOnDisk(validateProductPayload(req.body, id));
     if (existing.variantPrices && !req.body?.variantPrices) {
       updated.variantPrices = existing.variantPrices;
     }
@@ -1104,6 +1179,115 @@ const VALID_RETURN_STATUS = new Set<ReturnRequestStatus>([
   'Refunded',
 ]);
 
+function persistDataImageToDisk(dataUrl: string): string {
+  const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl.trim());
+  if (!match) return dataUrl;
+  const declaredType = match[1];
+  const buffer = Buffer.from(match[2], 'base64');
+  if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) return dataUrl;
+  const ext = detectImageExtension(buffer, declaredType);
+  if (!ext) return dataUrl;
+  const filename = `${crypto.randomUUID()}.${ext}`;
+  const targetPath = path.resolve(UPLOADS_DIR, filename);
+  if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) return dataUrl;
+  fs.writeFileSync(targetPath, buffer);
+  return `./api/uploads/${filename}`;
+}
+
+function normalizeProductImagesOnDisk(product: Product): Product {
+  const rawList = Array.isArray(product.images) ? product.images : [];
+  const nextImages = rawList.map((img) =>
+    typeof img === 'string' && img.startsWith('data:image/') ? persistDataImageToDisk(img) : img
+  );
+  let nextMain = product.imageUrl;
+  if (typeof nextMain === 'string' && nextMain.startsWith('data:image/')) {
+    nextMain = nextImages[0] && !nextImages[0].startsWith('data:image/')
+      ? nextImages[0]
+      : persistDataImageToDisk(nextMain);
+  } else if (!nextMain && nextImages.length > 0) {
+    nextMain = nextImages[0];
+  }
+  return {
+    ...product,
+    imageUrl: nextMain,
+    images: nextImages.length > 0 ? nextImages : nextMain ? [nextMain] : undefined,
+  };
+}
+
+function sanitizeSimpleId(raw: string, maxLen = 128): string {
+  return raw
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .slice(0, maxLen);
+}
+
+function getOrCreateWallet(uid: string, email = '', displayName = ''): WalletRecord {
+  const cleanUid = sanitizeSimpleId(uid);
+  const existing = store.wallets[cleanUid];
+  if (existing) {
+    if (email && !existing.email) existing.email = email.slice(0, 160);
+    if (displayName && !existing.displayName) existing.displayName = displayName.slice(0, 100);
+    return existing;
+  }
+  const created: WalletRecord = {
+    userId: cleanUid,
+    email: email.slice(0, 160),
+    displayName: displayName.slice(0, 100),
+    balanceInr: 0,
+    totalEarnedInr: 0,
+    totalWithdrawnInr: 0,
+    updatedAt: new Date().toISOString(),
+  };
+  store.wallets[cleanUid] = created;
+  return created;
+}
+
+function recomputeProductStats(productId: string): ProductStats {
+  const list = store.reviews[productId] || [];
+  const prev = store.productStats[productId] || { likeCount: 0, reviewCount: 0, avgRating: 0 };
+  const reviewCount = list.length;
+  const avgRating =
+    reviewCount > 0
+      ? Number((list.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / reviewCount).toFixed(1))
+      : 0;
+  const next: ProductStats = {
+    likeCount: Math.max(0, Number(prev.likeCount) || 0),
+    reviewCount,
+    avgRating,
+  };
+  store.productStats[productId] = next;
+  return next;
+}
+
+const RESELLER_HOLD_MS = 7 * 24 * 60 * 60 * 1000;
+
+function applyOrderStatusSideEffects(order: OrderRecord, status: OrderFulfillmentStatus, nowIso: string): void {
+  if (status === 'Delivered') {
+    for (const ref of store.referrals) {
+      if (ref.orderNumber === order.orderNumber && ref.status !== 'Completed') {
+        ref.orderDeliveredAt = ref.orderDeliveredAt || order.deliveredAt || nowIso;
+        ref.updatedAt = nowIso;
+      }
+    }
+    const eligibleAt = new Date(new Date(order.deliveredAt || nowIso).getTime() + RESELLER_HOLD_MS).toISOString();
+    for (const rec of store.resellerOrders) {
+      if (rec.orderNumber === order.orderNumber && rec.status !== 'Credited' && rec.status !== 'Cancelled') {
+        rec.orderDeliveredAt = rec.orderDeliveredAt || order.deliveredAt || nowIso;
+        rec.eligibleAt = rec.eligibleAt || eligibleAt;
+        rec.status = 'Processing';
+        rec.updatedAt = nowIso;
+      }
+    }
+  } else if (status === 'Cancelled') {
+    for (const rec of store.resellerOrders) {
+      if (rec.orderNumber === order.orderNumber && rec.status !== 'Credited') {
+        rec.status = 'Cancelled';
+        rec.updatedAt = nowIso;
+      }
+    }
+  }
+}
+
 app.put('/api/admin/orders/:orderNumber/status', requireAdmin, (req: Request, res: Response) => {
   const orderNumber = String(req.params.orderNumber || '');
   const status = String(req.body?.status || '') as OrderFulfillmentStatus;
@@ -1116,12 +1300,13 @@ app.put('/api/admin/orders/:orderNumber/status', requireAdmin, (req: Request, re
     res.status(404).json({ error: 'Order not found.' });
     return;
   }
+  const nowIso = new Date().toISOString();
   order.fulfillmentStatus = status;
   if (status === 'Delivered' && !order.deliveredAt) {
-    order.deliveredAt = new Date().toISOString();
+    order.deliveredAt = nowIso;
   }
   if (status === 'Cancelled' && !order.cancelledAt) {
-    order.cancelledAt = new Date().toISOString();
+    order.cancelledAt = nowIso;
   }
   if (typeof req.body?.courierName === 'string') {
     order.courierName = req.body.courierName.trim().slice(0, 80) || undefined;
@@ -1141,7 +1326,8 @@ app.put('/api/admin/orders/:orderNumber/status', requireAdmin, (req: Request, re
       order.returnRequest.adminNote = req.body.returnAdminNote.trim().slice(0, 200) || undefined;
     }
   }
-  order.updatedAt = new Date().toISOString();
+  order.updatedAt = nowIso;
+  applyOrderStatusSideEffects(order, status, nowIso);
   saveStore();
   res.json({ order, orders: store.orders });
 });
@@ -1161,6 +1347,835 @@ app.post('/api/admin/orders/:orderNumber/email-log', requireAdmin, (req: Request
   order.updatedAt = sentAt;
   saveStore();
   res.json({ ok: true, sentAt, order, orders: store.orders });
+});
+
+/* ==================== STOREFRONT DATA APIS (NO FIREBASE DB NEEDED) ==================== */
+
+// Single product lookup (for direct ?p=<id> links)
+app.get('/api/products/:id', (req: Request, res: Response) => {
+  const rawId = String(req.params.id || '').trim();
+  const lower = rawId.toLowerCase();
+  const found =
+    store.products.find((p) => p.id === rawId) ||
+    store.products.find((p) => p.id.toLowerCase() === lower);
+  if (!found) {
+    res.status(404).json({ error: 'Product not found.' });
+    return;
+  }
+  res.json({ product: found });
+});
+
+// Stats & likes
+app.get('/api/stats', (_req: Request, res: Response) => {
+  res.json({ stats: store.productStats });
+});
+
+app.post('/api/stats/:productId/like', (req: Request, res: Response) => {
+  const pid = sanitizeSimpleId(String(req.params.productId || ''));
+  if (!pid) {
+    res.status(400).json({ error: 'Invalid product ID.' });
+    return;
+  }
+  const nextLiked = Boolean(req.body?.nextLiked);
+  const existing = store.productStats[pid] || { likeCount: 0, reviewCount: 0, avgRating: 0 };
+  const nextCount = Math.max(0, (Number(existing.likeCount) || 0) + (nextLiked ? 1 : -1));
+  store.productStats[pid] = {
+    ...existing,
+    likeCount: nextCount,
+  };
+  saveStore();
+  res.json({ ok: true, stats: store.productStats[pid] });
+});
+
+// Reviews
+app.get('/api/products/:id/reviews', (req: Request, res: Response) => {
+  const pid = sanitizeSimpleId(String(req.params.id || ''));
+  const list = (store.reviews[pid] || []).slice().sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  res.json({ reviews: list });
+});
+
+app.get('/api/products/:id/review-reward', (req: Request, res: Response) => {
+  const pid = sanitizeSimpleId(String(req.params.id || ''));
+  const uid = sanitizeSimpleId(String(req.query.userId || ''));
+  if (!pid || !uid) {
+    res.json({ claimed: false });
+    return;
+  }
+  const claimId = `${uid}_${pid}`;
+  res.json({ claimed: Boolean(store.reviewRewards[claimId]) });
+});
+
+app.post('/api/reviews/mine', (req: Request, res: Response) => {
+  const uid = sanitizeSimpleId(String(req.body?.userId || ''));
+  if (!uid) {
+    res.json({ reviews: [] });
+    return;
+  }
+  const list: ProductReview[] = [];
+  for (const reviewsForProduct of Object.values(store.reviews)) {
+    for (const r of reviewsForProduct) {
+      if (r.userId === uid) list.push(r);
+    }
+  }
+  list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  res.json({ reviews: list });
+});
+
+app.post('/api/products/:id/reviews', (req: Request, res: Response) => {
+  const pid = sanitizeSimpleId(String(req.params.id || ''));
+  if (!pid) {
+    res.status(400).json({ error: 'Invalid product ID.' });
+    return;
+  }
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const rating = Math.min(5, Math.max(1, Math.round(Number(body.rating) || 0)));
+  const comment = typeof body.comment === 'string' ? body.comment.trim().slice(0, 1000) : '';
+  const authorName = typeof body.authorName === 'string' ? body.authorName.trim().slice(0, 80) : 'Customer';
+  const userId = typeof body.userId === 'string' && body.userId.trim() ? sanitizeSimpleId(body.userId) : undefined;
+  const userEmail = typeof body.userEmail === 'string' ? body.userEmail.trim().slice(0, 160) : '';
+
+  if (comment.length < 2) {
+    res.status(400).json({ error: 'Please write a short review comment.' });
+    return;
+  }
+
+  const rawMediaList = Array.isArray(body.mediaUrls) ? body.mediaUrls : [];
+  const cleanMediaUrls: string[] = [];
+  for (const entry of rawMediaList.slice(0, 5)) {
+    if (typeof entry !== 'string') continue;
+    const t = entry.trim();
+    if (t.startsWith('data:image/')) {
+      cleanMediaUrls.push(persistDataImageToDisk(t));
+    } else if (t.startsWith('data:video/') && t.length <= 750_000) {
+      cleanMediaUrls.push(t);
+    } else if (isSafeImageUrl(t)) {
+      cleanMediaUrls.push(t);
+    }
+  }
+  let mediaUrl = typeof body.mediaUrl === 'string' ? body.mediaUrl.trim() : undefined;
+  if (mediaUrl && mediaUrl.startsWith('data:image/')) {
+    mediaUrl = persistDataImageToDisk(mediaUrl);
+  } else if (mediaUrl && !mediaUrl.startsWith('data:video/') && !isSafeImageUrl(mediaUrl)) {
+    mediaUrl = undefined;
+  }
+  if (!mediaUrl && cleanMediaUrls.length > 0) {
+    mediaUrl = cleanMediaUrls[0];
+  }
+
+  const mediaType =
+    body.mediaType === 'video' || (mediaUrl && mediaUrl.startsWith('data:video/'))
+      ? 'video'
+      : mediaUrl
+        ? 'image'
+        : undefined;
+
+  const rewardAmount = Math.max(0, Math.round(Number(store.settings.reviewMediaRewardInr ?? 10)));
+  let rewardCredited = false;
+  let rewardAmountInr: number | undefined;
+  const nowIso = new Date().toISOString();
+
+  if (userId && mediaUrl && rewardAmount > 0) {
+    const claimId = `${userId}_${pid}`;
+    if (!store.reviewRewards[claimId]) {
+      store.reviewRewards[claimId] = { claimedAt: nowIso, userId };
+      const wallet = getOrCreateWallet(userId, userEmail, authorName);
+      wallet.balanceInr += rewardAmount;
+      wallet.totalEarnedInr += rewardAmount;
+      wallet.lastRewardClaimId = claimId;
+      wallet.updatedAt = nowIso;
+      rewardCredited = true;
+      rewardAmountInr = rewardAmount;
+    }
+  }
+
+  const review: ProductReview = {
+    id: `rev_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
+    productId: pid,
+    authorName: authorName || 'Customer',
+    rating,
+    comment,
+    userId,
+    mediaUrl,
+    mediaUrls: cleanMediaUrls.length > 0 ? cleanMediaUrls : undefined,
+    mediaType,
+    videoDurationSec:
+      typeof body.videoDurationSec === 'number' && Number.isFinite(body.videoDurationSec)
+        ? Math.max(0, Math.min(300, body.videoDurationSec))
+        : undefined,
+    rewardCredited: rewardCredited || undefined,
+    rewardAmountInr,
+    createdAt: nowIso,
+  };
+
+  if (!store.reviews[pid]) store.reviews[pid] = [];
+  store.reviews[pid].unshift(review);
+  const stats = recomputeProductStats(pid);
+  saveStore();
+  res.status(201).json({ review, stats, rewardCredited, rewardAmountInr: rewardAmountInr ?? 0 });
+});
+
+app.delete('/api/products/:id/reviews/:reviewId', (req: Request, res: Response) => {
+  const pid = sanitizeSimpleId(String(req.params.id || ''));
+  const rid = sanitizeSimpleId(String(req.params.reviewId || ''));
+  const list = store.reviews[pid] || [];
+  const target = list.find((r) => r.id === rid);
+  if (!target) {
+    res.status(404).json({ error: 'Review not found.' });
+    return;
+  }
+  const authHeader = req.headers.authorization;
+  let isAuthedAdmin = false;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const t = authHeader.slice(7).trim();
+    const exp = adminSessions.get(t);
+    isAuthedAdmin = Boolean(exp && Date.now() <= exp);
+  }
+  const reqUserId = sanitizeSimpleId(String(req.body?.userId || req.query.userId || ''));
+  if (!isAuthedAdmin && (!target.userId || target.userId !== reqUserId)) {
+    res.status(403).json({ error: 'You can only delete your own review.' });
+    return;
+  }
+  store.reviews[pid] = list.filter((r) => r.id !== rid);
+  const stats = recomputeProductStats(pid);
+  saveStore();
+  res.json({ ok: true, stats });
+});
+
+// Public notifications
+app.get('/api/notifications', (_req: Request, res: Response) => {
+  res.json({ notifications: store.notifications.slice(0, 20) });
+});
+
+// User wishlist
+app.get('/api/users/:uid/wishlist', (req: Request, res: Response) => {
+  const uid = sanitizeSimpleId(String(req.params.uid || ''));
+  res.json({ wishlist: store.wishlists[uid] || [] });
+});
+
+app.post('/api/users/:uid/wishlist', (req: Request, res: Response) => {
+  const uid = sanitizeSimpleId(String(req.params.uid || ''));
+  const productId = sanitizeSimpleId(String(req.body?.productId || ''));
+  const saved = Boolean(req.body?.saved);
+  if (!uid || !productId) {
+    res.status(400).json({ error: 'Invalid wishlist request.' });
+    return;
+  }
+  const current = new Set(store.wishlists[uid] || []);
+  if (saved) current.add(productId);
+  else current.delete(productId);
+  store.wishlists[uid] = Array.from(current).slice(0, 200);
+  saveStore();
+  res.json({ ok: true, wishlist: store.wishlists[uid] });
+});
+
+// User saved delivery addresses
+app.get('/api/users/:uid/addresses', (req: Request, res: Response) => {
+  const uid = sanitizeSimpleId(String(req.params.uid || ''));
+  const list = (store.addresses[uid] || [])
+    .slice()
+    .sort((a, b) => (b.lastUsedAt || b.updatedAt || '').localeCompare(a.lastUsedAt || a.updatedAt || ''));
+  res.json({ addresses: list });
+});
+
+app.post('/api/users/:uid/addresses', (req: Request, res: Response) => {
+  const uid = sanitizeSimpleId(String(req.params.uid || ''));
+  const body = (req.body ?? {}) as Partial<SavedAddressRecord>;
+  if (!uid || !body.id || !body.address || !body.city || !body.pincode) {
+    res.status(400).json({ error: 'Incomplete address.' });
+    return;
+  }
+  const id = sanitizeSimpleId(body.id);
+  const nowIso = new Date().toISOString();
+  const list = store.addresses[uid] || [];
+  const existing = list.find((a) => a.id === id);
+  const payload: SavedAddressRecord = {
+    id,
+    userId: uid,
+    fullName: String(body.fullName || '').trim().slice(0, 120),
+    email: body.email ? String(body.email).trim().slice(0, 160) : '',
+    phone: String(body.phone || '').replace(/[^\d+]/g, '').slice(0, 32),
+    country: String(body.country || 'IN').trim().toUpperCase().slice(0, 12),
+    address: String(body.address || '').trim().slice(0, 400),
+    landmark: body.landmark ? String(body.landmark).trim().slice(0, 200) : undefined,
+    city: String(body.city || '').trim().slice(0, 100),
+    state: String(body.state || '').trim().slice(0, 100),
+    pincode: String(body.pincode || '').trim().slice(0, 20),
+    createdAt: existing?.createdAt || nowIso,
+    updatedAt: nowIso,
+    lastUsedAt: nowIso,
+  };
+  store.addresses[uid] = [payload, ...list.filter((a) => a.id !== id)].slice(0, 20);
+  saveStore();
+  res.json({ address: payload });
+});
+
+app.delete('/api/users/:uid/addresses/:id', (req: Request, res: Response) => {
+  const uid = sanitizeSimpleId(String(req.params.uid || ''));
+  const aid = sanitizeSimpleId(String(req.params.id || ''));
+  store.addresses[uid] = (store.addresses[uid] || []).filter((a) => a.id !== aid);
+  saveStore();
+  res.json({ ok: true });
+});
+
+// User orders
+app.get('/api/users/:uid/orders', (req: Request, res: Response) => {
+  const uid = sanitizeSimpleId(String(req.params.uid || ''));
+  const email = String(req.query.email || '').trim().toLowerCase();
+  const list = store.orders.filter(
+    (o) =>
+      (uid && o.userId === uid) ||
+      (email && (o.customer?.email || '').trim().toLowerCase() === email)
+  );
+  res.json({ orders: list });
+});
+
+// User wallet
+app.get('/api/users/:uid/wallet', (req: Request, res: Response) => {
+  const uid = sanitizeSimpleId(String(req.params.uid || ''));
+  if (!uid) {
+    res.status(400).json({ error: 'Invalid user ID.' });
+    return;
+  }
+  const email = String(req.query.email || '').trim();
+  const name = String(req.query.name || '').trim();
+  const wallet = getOrCreateWallet(uid, email, name);
+  saveStore();
+  res.json({ wallet });
+});
+
+app.post('/api/users/:uid/wallet/deduct', (req: Request, res: Response) => {
+  const uid = sanitizeSimpleId(String(req.params.uid || ''));
+  const amount = Math.round(Number(req.body?.amountInr) || 0);
+  if (!uid || amount <= 0) {
+    res.status(400).json({ error: 'Invalid deduction amount.' });
+    return;
+  }
+  const wallet = getOrCreateWallet(uid);
+  const actualDeduct = Math.min(wallet.balanceInr, amount);
+  wallet.balanceInr = Math.max(0, wallet.balanceInr - actualDeduct);
+  wallet.updatedAt = new Date().toISOString();
+  saveStore();
+  res.json({ wallet, deducted: actualDeduct });
+});
+
+// User profiles & bank details
+app.get('/api/users/:uid/profile', (req: Request, res: Response) => {
+  const uid = sanitizeSimpleId(String(req.params.uid || ''));
+  res.json({ profile: store.userProfiles[uid] || null });
+});
+
+app.put('/api/users/:uid/profile', (req: Request, res: Response) => {
+  const uid = sanitizeSimpleId(String(req.params.uid || ''));
+  if (!uid) {
+    res.status(400).json({ error: 'Invalid user ID.' });
+    return;
+  }
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const nowIso = new Date().toISOString();
+  const prev = store.userProfiles[uid];
+  const profile: UserProfileRecord = {
+    userId: uid,
+    displayName: typeof body.displayName === 'string' && body.displayName.trim()
+      ? body.displayName.trim().slice(0, 100)
+      : prev?.displayName || 'Customer',
+    email: typeof body.email === 'string' && body.email.trim()
+      ? body.email.trim().slice(0, 160)
+      : prev?.email || '',
+    photoURL: typeof body.photoURL === 'string' && body.photoURL.startsWith('https://')
+      ? body.photoURL.slice(0, 500)
+      : prev?.photoURL,
+    country: typeof body.country === 'string' && body.country.trim()
+      ? body.country.trim().toUpperCase().slice(0, 12)
+      : prev?.country,
+    joinedAt: prev?.joinedAt || nowIso,
+    lastSeenAt: nowIso,
+    payoutCountry: prev?.payoutCountry,
+    payoutMethod: prev?.payoutMethod,
+    savedUpiId: prev?.savedUpiId,
+    savedBankDetails: prev?.savedBankDetails,
+    resellerBlocked: Boolean(store.resellerBlocks[uid]?.blocked),
+    resellerBlockedAt: store.resellerBlocks[uid]?.updatedAt,
+    resellerBlockReason: store.resellerBlocks[uid]?.reason,
+    updatedAt: nowIso,
+  };
+  store.userProfiles[uid] = profile;
+  saveStore();
+  res.json({ profile });
+});
+
+app.post('/api/users/:uid/bank-claim', (req: Request, res: Response) => {
+  const uid = sanitizeSimpleId(String(req.params.uid || ''));
+  const lockIds = Array.isArray(req.body?.lockIds) ? req.body.lockIds : [];
+  const nowIso = new Date().toISOString();
+  for (const rawId of lockIds) {
+    const lockId = sanitizeSimpleId(String(rawId || ''));
+    if (!lockId) continue;
+    const existing = store.bankAccountLocks[lockId];
+    if (existing && existing.ownerId !== uid) {
+      res.status(409).json({
+        ok: false,
+        error: 'This bank account or UPI ID is already linked to another account.',
+      });
+      return;
+    }
+  }
+  for (const rawId of lockIds) {
+    const lockId = sanitizeSimpleId(String(rawId || ''));
+    if (!lockId) continue;
+    store.bankAccountLocks[lockId] = { ownerId: uid, lockedAt: nowIso };
+  }
+  saveStore();
+  res.json({ ok: true });
+});
+
+app.put('/api/users/:uid/profile/bank', (req: Request, res: Response) => {
+  const uid = sanitizeSimpleId(String(req.params.uid || ''));
+  if (!uid) {
+    res.status(400).json({ error: 'Invalid user ID.' });
+    return;
+  }
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const nowIso = new Date().toISOString();
+  const prev = store.userProfiles[uid] || {
+    userId: uid,
+    displayName: 'Customer',
+    email: '',
+    joinedAt: nowIso,
+    lastSeenAt: nowIso,
+    updatedAt: nowIso,
+  };
+  const next: UserProfileRecord = {
+    ...prev,
+    payoutCountry: typeof body.payoutCountry === 'string' ? body.payoutCountry.slice(0, 12) : prev.payoutCountry,
+    payoutMethod: body.payoutMethod === 'UPI' || body.payoutMethod === 'Bank' ? body.payoutMethod : prev.payoutMethod,
+    savedUpiId: typeof body.savedUpiId === 'string' ? body.savedUpiId.trim().slice(0, 120) : prev.savedUpiId,
+    savedBankDetails:
+      body.savedBankDetails && typeof body.savedBankDetails === 'object'
+        ? (body.savedBankDetails as UserProfileRecord['savedBankDetails'])
+        : prev.savedBankDetails,
+    updatedAt: nowIso,
+  };
+  store.userProfiles[uid] = next;
+  saveStore();
+  res.json({ ok: true, profile: next });
+});
+
+// Referrals
+app.get('/api/users/:uid/referrals', (req: Request, res: Response) => {
+  const uid = sanitizeSimpleId(String(req.params.uid || ''));
+  const list = store.referrals
+    .filter((r) => r.referrerId === uid)
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  res.json({ referrals: list });
+});
+
+app.post('/api/referrals/pending', (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const referrerId = sanitizeSimpleId(String(body.referrerId || ''));
+  const referredUserId = sanitizeSimpleId(String(body.referredUserId || ''));
+  if (!referrerId || !referredUserId || referrerId === referredUserId) {
+    res.json({ ok: false });
+    return;
+  }
+  const existing = store.referrals.find((r) => r.referredUserId === referredUserId);
+  if (existing) {
+    res.json({ ok: false, referral: existing });
+    return;
+  }
+  const referrerProfile = store.userProfiles[referrerId];
+  const nowIso = new Date().toISOString();
+  const record: ReferralRecord = {
+    id: referredUserId,
+    referrerId,
+    referrerName: String(body.referrerName || referrerProfile?.displayName || 'Friend').slice(0, 80),
+    referrerEmail: String(body.referrerEmail || referrerProfile?.email || '').slice(0, 160),
+    referredUserId,
+    referredName: String(body.referredName || 'Customer').slice(0, 80),
+    referredEmail: String(body.referredEmail || '').slice(0, 160),
+    status: 'Pending',
+    rewardAmountInr: Math.max(0, Math.round(Number(body.rewardAmountInr ?? store.settings.referralRewardInr ?? 50))),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  store.referrals.unshift(record);
+  saveStore();
+  res.json({ ok: true, referral: record });
+});
+
+app.post('/api/referrals/processing', (req: Request, res: Response) => {
+  const referredUserId = sanitizeSimpleId(String(req.body?.referredUserId || ''));
+  const orderNumber = sanitizeSimpleId(String(req.body?.orderNumber || ''), 60);
+  const existing = store.referrals.find((r) => r.referredUserId === referredUserId);
+  if (!existing || existing.status !== 'Pending') {
+    res.json({ ok: false });
+    return;
+  }
+  existing.status = 'Processing';
+  existing.orderNumber = orderNumber;
+  existing.updatedAt = new Date().toISOString();
+  saveStore();
+  res.json({ ok: true });
+});
+
+// Withdrawals
+app.get('/api/users/:uid/withdrawals', (req: Request, res: Response) => {
+  const uid = sanitizeSimpleId(String(req.params.uid || ''));
+  const list = store.withdrawals
+    .filter((w) => w.userId === uid)
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  res.json({ withdrawals: list });
+});
+
+app.post('/api/withdrawals', (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const userId = sanitizeSimpleId(String(body.userId || ''));
+  const amountInr = Math.round(Number(body.amountInr) || 0);
+  const minW = Math.max(10, Math.round(Number(store.settings.minWithdrawalInr ?? 50)));
+  if (!userId || amountInr < minW) {
+    res.status(400).json({ error: `Minimum withdrawal is ₹${minW}.` });
+    return;
+  }
+  const wallet = getOrCreateWallet(userId, String(body.userEmail || ''), String(body.userName || ''));
+  if (wallet.balanceInr < amountInr) {
+    res.status(400).json({ error: 'Insufficient wallet balance.' });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  wallet.balanceInr -= amountInr;
+  wallet.totalWithdrawnInr += amountInr;
+  wallet.updatedAt = nowIso;
+
+  const wr: WithdrawalRequest = {
+    id: `wd_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
+    userId,
+    userName: String(body.userName || 'Customer').slice(0, 100),
+    userEmail: String(body.userEmail || '').slice(0, 160),
+    amountInr,
+    payoutMethod: body.payoutMethod === 'Bank' ? 'Bank' : 'UPI',
+    payoutDetails: String(body.payoutDetails || '').slice(0, 300),
+    country: typeof body.country === 'string' ? body.country.slice(0, 12) : 'IN',
+    bankDetails:
+      body.bankDetails && typeof body.bankDetails === 'object'
+        ? (body.bankDetails as WithdrawalRequest['bankDetails'])
+        : undefined,
+    status: 'Pending',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  store.withdrawals.unshift(wr);
+  saveStore();
+  res.status(201).json({ ok: true, request: wr, wallet });
+});
+
+// Reseller orders & COD blocks
+app.get('/api/users/:uid/reseller-orders', (req: Request, res: Response) => {
+  const uid = sanitizeSimpleId(String(req.params.uid || ''));
+  const list = store.resellerOrders
+    .filter((r) => r.resellerId === uid)
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  res.json({ resellerOrders: list });
+});
+
+app.post('/api/reseller-orders', (req: Request, res: Response) => {
+  const records = Array.isArray(req.body?.records) ? req.body.records : [];
+  const nowIso = new Date().toISOString();
+  for (const raw of records.slice(0, 50)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r = raw as Partial<ResellerOrderRecord>;
+    if (!r.resellerId || !r.orderNumber || !r.productId || !r.totalMarginInr) continue;
+    const id = sanitizeSimpleId(r.id || `rs_${r.orderNumber}_${r.productId}_${crypto.randomBytes(2).toString('hex')}`);
+    if (store.resellerOrders.some((x) => x.id === id)) continue;
+    store.resellerOrders.unshift({
+      id,
+      resellerId: sanitizeSimpleId(r.resellerId),
+      resellerName: r.resellerName ? String(r.resellerName).slice(0, 80) : undefined,
+      resellerEmail: r.resellerEmail ? String(r.resellerEmail).slice(0, 160) : undefined,
+      buyerId: sanitizeSimpleId(String(r.buyerId || '')),
+      buyerName: r.buyerName ? String(r.buyerName).slice(0, 80) : undefined,
+      orderNumber: sanitizeSimpleId(r.orderNumber, 60),
+      productId: sanitizeSimpleId(r.productId),
+      productName: String(r.productName || 'Product').slice(0, 160),
+      variant: r.variant ? String(r.variant).slice(0, 80) : undefined,
+      quantity: Math.max(1, Math.round(Number(r.quantity) || 1)),
+      baseUnitPriceInr: Math.max(0, Math.round(Number(r.baseUnitPriceInr) || 0)),
+      marginPerUnitInr: Math.max(0, Math.round(Number(r.marginPerUnitInr) || 0)),
+      totalMarginInr: Math.max(0, Math.min(250000, Math.round(Number(r.totalMarginInr) || 0))),
+      status: 'Pending',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+  }
+  saveStore();
+  res.json({ ok: true });
+});
+
+app.get('/api/reseller-blocks/:resellerId', (req: Request, res: Response) => {
+  const rid = sanitizeSimpleId(String(req.params.resellerId || ''));
+  res.json({ blocked: Boolean(store.resellerBlocks[rid]?.blocked) });
+});
+
+// Short links (reseller & legacy)
+app.post('/api/short-links', (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const productId = sanitizeSimpleId(String(body.productId || ''));
+  if (!productId) {
+    res.status(400).json({ error: 'Product ID required.' });
+    return;
+  }
+  const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  let code = '';
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const bytes = crypto.randomBytes(6);
+    code = Array.from(bytes)
+      .map((b) => chars[b % chars.length])
+      .join('');
+    if (!store.shortLinks[code]) break;
+  }
+  const resellerId =
+    typeof body.resellerId === 'string' && body.resellerId.trim()
+      ? sanitizeSimpleId(body.resellerId)
+      : undefined;
+  const marginInr =
+    resellerId && Number.isFinite(Number(body.marginInr)) && Number(body.marginInr) >= 1
+      ? Math.min(50000, Math.round(Number(body.marginInr)))
+      : undefined;
+  store.shortLinks[code] = {
+    code,
+    ownerId: typeof body.ownerId === 'string' ? sanitizeSimpleId(body.ownerId) : 'store',
+    productId,
+    resellerId,
+    marginInr,
+    resellerName:
+      resellerId && typeof body.resellerName === 'string' && body.resellerName.trim()
+        ? body.resellerName.trim().slice(0, 80)
+        : undefined,
+    createdAt: new Date().toISOString(),
+  };
+  saveStore();
+  res.status(201).json({ code });
+});
+
+app.get('/api/short-links/:code', (req: Request, res: Response) => {
+  const code = String(req.params.code || '').trim();
+  if (!/^[a-zA-Z0-9]{4,16}$/.test(code)) {
+    res.status(400).json({ error: 'Invalid short code.' });
+    return;
+  }
+  const rec = store.shortLinks[code];
+  if (!rec) {
+    res.status(404).json({ error: 'Short link not found.' });
+    return;
+  }
+  res.json({ record: rec });
+});
+
+/* ==================== PROTECTED ADMIN DATA APIS ==================== */
+
+app.post('/api/admin/catalog/sync', requireAdmin, (req: Request, res: Response) => {
+  const incoming = Array.isArray(req.body?.products) ? (req.body.products as Product[]) : [];
+  let added = 0;
+  const existingIds = new Set(store.products.map((p) => p.id));
+  for (const raw of incoming) {
+    if (!raw || !raw.id || !raw.name) continue;
+    if (existingIds.has(raw.id)) continue;
+    const saved = normalizeProductImagesOnDisk(raw);
+    store.products.push(saved);
+    existingIds.add(saved.id);
+    added += 1;
+  }
+  saveStore();
+  res.json({ ok: true, added, products: store.products });
+});
+
+app.get('/api/admin/export', requireAdmin, (_req: Request, res: Response) => {
+  const safeExport = {
+    products: store.products,
+    settings: store.settings,
+    orders: store.orders,
+    referrals: store.referrals,
+    resellerOrders: store.resellerOrders,
+    withdrawals: store.withdrawals,
+    userProfiles: store.userProfiles,
+    notifications: store.notifications,
+    exportedAt: new Date().toISOString(),
+  };
+  res.setHeader('Content-Disposition', 'attachment; filename="brand-store-backup.json"');
+  res.json(safeExport);
+});
+
+app.post('/api/admin/notifications', requireAdmin, (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const title = typeof body.title === 'string' ? body.title.trim().slice(0, 120) : '';
+  const message = typeof body.message === 'string' ? body.message.trim().slice(0, 400) : '';
+  if (!title || !message) {
+    res.status(400).json({ error: 'Title and message are required.' });
+    return;
+  }
+  const notif: StoreNotification = {
+    id: `ntf_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
+    title,
+    message,
+    type:
+      body.type === 'product' ||
+      body.type === 'product_update' ||
+      body.type === 'settings' ||
+      body.type === 'promo' ||
+      body.type === 'reward' ||
+      body.type === 'announcement'
+        ? body.type
+        : 'announcement',
+    targetProductId: typeof body.targetProductId === 'string' ? body.targetProductId.slice(0, 120) : undefined,
+    imageUrl: typeof body.imageUrl === 'string' && isSafeImageUrl(body.imageUrl) ? body.imageUrl : undefined,
+    ownerId: 'admin',
+    createdAt: new Date().toISOString(),
+  };
+  store.notifications.unshift(notif);
+  store.notifications = store.notifications.slice(0, 50);
+  saveStore();
+  res.status(201).json({ ok: true, notification: notif });
+});
+
+app.get('/api/admin/referrals', requireAdmin, (_req: Request, res: Response) => {
+  res.json({ referrals: store.referrals });
+});
+
+app.post('/api/admin/referrals/:id/approve', requireAdmin, (req: Request, res: Response) => {
+  const rid = sanitizeSimpleId(String(req.params.id || ''));
+  const ref = store.referrals.find((r) => r.id === rid || r.referredUserId === rid);
+  if (!ref || ref.status === 'Completed') {
+    res.status(404).json({ error: 'Referral not found or already completed.' });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  ref.status = 'Completed';
+  ref.creditedAt = nowIso;
+  ref.updatedAt = nowIso;
+  const wallet = getOrCreateWallet(ref.referrerId, ref.referrerEmail, ref.referrerName);
+  wallet.balanceInr += Math.max(0, Math.round(ref.rewardAmountInr || 0));
+  wallet.totalEarnedInr += Math.max(0, Math.round(ref.rewardAmountInr || 0));
+  wallet.updatedAt = nowIso;
+  saveStore();
+  res.json({ ok: true, referral: ref, wallet });
+});
+
+app.get('/api/admin/withdrawals', requireAdmin, (_req: Request, res: Response) => {
+  res.json({ withdrawals: store.withdrawals });
+});
+
+app.put('/api/admin/withdrawals/:id/status', requireAdmin, (req: Request, res: Response) => {
+  const wid = sanitizeSimpleId(String(req.params.id || ''));
+  const wr = store.withdrawals.find((w) => w.id === wid);
+  if (!wr) {
+    res.status(404).json({ error: 'Withdrawal request not found.' });
+    return;
+  }
+  const nextStatus = req.body?.status;
+  if (nextStatus !== 'Pending' && nextStatus !== 'Paid' && nextStatus !== 'Rejected') {
+    res.status(400).json({ error: 'Invalid status.' });
+    return;
+  }
+  const prevStatus = wr.status;
+  const nowIso = new Date().toISOString();
+  wr.status = nextStatus;
+  if (typeof req.body?.adminNote === 'string') {
+    wr.adminNote = req.body.adminNote.trim().slice(0, 240) || undefined;
+  }
+  wr.updatedAt = nowIso;
+  if (nextStatus === 'Rejected' && prevStatus !== 'Rejected') {
+    const wallet = getOrCreateWallet(wr.userId, wr.userEmail, wr.userName);
+    wallet.balanceInr += wr.amountInr;
+    wallet.totalWithdrawnInr = Math.max(0, wallet.totalWithdrawnInr - wr.amountInr);
+    wallet.updatedAt = nowIso;
+  }
+  saveStore();
+  res.json({ ok: true, request: wr });
+});
+
+app.get('/api/admin/reseller-orders', requireAdmin, (_req: Request, res: Response) => {
+  res.json({ resellerOrders: store.resellerOrders });
+});
+
+app.post('/api/admin/reseller-orders/:id/credit', requireAdmin, (req: Request, res: Response) => {
+  const rid = sanitizeSimpleId(String(req.params.id || ''));
+  const rec = store.resellerOrders.find((r) => r.id === rid);
+  if (!rec || rec.status === 'Credited' || rec.status === 'Cancelled') {
+    res.status(404).json({ error: 'Reseller order not eligible for credit.' });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  rec.status = 'Credited';
+  rec.creditedAt = nowIso;
+  rec.updatedAt = nowIso;
+  const wallet = getOrCreateWallet(rec.resellerId, rec.resellerEmail, rec.resellerName);
+  wallet.balanceInr += rec.totalMarginInr;
+  wallet.totalEarnedInr += rec.totalMarginInr;
+  wallet.updatedAt = nowIso;
+  saveStore();
+  res.json({ ok: true, record: rec });
+});
+
+app.post('/api/admin/reseller-orders/auto-credit', requireAdmin, (_req: Request, res: Response) => {
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  let count = 0;
+  for (const rec of store.resellerOrders) {
+    if (rec.status !== 'Processing' || !rec.eligibleAt) continue;
+    if (new Date(rec.eligibleAt).getTime() <= nowMs) {
+      rec.status = 'Credited';
+      rec.creditedAt = nowIso;
+      rec.updatedAt = nowIso;
+      const wallet = getOrCreateWallet(rec.resellerId, rec.resellerEmail, rec.resellerName);
+      wallet.balanceInr += rec.totalMarginInr;
+      wallet.totalEarnedInr += rec.totalMarginInr;
+      wallet.updatedAt = nowIso;
+      count += 1;
+    }
+  }
+  if (count > 0) saveStore();
+  res.json({ ok: true, creditedCount: count });
+});
+
+app.get('/api/admin/users', requireAdmin, (_req: Request, res: Response) => {
+  const list = Object.values(store.userProfiles).sort((a, b) =>
+    (b.lastSeenAt || '').localeCompare(a.lastSeenAt || '')
+  );
+  res.json({ users: list });
+});
+
+app.get('/api/admin/reseller-blocks', requireAdmin, (_req: Request, res: Response) => {
+  res.json({ blocks: store.resellerBlocks });
+});
+
+app.put('/api/admin/reseller-blocks/:resellerId', requireAdmin, (req: Request, res: Response) => {
+  const rid = sanitizeSimpleId(String(req.params.resellerId || ''));
+  const blocked = Boolean(req.body?.blocked);
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 200) : undefined;
+  const nowIso = new Date().toISOString();
+  const rec: ResellerBlockRecord = { resellerId: rid, blocked, reason, updatedAt: nowIso };
+  store.resellerBlocks[rid] = rec;
+  if (store.userProfiles[rid]) {
+    store.userProfiles[rid].resellerBlocked = blocked;
+    store.userProfiles[rid].resellerBlockedAt = blocked ? nowIso : undefined;
+    store.userProfiles[rid].resellerBlockReason = blocked ? reason : undefined;
+    store.userProfiles[rid].updatedAt = nowIso;
+  }
+  saveStore();
+  res.json({ ok: true, block: rec });
+});
+
+app.post('/api/admin/wallets/:uid/credit', requireAdmin, (req: Request, res: Response) => {
+  const uid = sanitizeSimpleId(String(req.params.uid || ''));
+  const amount = Math.round(Number(req.body?.amountInr) || 0);
+  if (!uid || amount <= 0) {
+    res.status(400).json({ error: 'Valid amount required.' });
+    return;
+  }
+  const wallet = getOrCreateWallet(uid, String(req.body?.email || ''), String(req.body?.displayName || ''));
+  wallet.balanceInr += amount;
+  wallet.totalEarnedInr += amount;
+  wallet.updatedAt = new Date().toISOString();
+  saveStore();
+  res.json({ ok: true, wallet });
 });
 
 async function startServer() {

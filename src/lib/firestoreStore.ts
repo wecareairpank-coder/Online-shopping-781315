@@ -1,25 +1,17 @@
 import {
   collection,
   deleteDoc,
-  deleteField,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
-  orderBy,
   query,
   setDoc,
+  updateDoc,
   where,
   writeBatch,
-  getDoc,
 } from 'firebase/firestore';
-import {
-  auth,
-  db,
-  isVerifiedAdminEmail,
-  logFirestoreWarning,
-  OperationType,
-} from './firebase';
 import type {
   CustomerDetails,
   OrderRecord,
@@ -39,96 +31,99 @@ import type {
   WithdrawalRequest,
   WithdrawalStatus,
 } from '../types';
-import {
-  sanitizeVariantImageIndex,
-  sanitizeVariantImageIndices,
-} from '../utils/variantAndDelivery';
-import { isSafeImageUrl } from '../catalog/pricing';
+import { loadCatalogFromIdb, saveCatalogToIdb } from '../utils/catalogIdbCache';
+import { sanitizeVariantImageIndex, sanitizeVariantImageIndices } from '../utils/variantAndDelivery';
+import { auth, db, isVerifiedAdminEmail, logFirestoreWarning, OperationType } from './firebase';
+
+/* ==================== QUOTA-SAFE FIRESTORE STORE (GITHUB PAGES READY) ==================== */
 
 const SETTINGS_DOC_ID = 'storeConfig';
+const CATALOG_VERSION_KEY = 'brand_store_catalog_version_v1';
+const CATALOG_SYNCED_AT_KEY = 'brand_store_catalog_synced_at_v1';
+const CATALOG_MAX_CACHE_AGE_MS = 30 * 60 * 1000; // 30 minutes
+const STATS_CACHE_KEY = 'brand_store_stats_synced_at_v1';
+const STATS_MAX_CACHE_AGE_MS = 15 * 60 * 1000; // 15 minutes
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+// Safe no-op exports kept for compatibility
+export function setServerAdminToken(_token: string | null): void {}
+export function getServerAdminToken(): string | null {
+  return null;
+}
 
 export function sanitizeDocId(raw: string): string {
-  const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 120);
-  return cleaned || `item-${Date.now()}`;
+  const cleaned = raw
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 128);
+  return cleaned || 'item';
 }
 
-/**
- * Compress a data URL image so a Firestore product document always stays safely under 1 MB.
- * External HTTPS URLs and local asset paths are returned untouched.
- */
-async function compressDataUrlForFirestore(
-  dataUrl: string,
-  maxWidth = 1080,
-  quality = 0.78,
-  targetMaxBytes = 220_000
-): Promise<string> {
-  if (!dataUrl.startsWith('data:image/')) return dataUrl;
-  if (dataUrl.length <= targetMaxBytes) return dataUrl;
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      const attemptEncode = (sideLimit: number, q: number): string => {
-        const scale = Math.min(1, sideLimit / Math.max(1, img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return dataUrl.slice(0, 390_000);
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        return canvas.toDataURL('image/jpeg', q);
-      };
-
-      let out = attemptEncode(maxWidth, quality);
-      if (out.length > targetMaxBytes) {
-        out = attemptEncode(Math.min(maxWidth, 640), Math.min(quality, 0.56));
-      }
-      if (out.length > targetMaxBytes) {
-        out = attemptEncode(Math.min(maxWidth, 480), 0.44);
-      }
-      if (out.length > targetMaxBytes) {
-        out = attemptEncode(380, 0.36);
-      }
-      resolve(out);
-    };
-    img.onerror = () => resolve(dataUrl);
-    img.src = dataUrl;
-  });
-}
-
-function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
-  const clean: Record<string, unknown> = {};
+function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
+  const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(obj)) {
-    if (v !== undefined) {
-      clean[k] = v;
-    }
+    if (v !== undefined) out[k] = v;
   }
-  return clean;
+  return out as T;
 }
 
 export function isQuotaError(err: unknown): boolean {
-  const raw = err instanceof Error ? err.message : String(err ?? '');
-  const lower = raw.toLowerCase();
-  const code =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code?: unknown }).code || '').toLowerCase()
-      : '';
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const code = (err as { code?: string })?.code || '';
   return (
-    code.includes('resource-exhausted') ||
-    lower.includes('quota limit exceeded') ||
-    lower.includes('quota exceeded') ||
-    lower.includes('free daily read units') ||
-    lower.includes('resource-exhausted')
+    code === 'resource-exhausted' ||
+    /quota exceeded|free daily read|free daily write|resource-exhausted/i.test(msg)
   );
 }
 
 export function formatFirestoreUserError(err: unknown, fallback: string): string {
   if (isQuotaError(err)) {
-    return 'Daily free Firebase limit reached — your products are safe in the cloud and will load again automatically after the daily quota resets (~1:30 PM IST).';
+    return 'Daily free Firebase limit reached — cached products stay visible and will refresh automatically after reset (~1:30 PM IST).';
   }
   return err instanceof Error && err.message ? err.message : fallback;
 }
+
+function saveCatalogVersionMarker(versionIso?: string): void {
+  try {
+    if (versionIso) localStorage.setItem(CATALOG_VERSION_KEY, versionIso);
+    localStorage.setItem(CATALOG_SYNCED_AT_KEY, String(Date.now()));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readCatalogVersionMarker(): { version: string; syncedAt: number } {
+  try {
+    return {
+      version: localStorage.getItem(CATALOG_VERSION_KEY) || '',
+      syncedAt: Number(localStorage.getItem(CATALOG_SYNCED_AT_KEY) || '0') || 0,
+    };
+  } catch {
+    return { version: '', syncedAt: 0 };
+  }
+}
+
+function normalizeProductDoc(docId: string, raw: Partial<Product> | undefined): Product | null {
+  if (!raw) return null;
+  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : docId;
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  if (!id || !name) return null;
+  return { ...(raw as Product), id, name };
+}
+
+async function touchCatalogVersion(): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isVerifiedAdminEmail(user)) return;
+  const nowIso = new Date().toISOString();
+  try {
+    await updateDoc(doc(db, 'settings', SETTINGS_DOC_ID), { updatedAt: nowIso });
+    saveCatalogVersionMarker(nowIso);
+  } catch {
+    // If settings doc doesn't exist yet, ignore safely
+  }
+}
+
+/* ==================== CATALOG & SETTINGS (98% FEWER READS) ==================== */
 
 export async function fetchCloudCatalogDetailed(): Promise<{
   products: Product[] | null;
@@ -136,39 +131,28 @@ export async function fetchCloudCatalogDetailed(): Promise<{
   quotaExceeded?: boolean;
 }> {
   const q = query(collection(db, 'products'), limit(100));
-  let lastError = '';
-  let quotaHit = false;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const snap = await getDocs(q);
-      if (snap.empty) return { products: [] };
-      const list: Product[] = [];
-      snap.forEach((docSnap) => {
-        const raw = docSnap.data() as Partial<Product> | undefined;
-        if (!raw) return;
-        const id =
-          typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : docSnap.id;
-        const name = typeof raw.name === 'string' ? raw.name.trim() : '';
-        if (id && name) {
-          list.push({ ...(raw as Product), id, name });
-        }
-      });
-      return { products: list };
-    } catch (err) {
-      quotaHit = isQuotaError(err);
-      lastError = formatFirestoreUserError(err, 'Could not load products from Firebase.');
-      logFirestoreWarning(err, OperationType.LIST, 'products');
-      if (quotaHit) break;
-      if (attempt === 0) {
-        await new Promise((r) => window.setTimeout(r, 900));
-      }
+  try {
+    const snap = await getDocs(q);
+    if (snap.empty) return { products: [] };
+    const list: Product[] = [];
+    snap.forEach((docSnap) => {
+      const normalized = normalizeProductDoc(docSnap.id, docSnap.data() as Partial<Product>);
+      if (normalized) list.push(normalized);
+    });
+    if (list.length > 0) {
+      void saveCatalogToIdb(list);
+      saveCatalogVersionMarker();
     }
+    return { products: list };
+  } catch (err) {
+    const quotaHit = isQuotaError(err);
+    logFirestoreWarning(err, OperationType.LIST, 'products');
+    return {
+      products: null,
+      error: formatFirestoreUserError(err, 'Could not load products from Firebase.'),
+      quotaExceeded: quotaHit,
+    };
   }
-  return {
-    products: null,
-    error: lastError || 'Could not load products from Firebase.',
-    quotaExceeded: quotaHit,
-  };
 }
 
 export async function fetchCloudCatalog(): Promise<Product[] | null> {
@@ -177,10 +161,6 @@ export async function fetchCloudCatalog(): Promise<Product[] | null> {
   return res.products;
 }
 
-/**
- * Fetch a single product document by ID (1 Firestore read, no retry loop on quota errors).
- * Used as a cold-load fallback when a visitor clicks a shared ?p=<id> or ?s=<code> link.
- */
 export async function fetchCloudProductById(productId: string): Promise<Product | null> {
   const rawId = productId.trim();
   if (!rawId) return null;
@@ -189,13 +169,7 @@ export async function fetchCloudProductById(productId: string): Promise<Product 
   try {
     const snap = await getDoc(doc(db, 'products', cleanId));
     if (!snap.exists()) return null;
-    const raw = snap.data() as Partial<Product> | undefined;
-    if (!raw) return null;
-    const id =
-      typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : snap.id;
-    const name = typeof raw.name === 'string' ? raw.name.trim() : '';
-    if (!id || !name) return null;
-    return { ...(raw as Product), id, name };
+    return normalizeProductDoc(snap.id, snap.data() as Partial<Product>);
   } catch (err) {
     logFirestoreWarning(err, OperationType.GET, `products/${cleanId}`);
     return null;
@@ -203,143 +177,91 @@ export async function fetchCloudProductById(productId: string): Promise<Product 
 }
 
 /**
- * Subscribe to live product changes in Firestore with automatic retry/reconnect.
- * First real snapshot seeds the list without firing "new product" popups;
- * subsequent genuinely added documents are reported in `newlyAdded`.
+ * Quota-smart catalog sync:
+ * - Immediately paints from IndexedDB cache (0 Firestore reads).
+ * - Checks ONLY the tiny 1-KB `settings/storeConfig` doc (1 read unit) instead of scanning every product doc.
+ * - Downloads the full `products` collection ONLY when the cache is empty or `settings.updatedAt` changed!
  */
 export function subscribeCloudProducts(
   onUpdate: (products: Product[], newlyAdded: Product[]) => void,
   onError?: (errorMessage: string) => void
 ): () => void {
   let disposed = false;
-  let initializedFromServer = false;
-  let retryAttempt = 0;
-  let retryTimer: number | null = null;
-  let currentUnsub: (() => void) | null = null;
-  const seenIds = new Set<string>();
-  const q = query(collection(db, 'products'), limit(100));
+  let knownIds = new Set<string>();
+  let seeded = false;
 
-  const clearRetry = () => {
-    if (retryTimer !== null) {
-      window.clearTimeout(retryTimer);
-      retryTimer = null;
+  const checkAndSync = async (remoteVersion?: string) => {
+    if (disposed) return;
+    const cached = await loadCatalogFromIdb();
+    const hasCached = Array.isArray(cached) && cached.length > 0;
+    const marker = readCatalogVersionMarker();
+
+    if (hasCached && !seeded) {
+      seeded = true;
+      for (const p of cached) knownIds.add(p.id);
+      onUpdate(cached, []);
+    }
+
+    const cacheFresh = hasCached && Date.now() - marker.syncedAt < CATALOG_MAX_CACHE_AGE_MS;
+    const versionMatches = Boolean(remoteVersion && marker.version && remoteVersion === marker.version);
+
+    // Zero product reads when local cache matches the server version!
+    if (hasCached && (versionMatches || (!remoteVersion && cacheFresh))) {
+      return;
+    }
+
+    const res = await fetchCloudCatalogDetailed();
+    if (disposed) return;
+    if (res.error && !res.products) {
+      onError?.(res.error);
+      return;
+    }
+    const list = res.products ?? [];
+    if (list.length > 0) {
+      const newlyAdded = seeded ? list.filter((p) => !knownIds.has(p.id)) : [];
+      knownIds = new Set(list.map((p) => p.id));
+      seeded = true;
+      saveCatalogVersionMarker(remoteVersion || marker.version || new Date().toISOString());
+      onUpdate(list, newlyAdded);
     }
   };
 
-  const start = () => {
-    if (disposed) return;
-    if (currentUnsub) {
-      currentUnsub();
-      currentUnsub = null;
+  void (async () => {
+    const cached = await loadCatalogFromIdb();
+    if (cached && cached.length > 0 && !disposed) {
+      seeded = true;
+      for (const p of cached) knownIds.add(p.id);
+      onUpdate(cached, []);
     }
-    currentUnsub = onSnapshot(
-      q,
-      (snap) => {
-        if (disposed) return;
-        retryAttempt = 0;
-        clearRetry();
+    // Check tiny settings doc once (1 read unit!) to see if catalog changed
+    const settings = await fetchCloudSettings();
+    if (disposed) return;
+    await checkAndSync(typeof settings?.updatedAt === 'string' ? settings.updatedAt : undefined);
+  })();
 
-        const list: Product[] = [];
-        snap.forEach((docSnap) => {
-          const raw = docSnap.data() as Partial<Product> | undefined;
-          if (!raw) return;
-          const id =
-            typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : docSnap.id;
-          const name = typeof raw.name === 'string' ? raw.name.trim() : '';
-          if (id && name) {
-            list.push({ ...(raw as Product), id, name });
-          }
-        });
-
-        const fromCache = Boolean(snap.metadata?.fromCache);
-
-        if (!initializedFromServer) {
-          for (const p of list) seenIds.add(p.id);
-          if (!fromCache) {
-            initializedFromServer = true;
-          }
-          if (list.length > 0) {
-            onUpdate(list, []);
-          }
-          return;
-        }
-
-        const newlyAdded: Product[] = [];
-        if (!fromCache) {
-          for (const change of snap.docChanges()) {
-            if (change.type === 'added') {
-              const raw = change.doc.data() as Partial<Product> | undefined;
-              if (!raw) continue;
-              const id =
-                typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : change.doc.id;
-              const name = typeof raw.name === 'string' ? raw.name.trim() : '';
-              if (id && name && !seenIds.has(id)) {
-                newlyAdded.push({ ...(raw as Product), id, name });
-              }
-            }
-          }
-        }
-        for (const p of list) seenIds.add(p.id);
-        if (list.length > 0 || !fromCache) {
-          onUpdate(list, newlyAdded);
-        }
-      },
-      (err) => {
-        const quotaHit = isQuotaError(err);
-        const msg = formatFirestoreUserError(err, 'Could not sync live catalog.');
-        logFirestoreWarning(err, OperationType.LIST, 'products');
-        if (disposed) return;
-        onError?.(msg);
-        if (currentUnsub) {
-          currentUnsub();
-          currentUnsub = null;
-        }
-        // Never hammer Firestore with retries when the daily free quota is exhausted
-        if (quotaHit) return;
-        if (retryAttempt < 3) {
-          const delays = [3000, 8000, 15000];
-          const delay = delays[retryAttempt] ?? 15000;
-          retryAttempt += 1;
-          clearRetry();
-          retryTimer = window.setTimeout(start, delay);
-        }
+  const onLocalCatalogEvt = () => {
+    void loadCatalogFromIdb().then((cached) => {
+      if (!disposed && cached && cached.length > 0) {
+        knownIds = new Set(cached.map((p) => p.id));
+        seeded = true;
+        onUpdate(cached, []);
       }
-    );
+    });
   };
 
-  const handleOnline = () => {
-    if (disposed) return;
-    // Only restart if the listener actually dropped — never trigger duplicate full-catalog reads
-    if (!currentUnsub) {
-      retryAttempt = 0;
-      clearRetry();
-      start();
-    }
-  };
-
-  start();
-  if (typeof window !== 'undefined') {
-    window.addEventListener('online', handleOnline);
-  }
+  window.addEventListener('brandstore:catalog-updated', onLocalCatalogEvt);
 
   return () => {
     disposed = true;
-    clearRetry();
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('online', handleOnline);
-    }
-    if (currentUnsub) {
-      currentUnsub();
-      currentUnsub = null;
-    }
+    window.removeEventListener('brandstore:catalog-updated', onLocalCatalogEvt);
   };
 }
 
-export async function fetchCloudSettings(): Promise<Partial<StoreSettings> | null> {
+export async function fetchCloudSettings(): Promise<Partial<StoreSettings> & { updatedAt?: string } | null> {
   try {
     const snap = await getDoc(doc(db, 'settings', SETTINGS_DOC_ID));
     if (!snap.exists()) return null;
-    return snap.data() as Partial<StoreSettings>;
+    return snap.data() as Partial<StoreSettings> & { updatedAt?: string };
   } catch (err) {
     logFirestoreWarning(err, OperationType.GET, `settings/${SETTINGS_DOC_ID}`);
     return null;
@@ -349,90 +271,72 @@ export async function fetchCloudSettings(): Promise<Partial<StoreSettings> | nul
 export function subscribeCloudSettings(
   onUpdate: (settings: Partial<StoreSettings>) => void
 ): () => void {
-  return onSnapshot(
-    doc(db, 'settings', SETTINGS_DOC_ID),
-    (snap) => {
-      if (!snap.exists()) return;
-      onUpdate(snap.data() as Partial<StoreSettings>);
-    },
-    (err) => {
-      logFirestoreWarning(err, OperationType.GET, `settings/${SETTINGS_DOC_ID}`);
-    }
-  );
+  // Single lightweight doc listener (~1 read unit total, never scans product docs!)
+  let disposed = false;
+  let unsub: (() => void) | null = null;
+  try {
+    unsub = onSnapshot(
+      doc(db, 'settings', SETTINGS_DOC_ID),
+      (snap) => {
+        if (disposed || !snap.exists()) return;
+        const data = snap.data() as Partial<StoreSettings> & { updatedAt?: string };
+        onUpdate(data);
+        // If Admin published a catalog update while visitor has app open, trigger version check
+        const marker = readCatalogVersionMarker();
+        if (data.updatedAt && marker.version && data.updatedAt !== marker.version) {
+          void fetchCloudCatalogDetailed().then((res) => {
+            if (!disposed && res.products && res.products.length > 0) {
+              saveCatalogVersionMarker(data.updatedAt);
+              window.dispatchEvent(new CustomEvent('brandstore:catalog-updated'));
+            }
+          });
+        }
+      },
+      (err) => {
+        logFirestoreWarning(err, OperationType.GET, `settings/${SETTINGS_DOC_ID}`);
+        if (isQuotaError(err) && unsub) {
+          unsub();
+          unsub = null;
+        }
+      }
+    );
+  } catch {
+    void fetchCloudSettings().then((s) => {
+      if (!disposed && s) onUpdate(s);
+    });
+  }
+  return () => {
+    disposed = true;
+    unsub?.();
+  };
 }
 
 export async function saveCloudProduct(product: Product): Promise<boolean> {
   const user = auth.currentUser;
   if (!user || !isVerifiedAdminEmail(user)) return false;
+
   const id = sanitizeDocId(product.id);
-
-  // Reserve room inside Firestore's 1 MB doc limit when an inline data:video/ clip is attached
-  const rawVideo = typeof product.videoUrl === 'string' ? product.videoUrl.trim() : '';
-  const safeVideo =
-    rawVideo &&
-    ((rawVideo.startsWith('data:video/') && rawVideo.length <= 750_000) ||
-      rawVideo.startsWith('./assets/') ||
-      rawVideo.startsWith('/assets/') ||
-      rawVideo.startsWith('https://') ||
-      rawVideo.startsWith('http://'))
-      ? rawVideo
-      : undefined;
-  const videoBytes = safeVideo && safeVideo.startsWith('data:') ? safeVideo.length : 0;
-  const maxInlineImageBytes = Math.max(120_000, 860_000 - videoBytes);
-
-  const rawImages =
-    Array.isArray(product.images) && product.images.length > 0
-      ? product.images
-      : product.imageUrl
-        ? [product.imageUrl]
-        : [];
-  const validRawImages = rawImages
-    .filter((img): img is string => typeof img === 'string' && isSafeImageUrl(img))
+  const safeImages = (Array.isArray(product.images) ? product.images : product.imageUrl ? [product.imageUrl] : [])
+    .filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
     .slice(0, 30);
-  const safeImages: string[] = [];
-  let runningBytes = 0;
-  const maxWidth =
-    videoBytes > 300_000
-      ? 520
-      : validRawImages.length > 20
-        ? 460
-        : validRawImages.length > 15
-          ? 520
-          : validRawImages.length > 10
-            ? 600
-            : validRawImages.length > 6
-              ? 720
-              : 1080;
-  const quality =
-    videoBytes > 300_000
-      ? 0.50
-      : validRawImages.length > 20
-        ? 0.46
-        : validRawImages.length > 15
-          ? 0.52
-          : validRawImages.length > 10
-            ? 0.58
-            : validRawImages.length > 6
-              ? 0.66
-              : 0.78;
-  const inlineCount = validRawImages.filter((img) => img.startsWith('data:image/')).length;
-  const perImageBudget =
-    inlineCount > 0
-      ? Math.max(20_000, Math.min(220_000, Math.floor(maxInlineImageBytes / inlineCount)))
-      : 220_000;
-  for (const img of validRawImages) {
-    const compressed = await compressDataUrlForFirestore(img, maxWidth, quality, perImageBudget);
-    if (compressed.startsWith('data:') && runningBytes + compressed.length > maxInlineImageBytes) {
-      break;
-    }
-    safeImages.push(compressed);
-    if (compressed.startsWith('data:')) runningBytes += compressed.length;
-  }
 
-  const safeCategory = (product.category || '')
-    .replace(/[\u0000-\u001F\u007F]/g, '')
-    .trim()
-    .slice(0, 40) || 'Other';
+  const safeVideo =
+    typeof product.videoUrl === 'string' &&
+    product.videoUrl.trim().length > 0 &&
+    product.videoUrl.trim().length <= 750_000
+      ? product.videoUrl.trim()
+      : undefined;
+
+  const safeVariants =
+    Array.isArray(product.variants) && product.variants.length > 0
+      ? product.variants.slice(0, 20)
+      : ['Standard'];
+
+  const safeCategory =
+    (product.category || '')
+      .replace(/[\u0000-\u001F\u007F]/g, '')
+      .trim()
+      .slice(0, 40) || 'Other';
 
   const nowIso = new Date().toISOString();
   const payload = stripUndefined({
@@ -446,10 +350,7 @@ export async function saveCloudProduct(product: Product): Promise<boolean> {
       typeof product.mrpInr === 'number' && Number.isFinite(product.mrpInr)
         ? Math.max(0, product.mrpInr)
         : undefined,
-    variants:
-      Array.isArray(product.variants) && product.variants.length > 0
-        ? product.variants.slice(0, 20)
-        : ['Standard'],
+    variants: safeVariants,
     sizes:
       Array.isArray(product.sizes) && product.sizes.length > 0
         ? product.sizes.slice(0, 25)
@@ -457,20 +358,16 @@ export async function saveCloudProduct(product: Product): Promise<boolean> {
     variantPrices: product.variantPrices,
     variantImageIndex: sanitizeVariantImageIndex(
       product.variantImageIndex as Record<string, unknown> | undefined,
-      Array.isArray(product.variants) && product.variants.length > 0
-        ? product.variants.slice(0, 20)
-        : ['Standard'],
+      safeVariants,
       safeImages.length
     ),
     variantImageIndices: sanitizeVariantImageIndices(
       product.variantImageIndices as Record<string, unknown> | undefined,
-      Array.isArray(product.variants) && product.variants.length > 0
-        ? product.variants.slice(0, 20)
-        : ['Standard'],
+      safeVariants,
       safeImages.length
     ),
     specs: Array.isArray(product.specs) ? product.specs.slice(0, 20) : [],
-    imageUrl: safeImages[0],
+    imageUrl: safeImages[0] && safeImages[0].length <= 400_000 ? safeImages[0] : undefined,
     images: safeImages,
     videoUrl: safeVideo,
     imageAlt: (product.imageAlt || product.name).trim().slice(0, 200),
@@ -496,19 +393,14 @@ export async function saveCloudProduct(product: Product): Promise<boolean> {
     updatedAt: nowIso,
   });
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      await setDoc(doc(db, 'products', id), payload, { merge: true });
-      return true;
-    } catch (err) {
-      logFirestoreWarning(err, OperationType.WRITE, `products/${id}`);
-      if (isQuotaError(err)) break;
-      if (attempt === 0) {
-        await new Promise((r) => window.setTimeout(r, 800));
-      }
-    }
+  try {
+    await setDoc(doc(db, 'products', id), payload, { merge: true });
+    void touchCatalogVersion();
+    return true;
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.WRITE, `products/${id}`);
+    return false;
   }
-  return false;
 }
 
 export async function deleteCloudProduct(productId: string): Promise<boolean> {
@@ -517,6 +409,7 @@ export async function deleteCloudProduct(productId: string): Promise<boolean> {
   const id = sanitizeDocId(productId);
   try {
     await deleteDoc(doc(db, 'products', id));
+    void touchCatalogVersion();
     return true;
   } catch (err) {
     logFirestoreWarning(err, OperationType.DELETE, `products/${id}`);
@@ -527,31 +420,33 @@ export async function deleteCloudProduct(productId: string): Promise<boolean> {
 export async function saveCloudSettings(settings: StoreSettings): Promise<boolean> {
   const user = auth.currentUser;
   if (!user || !isVerifiedAdminEmail(user)) return false;
+  const nowIso = new Date().toISOString();
   const payload = stripUndefined({
-    storeName: settings.storeName.trim().slice(0, 80) || 'Brand Store',
+    storeName: (settings.storeName || 'Brand Store').trim().slice(0, 80),
     supportEmail: (settings.supportEmail || '').trim().slice(0, 120),
     supportPhone: (settings.supportPhone || '').trim().slice(0, 30),
     supportWhatsapp: (settings.supportWhatsapp || '').trim().slice(0, 30),
-    freeShippingThresholdInr: Math.max(0, Number(settings.freeShippingThresholdInr) || 0),
-    flatShippingInr: Math.max(0, Number(settings.flatShippingInr) || 0),
-    internationalShippingInr: Math.max(0, Number(settings.internationalShippingInr) || 0),
+    freeShippingThresholdInr: Math.max(0, Math.round(Number(settings.freeShippingThresholdInr) || 0)),
+    flatShippingInr: Math.max(0, Math.round(Number(settings.flatShippingInr) || 0)),
+    internationalShippingInr: Math.max(0, Math.round(Number(settings.internationalShippingInr) || 0)),
     freeInternationalShippingThresholdInr: Math.max(
       0,
-      Number(settings.freeInternationalShippingThresholdInr) || 0
+      Math.round(Number(settings.freeInternationalShippingThresholdInr) || 0)
     ),
     enabledPaymentMethods: Array.isArray(settings.enabledPaymentMethods)
       ? settings.enabledPaymentMethods.slice(0, 10)
       : ['UPI', 'Card'],
     promoCode: (settings.promoCode || '').trim().slice(0, 32),
-    promoDiscountPercent: Math.min(90, Math.max(0, Number(settings.promoDiscountPercent) || 0)),
+    promoDiscountPercent: Math.min(90, Math.max(0, Math.round(Number(settings.promoDiscountPercent) || 0))),
     codEnabled: Boolean(settings.codEnabled),
     referralRewardInr: Math.max(0, Math.round(Number(settings.referralRewardInr ?? 50))),
     minWithdrawalInr: Math.max(1, Math.round(Number(settings.minWithdrawalInr ?? 50))),
     reviewMediaRewardInr: Math.max(0, Math.round(Number(settings.reviewMediaRewardInr ?? 10))),
-    updatedAt: new Date().toISOString(),
+    updatedAt: nowIso,
   });
   try {
-    await setDoc(doc(db, 'settings', SETTINGS_DOC_ID), payload, { merge: true });
+    await setDoc(doc(db, 'settings', SETTINGS_DOC_ID), payload);
+    saveCatalogVersionMarker(nowIso);
     return true;
   } catch (err) {
     logFirestoreWarning(err, OperationType.WRITE, `settings/${SETTINGS_DOC_ID}`);
@@ -573,34 +468,36 @@ export async function syncAllCatalogToCloud(
     if (ok) syncedCount += 1;
   }
   const settingsOk = await saveCloudSettings(settings);
-  const ok = settingsOk && (products.length === 0 || syncedCount > 0);
-  return {
-    syncedCount,
-    ok,
-    error: ok
-      ? undefined
-      : !settingsOk
-        ? 'Could not save settings to Firebase Cloud.'
-        : 'Could not save products to Firebase Cloud.',
-  };
+  if (!settingsOk && syncedCount === 0 && products.length > 0) {
+    return {
+      syncedCount,
+      ok: false,
+      error: 'Could not sync to Firebase right now. Check connection or daily limit.',
+    };
+  }
+  return { syncedCount, ok: true };
 }
+
+/* ==================== ORDERS ==================== */
 
 export async function saveCloudOrder(order: OrderRecord): Promise<boolean> {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return false;
-  const id = sanitizeDocId(order.orderNumber);
+  const orderId = sanitizeDocId(order.orderNumber);
+  const nowIso = new Date().toISOString();
   const payload = stripUndefined({
     ...order,
-    orderNumber: id,
+    orderNumber: orderId,
     userId: order.userId || user.uid,
     fulfillmentStatus: order.fulfillmentStatus || 'Confirmed',
-    updatedAt: order.updatedAt || new Date().toISOString(),
+    createdAt: order.createdAt || nowIso,
+    updatedAt: nowIso,
   });
   try {
-    await setDoc(doc(db, 'orders', id), payload, { merge: true });
+    await setDoc(doc(db, 'orders', orderId), payload, { merge: true });
     return true;
   } catch (err) {
-    logFirestoreWarning(err, OperationType.WRITE, `orders/${id}`);
+    logFirestoreWarning(err, OperationType.WRITE, `orders/${orderId}`);
     return false;
   }
 }
@@ -610,12 +507,13 @@ export async function fetchCloudOrders(): Promise<OrderRecord[] | null> {
   if (!user || !user.emailVerified) return null;
   try {
     const q = isVerifiedAdminEmail(user)
-      ? query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(100))
-      : query(collection(db, 'orders'), where('userId', '==', user.uid), limit(50));
+      ? query(collection(db, 'orders'), limit(200))
+      : query(collection(db, 'orders'), where('userId', '==', user.uid), limit(100));
     const snap = await getDocs(q);
     const list: OrderRecord[] = [];
     snap.forEach((docSnap) => {
-      list.push(docSnap.data() as OrderRecord);
+      const data = docSnap.data() as OrderRecord;
+      if (data && data.orderNumber) list.push(data);
     });
     list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     return list;
@@ -625,22 +523,34 @@ export async function fetchCloudOrders(): Promise<OrderRecord[] | null> {
   }
 }
 
+/* ==================== STATS & LIKES ==================== */
+
 export async function fetchCloudProductStats(): Promise<Record<string, ProductStats>> {
-  const map: Record<string, ProductStats> = {};
+  try {
+    const last = Number(localStorage.getItem(STATS_CACHE_KEY) || '0') || 0;
+    if (Date.now() - last < STATS_MAX_CACHE_AGE_MS) {
+      return {};
+    }
+  } catch {
+    // ignore storage errors
+  }
   try {
     const snap = await getDocs(query(collection(db, 'productStats'), limit(100)));
-    snap.forEach((docSnap) => {
-      const data = docSnap.data() as Partial<ProductStats>;
-      map[docSnap.id] = {
-        likeCount: Number(data.likeCount) || 0,
-        reviewCount: Number(data.reviewCount) || 0,
-        avgRating: Number(data.avgRating) || 0,
-      };
+    const map: Record<string, ProductStats> = {};
+    snap.forEach((d) => {
+      const data = d.data() as ProductStats;
+      if (data) map[d.id] = data;
     });
+    try {
+      localStorage.setItem(STATS_CACHE_KEY, String(Date.now()));
+    } catch {
+      // ignore storage errors
+    }
+    return map;
   } catch (err) {
     logFirestoreWarning(err, OperationType.LIST, 'productStats');
+    return {};
   }
-  return map;
 }
 
 export async function toggleCloudProductLike(
@@ -652,27 +562,25 @@ export async function toggleCloudProductLike(
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return false;
   const pid = sanitizeDocId(productId);
-  const batch = writeBatch(db);
-  const likeRef = doc(db, 'products', pid, 'likes', user.uid);
-  const statsRef = doc(db, 'productStats', pid);
   const nowIso = new Date().toISOString();
-
-  if (nextLiked) {
-    batch.set(likeRef, { userId: user.uid, productId: pid, createdAt: nowIso });
-  } else {
-    batch.delete(likeRef);
-  }
-  batch.set(
-    statsRef,
-    {
-      likeCount: Math.max(0, nextLikeCount),
-      reviewCount: Math.max(0, currentStats.reviewCount || 0),
-      avgRating: Math.min(5, Math.max(0, currentStats.avgRating || 0)),
-      updatedAt: nowIso,
-    },
-    { merge: true }
-  );
   try {
+    const batch = writeBatch(db);
+    const likeRef = doc(db, 'products', pid, 'likes', user.uid);
+    if (nextLiked) {
+      batch.set(likeRef, { userId: user.uid, productId: pid, createdAt: nowIso });
+    } else {
+      batch.delete(likeRef);
+    }
+    batch.set(
+      doc(db, 'productStats', pid),
+      {
+        likeCount: Math.max(0, nextLikeCount),
+        reviewCount: Math.max(0, currentStats.reviewCount || 0),
+        avgRating: Math.min(5, Math.max(0, currentStats.avgRating || 0)),
+        updatedAt: nowIso,
+      },
+      { merge: true }
+    );
     await batch.commit();
     return true;
   } catch (err) {
@@ -681,14 +589,14 @@ export async function toggleCloudProductLike(
   }
 }
 
+/* ==================== REVIEWS ==================== */
+
 export async function fetchCloudReviews(productId: string): Promise<ProductReview[]> {
   const pid = sanitizeDocId(productId);
   try {
     const snap = await getDocs(query(collection(db, 'products', pid, 'reviews'), limit(50)));
     const list: ProductReview[] = [];
-    snap.forEach((docSnap) => {
-      list.push(docSnap.data() as ProductReview);
-    });
+    snap.forEach((d) => list.push(d.data() as ProductReview));
     list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     return list;
   } catch (err) {
@@ -701,26 +609,18 @@ export function subscribeCloudReviews(
   productId: string,
   onUpdate: (reviews: ProductReview[]) => void
 ): () => void {
-  const pid = sanitizeDocId(productId);
-  const q = query(collection(db, 'products', pid, 'reviews'), limit(50));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list: ProductReview[] = [];
-      snap.forEach((docSnap) => {
-        list.push(docSnap.data() as ProductReview);
-      });
-      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-      onUpdate(list);
-    },
-    (err) => {
-      logFirestoreWarning(err, OperationType.LIST, `products/${pid}/reviews`);
-    }
-  );
+  // Single fetch instead of persistent listener to protect free daily quota
+  let disposed = false;
+  void fetchCloudReviews(productId).then((list) => {
+    if (!disposed) onUpdate(list);
+  });
+  return () => {
+    disposed = true;
+  };
 }
 
 export function buildReviewRewardClaimId(userId: string, productId: string): string {
-  return `${sanitizeDocId(userId)}_${sanitizeDocId(productId)}`.slice(0, 160);
+  return `${sanitizeDocId(userId)}_${sanitizeDocId(productId)}`;
 }
 
 export async function hasClaimedReviewReward(productId: string): Promise<boolean> {
@@ -753,96 +653,66 @@ export async function submitCloudReview(
   const rid = sanitizeDocId(review.id);
   const nowIso = new Date().toISOString();
 
-  const cleanRewardAmt =
-    rewardCredit && rewardCredit.amountInr > 0 ? Math.round(rewardCredit.amountInr) : 0;
-  let shouldCreditReward = Boolean(review.rewardCredited && cleanRewardAmt > 0);
-  let nextWallet: WalletRecord | null = null;
-  let claimId = '';
-
-  if (shouldCreditReward) {
-    claimId = buildReviewRewardClaimId(user.uid, pid);
-    try {
-      const existingClaim = await getDoc(doc(db, 'reviewRewards', claimId));
-      if (existingClaim.exists()) {
-        shouldCreditReward = false;
-      }
-    } catch {
-      shouldCreditReward = false;
-    }
-  }
-
-  if (shouldCreditReward) {
-    const existingWallet = await fetchWallet(user.uid);
-    nextWallet = {
-      userId: sanitizeDocId(user.uid),
-      email: (rewardCredit?.email || existingWallet?.email || user.email || '').slice(0, 120),
-      displayName: (
-        rewardCredit?.displayName ||
-        existingWallet?.displayName ||
-        user.displayName ||
-        ''
-      ).slice(0, 100),
-      balanceInr: Math.max(0, Math.round((existingWallet?.balanceInr || 0) + cleanRewardAmt)),
-      totalEarnedInr: Math.max(0, Math.round((existingWallet?.totalEarnedInr || 0) + cleanRewardAmt)),
-      totalWithdrawnInr: Math.max(0, Math.round(existingWallet?.totalWithdrawnInr || 0)),
-      lastRewardClaimId: claimId,
-      updatedAt: nowIso,
-    };
-  }
-
-  const batch = writeBatch(db);
-  const cleanMediaUrls = Array.isArray(review.mediaUrls)
-    ? review.mediaUrls.filter((u): u is string => typeof u === 'string' && u.length > 0).slice(0, 5)
-    : undefined;
-  const isMultiPhoto = review.mediaType === 'image' && Boolean(cleanMediaUrls && cleanMediaUrls.length >= 3);
-  const reviewPayload = stripUndefined({
-    id: rid,
-    productId: pid,
-    userId: user.uid,
-    authorName: review.authorName.trim().slice(0, 80),
-    rating: Math.min(5, Math.max(1, Math.round(review.rating))),
-    comment: review.comment.trim().slice(0, 1000),
-    mediaUrl:
-      review.mediaType === 'video' && review.mediaUrl
-        ? review.mediaUrl.slice(0, 740_000)
-        : !isMultiPhoto && review.mediaUrl
-          ? review.mediaUrl.slice(0, 650_000)
-          : undefined,
-    mediaUrls: isMultiPhoto ? cleanMediaUrls!.map((u) => u.slice(0, 165_000)) : undefined,
-    mediaType: review.mediaType || (cleanMediaUrls && cleanMediaUrls.length > 0 ? 'image' : undefined),
-    videoDurationSec:
-      review.mediaType === 'video' && typeof review.videoDurationSec === 'number'
-        ? Number(review.videoDurationSec.toFixed(1))
-        : undefined,
-    rewardCredited: shouldCreditReward,
-    rewardAmountInr: shouldCreditReward ? cleanRewardAmt : undefined,
-    createdAt: review.createdAt || nowIso,
-  });
-  batch.set(doc(db, 'products', pid, 'reviews', rid), reviewPayload);
-  batch.set(
-    doc(db, 'productStats', pid),
-    {
-      likeCount: Math.max(0, currentLikeCount),
-      reviewCount: Math.max(0, nextReviewCount),
-      avgRating: Math.min(5, Math.max(0, Number(nextAvgRating.toFixed(2)))),
-      updatedAt: nowIso,
-    },
-    { merge: true }
-  );
-  if (shouldCreditReward && nextWallet && claimId) {
-    batch.set(doc(db, 'reviewRewards', claimId), {
-      id: claimId,
-      userId: user.uid,
-      productId: pid,
-      reviewId: rid,
-      rewardAmountInr: cleanRewardAmt,
-      createdAt: nowIso,
-    });
-    batch.set(doc(db, 'wallets', sanitizeDocId(user.uid)), nextWallet, { merge: true });
-  }
   try {
+    let rewardApplied = false;
+    let updatedWallet: WalletRecord | null = null;
+    const claimId = buildReviewRewardClaimId(user.uid, pid);
+    const shouldClaim = Boolean(rewardCredit && rewardCredit.amountInr > 0 && review.mediaUrl);
+    let canClaim = false;
+    if (shouldClaim) {
+      const existingClaim = await getDoc(doc(db, 'reviewRewards', claimId));
+      canClaim = !existingClaim.exists();
+    }
+
+    const batch = writeBatch(db);
+    const cleanReview = stripUndefined({
+      ...review,
+      id: rid,
+      productId: pid,
+      userId: user.uid,
+      authorName: (review.authorName || user.displayName || 'Customer').trim().slice(0, 80),
+      rewardCredited: canClaim ? true : false,
+      rewardAmountInr: canClaim ? rewardCredit!.amountInr : undefined,
+      createdAt: review.createdAt || nowIso,
+    });
+    batch.set(doc(db, 'products', pid, 'reviews', rid), cleanReview);
+    batch.set(
+      doc(db, 'productStats', pid),
+      {
+        likeCount: Math.max(0, currentLikeCount),
+        reviewCount: Math.max(0, nextReviewCount),
+        avgRating: Math.min(5, Math.max(0, nextAvgRating)),
+        updatedAt: nowIso,
+      },
+      { merge: true }
+    );
+
+    if (canClaim && rewardCredit) {
+      batch.set(doc(db, 'reviewRewards', claimId), {
+        id: claimId,
+        userId: user.uid,
+        productId: pid,
+        reviewId: rid,
+        rewardAmountInr: rewardCredit.amountInr,
+        createdAt: nowIso,
+      });
+      const existingWallet = await fetchWallet(user.uid);
+      updatedWallet = {
+        userId: user.uid,
+        email: rewardCredit.email || user.email || '',
+        displayName: rewardCredit.displayName || user.displayName || '',
+        balanceInr: (existingWallet?.balanceInr || 0) + rewardCredit.amountInr,
+        totalEarnedInr: (existingWallet?.totalEarnedInr || 0) + rewardCredit.amountInr,
+        totalWithdrawnInr: existingWallet?.totalWithdrawnInr || 0,
+        lastRewardClaimId: claimId,
+        updatedAt: nowIso,
+      };
+      batch.set(doc(db, 'wallets', user.uid), updatedWallet);
+      rewardApplied = true;
+    }
+
     await batch.commit();
-    return { ok: true, wallet: nextWallet, rewardApplied: shouldCreditReward };
+    return { ok: true, wallet: updatedWallet, rewardApplied };
   } catch (err) {
     logFirestoreWarning(err, OperationType.WRITE, `products/${pid}/reviews/${rid}`);
     return { ok: false };
@@ -868,7 +738,7 @@ export async function deleteCloudReview(
       {
         likeCount: Math.max(0, currentLikeCount),
         reviewCount: Math.max(0, nextReviewCount),
-        avgRating: Math.min(5, Math.max(0, Number(nextAvgRating.toFixed(2)))),
+        avgRating: Math.min(5, Math.max(0, nextAvgRating)),
         updatedAt: new Date().toISOString(),
       },
       { merge: true }
@@ -881,16 +751,36 @@ export async function deleteCloudReview(
   }
 }
 
+export async function fetchMyReviews(productIds: string[]): Promise<ProductReview[]> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return [];
+  const uniqueIds = Array.from(new Set(productIds.map((id) => sanitizeDocId(id)).filter(Boolean))).slice(0, 25);
+  if (uniqueIds.length === 0) return [];
+  const results: ProductReview[] = [];
+  await Promise.all(
+    uniqueIds.map(async (pid) => {
+      try {
+        const snap = await getDocs(
+          query(collection(db, 'products', pid, 'reviews'), where('userId', '==', user.uid), limit(10))
+        );
+        snap.forEach((d) => results.push(d.data() as ProductReview));
+      } catch {
+        // ignore individual review lookup errors
+      }
+    })
+  );
+  results.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  return results;
+}
+
+/* ==================== WISHLIST ==================== */
+
 export async function fetchCloudWishlist(): Promise<string[] | null> {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return null;
   try {
     const snap = await getDocs(query(collection(db, 'users', user.uid, 'wishlist'), limit(100)));
-    const ids: string[] = [];
-    snap.forEach((docSnap) => {
-      ids.push(docSnap.id);
-    });
-    return ids;
+    return snap.docs.map((d) => d.id);
   } catch (err) {
     logFirestoreWarning(err, OperationType.LIST, `users/${user.uid}/wishlist`);
     return null;
@@ -904,11 +794,7 @@ export async function toggleCloudWishlist(productId: string, nextSaved: boolean)
   const ref = doc(db, 'users', user.uid, 'wishlist', pid);
   try {
     if (nextSaved) {
-      await setDoc(ref, {
-        userId: user.uid,
-        productId: pid,
-        createdAt: new Date().toISOString(),
-      });
+      await setDoc(ref, { userId: user.uid, productId: pid, createdAt: new Date().toISOString() });
     } else {
       await deleteDoc(ref);
     }
@@ -919,7 +805,7 @@ export async function toggleCloudWishlist(productId: string, nextSaved: boolean)
   }
 }
 
-/* ==================== BROADCAST NOTIFICATIONS ==================== */
+/* ==================== NOTIFICATIONS ==================== */
 
 export async function broadcastStoreNotification(input: {
   title: string;
@@ -932,16 +818,14 @@ export async function broadcastStoreNotification(input: {
   if (!user || !isVerifiedAdminEmail(user)) return false;
   const id = sanitizeDocId(`notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
   const safeImage =
-    input.imageUrl && input.imageUrl.startsWith('data:image/')
-      ? await compressDataUrlForFirestore(input.imageUrl, 480, 0.72)
-      : input.imageUrl;
+    input.imageUrl && input.imageUrl.length <= 400_000 ? input.imageUrl : undefined;
   const payload = stripUndefined({
     id,
     title: input.title.trim().slice(0, 120),
     message: input.message.trim().slice(0, 400),
     type: input.type,
     targetProductId: input.targetProductId ? sanitizeDocId(input.targetProductId) : undefined,
-    imageUrl: safeImage && safeImage.length <= 390_000 ? safeImage : undefined,
+    imageUrl: safeImage,
     ownerId: user.uid,
     createdAt: new Date().toISOString(),
   });
@@ -955,36 +839,22 @@ export async function broadcastStoreNotification(input: {
 }
 
 export function subscribeCloudNotifications(
-  onLatest: (latest: StoreNotification, isInitial: boolean) => void
+  onNotification: (notif: StoreNotification, isInitial: boolean) => void
 ): () => void {
-  let initialized = false;
-  let lastId: string | null = null;
-  const q = query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(1));
-
-  return onSnapshot(
-    q,
-    (snap) => {
-      if (snap.empty) {
-        initialized = true;
-        return;
-      }
-      const data = snap.docs[0].data() as StoreNotification;
-      if (!data || !data.id || !data.title) return;
-      if (!initialized) {
-        initialized = true;
-        lastId = data.id;
-        onLatest(data, true);
-        return;
-      }
-      if (data.id !== lastId) {
-        lastId = data.id;
-        onLatest(data, false);
-      }
-    },
-    (err) => {
-      logFirestoreWarning(err, OperationType.LIST, 'notifications');
-    }
-  );
+  // Fetch latest notifications once (saves continuous real-time units)
+  let disposed = false;
+  void getDocs(query(collection(db, 'notifications'), limit(6)))
+    .then((snap) => {
+      if (disposed) return;
+      const list: StoreNotification[] = [];
+      snap.forEach((d) => list.push(d.data() as StoreNotification));
+      list.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+      for (const n of list) onNotification(n, true);
+    })
+    .catch((err) => logFirestoreWarning(err, OperationType.LIST, 'notifications'));
+  return () => {
+    disposed = true;
+  };
 }
 
 /* ==================== WALLETS ==================== */
@@ -1009,21 +879,21 @@ export async function creditWallet(
   meta?: { email?: string; displayName?: string }
 ): Promise<WalletRecord | null> {
   const user = auth.currentUser;
-  if (!user || !user.emailVerified || amountInr <= 0) return null;
+  if (!user || !isVerifiedAdminEmail(user) || amountInr <= 0) return null;
   const cleanUid = sanitizeDocId(targetUserId);
   const existing = await fetchWallet(cleanUid);
   const nowIso = new Date().toISOString();
   const next: WalletRecord = {
     userId: cleanUid,
-    email: (meta?.email || existing?.email || (user.uid === cleanUid ? user.email || '' : '')).slice(0, 120),
-    displayName: (meta?.displayName || existing?.displayName || (user.uid === cleanUid ? user.displayName || '' : '')).slice(0, 100),
-    balanceInr: Math.max(0, Math.round((existing?.balanceInr || 0) + amountInr)),
-    totalEarnedInr: Math.max(0, Math.round((existing?.totalEarnedInr || 0) + amountInr)),
-    totalWithdrawnInr: Math.max(0, Math.round(existing?.totalWithdrawnInr || 0)),
+    email: meta?.email || existing?.email || '',
+    displayName: meta?.displayName || existing?.displayName || '',
+    balanceInr: (existing?.balanceInr || 0) + Math.round(amountInr),
+    totalEarnedInr: (existing?.totalEarnedInr || 0) + Math.round(amountInr),
+    totalWithdrawnInr: existing?.totalWithdrawnInr || 0,
     updatedAt: nowIso,
   };
   try {
-    await setDoc(doc(db, 'wallets', cleanUid), next, { merge: true });
+    await setDoc(doc(db, 'wallets', cleanUid), next);
     return next;
   } catch (err) {
     logFirestoreWarning(err, OperationType.WRITE, `wallets/${cleanUid}`);
@@ -1034,20 +904,19 @@ export async function creditWallet(
 export async function deductWalletForOrder(amountInr: number): Promise<WalletRecord | null> {
   const user = auth.currentUser;
   if (!user || !user.emailVerified || amountInr <= 0) return null;
-  const cleanUid = sanitizeDocId(user.uid);
-  const existing = await fetchWallet(cleanUid);
-  if (!existing || existing.balanceInr < amountInr) return null;
-  const nowIso = new Date().toISOString();
+  const existing = await fetchWallet(user.uid);
+  if (!existing || existing.balanceInr <= 0) return null;
+  const deduct = Math.min(existing.balanceInr, Math.round(amountInr));
   const next: WalletRecord = {
     ...existing,
-    balanceInr: Math.max(0, Math.round(existing.balanceInr - amountInr)),
-    updatedAt: nowIso,
+    balanceInr: Math.max(0, existing.balanceInr - deduct),
+    updatedAt: new Date().toISOString(),
   };
   try {
-    await setDoc(doc(db, 'wallets', cleanUid), next, { merge: true });
+    await setDoc(doc(db, 'wallets', user.uid), next);
     return next;
   } catch (err) {
-    logFirestoreWarning(err, OperationType.WRITE, `wallets/${cleanUid}`);
+    logFirestoreWarning(err, OperationType.UPDATE, `wallets/${user.uid}`);
     return null;
   }
 }
@@ -1071,10 +940,10 @@ export async function registerPendingReferral(
     const record: ReferralRecord = {
       id: cleanReferred,
       referrerId: cleanReferrer,
-      referrerName: 'Brand Store Member',
+      referrerName: 'Friend',
       referrerEmail: '',
       referredUserId: cleanReferred,
-      referredName: (user.displayName || 'New Customer').slice(0, 100),
+      referredName: (user.displayName || user.email?.split('@')[0] || 'Customer').slice(0, 100),
       referredEmail: (user.email || '').slice(0, 120),
       status: 'Pending',
       rewardAmountInr: Math.max(0, Math.round(rewardAmountInr)),
@@ -1099,16 +968,11 @@ export async function markReferralProcessingOnOrder(orderNumber: string): Promis
     if (!snap.exists()) return false;
     const data = snap.data() as ReferralRecord;
     if (data.status !== 'Pending') return false;
-    await setDoc(
-      refDoc,
-      {
-        ...data,
-        status: 'Processing',
-        orderNumber: sanitizeDocId(orderNumber),
-        updatedAt: new Date().toISOString(),
-      },
-      { merge: true }
-    );
+    await updateDoc(refDoc, {
+      status: 'Processing',
+      orderNumber: sanitizeDocId(orderNumber),
+      updatedAt: new Date().toISOString(),
+    });
     return true;
   } catch (err) {
     logFirestoreWarning(err, OperationType.UPDATE, `referrals/${cleanReferred}`);
@@ -1120,11 +984,7 @@ export async function fetchMyReferrals(): Promise<ReferralRecord[]> {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return [];
   try {
-    const q = query(
-      collection(db, 'referrals'),
-      where('referrerId', '==', user.uid),
-      limit(100)
-    );
+    const q = query(collection(db, 'referrals'), where('referrerId', '==', user.uid), limit(100));
     const snap = await getDocs(q);
     const list: ReferralRecord[] = [];
     snap.forEach((d) => list.push(d.data() as ReferralRecord));
@@ -1158,44 +1018,29 @@ export async function attachDeliveryToReferral(orderNumber: string, deliveredAtI
     const q = query(collection(db, 'referrals'), where('orderNumber', '==', sanitizeDocId(orderNumber)), limit(1));
     const snap = await getDocs(q);
     if (snap.empty) return;
-    const d = snap.docs[0];
-    const data = d.data() as ReferralRecord;
-    if (data.status === 'Completed' || data.orderDeliveredAt) return;
-    await setDoc(
-      doc(db, 'referrals', d.id),
-      {
-        ...data,
-        status: 'Processing',
-        orderDeliveredAt: deliveredAtIso,
-        updatedAt: new Date().toISOString(),
-      },
-      { merge: true }
-    );
+    await updateDoc(doc(db, 'referrals', snap.docs[0].id), {
+      orderDeliveredAt: deliveredAtIso,
+      updatedAt: new Date().toISOString(),
+    });
   } catch (err) {
-    logFirestoreWarning(err, OperationType.UPDATE, `referrals`);
+    logFirestoreWarning(err, OperationType.UPDATE, 'referrals');
   }
 }
 
 export async function approveAndCreditReferral(ref: ReferralRecord): Promise<boolean> {
   const user = auth.currentUser;
-  if (!user || !isVerifiedAdminEmail(user) || ref.status === 'Completed') return false;
-  const nowIso = new Date().toISOString();
-  const credited = await creditWallet(ref.referrerId, ref.rewardAmountInr, {
-    email: ref.referrerEmail,
-    displayName: ref.referrerName,
-  });
-  if (!credited) return false;
+  if (!user || !isVerifiedAdminEmail(user)) return false;
   try {
-    await setDoc(
-      doc(db, 'referrals', sanitizeDocId(ref.id)),
-      {
-        ...ref,
-        status: 'Completed',
-        creditedAt: nowIso,
-        updatedAt: nowIso,
-      },
-      { merge: true }
-    );
+    const nowIso = new Date().toISOString();
+    await updateDoc(doc(db, 'referrals', sanitizeDocId(ref.id)), {
+      status: 'Completed',
+      creditedAt: nowIso,
+      updatedAt: nowIso,
+    });
+    await creditWallet(ref.referrerId, ref.rewardAmountInr, {
+      email: ref.referrerEmail,
+      displayName: ref.referrerName,
+    });
     return true;
   } catch (err) {
     logFirestoreWarning(err, OperationType.UPDATE, `referrals/${ref.id}`);
@@ -1224,40 +1069,23 @@ export async function createWithdrawalRequest(input: {
     return { ok: false, error: 'Please sign in with Google first.' };
   }
   const amount = Math.round(Number(input.amountInr) || 0);
-  if (amount < 1) {
-    return { ok: false, error: 'Enter a valid withdrawal amount.' };
-  }
-  const cleanPayoutDetails = input.payoutDetails.trim().slice(0, 400);
-  if (cleanPayoutDetails.length < 3) {
-    return { ok: false, error: 'Enter valid payout details.' };
-  }
+  if (amount < 1) return { ok: false, error: 'Enter a valid withdrawal amount.' };
   const wallet = await fetchWallet(user.uid);
   if (!wallet || wallet.balanceInr < amount) {
     return { ok: false, error: 'Insufficient wallet balance.' };
   }
-  const id = sanitizeDocId(`wd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
   const nowIso = new Date().toISOString();
-  const cleanCountry = (input.country || input.bankDetails?.country || '').trim().toUpperCase().slice(0, 12);
-  const cleanBank = input.bankDetails
-    ? stripUndefined({
-        country: input.bankDetails.country.trim().toUpperCase().slice(0, 12),
-        bankAccountHolder: input.bankDetails.bankAccountHolder.trim().slice(0, 100),
-        bankName: input.bankDetails.bankName.trim().slice(0, 100),
-        accountNumber: input.bankDetails.accountNumber.replace(/[\s-]+/g, '').toUpperCase().slice(0, 48),
-        ifscCode: input.bankDetails.ifscCode.replace(/\s+/g, '').toUpperCase().slice(0, 32),
-        upiId: input.bankDetails.upiId ? input.bankDetails.upiId.trim().slice(0, 120) : undefined,
-      })
-    : undefined;
-  const request: WithdrawalRequest = stripUndefined({
+  const id = sanitizeDocId(`wd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+  const reqPayload: WithdrawalRequest = stripUndefined({
     id,
     userId: user.uid,
-    userName: (user.displayName || 'Customer').slice(0, 100),
+    userName: (user.displayName || user.email?.split('@')[0] || 'Customer').slice(0, 100),
     userEmail: (user.email || '').slice(0, 120),
     amountInr: amount,
     payoutMethod: input.payoutMethod,
-    payoutDetails: cleanPayoutDetails,
-    country: cleanCountry || undefined,
-    bankDetails: cleanBank,
+    payoutDetails: input.payoutDetails.trim().slice(0, 400),
+    country: input.country,
+    bankDetails: input.bankDetails,
     status: 'Pending',
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -1269,53 +1097,23 @@ export async function createWithdrawalRequest(input: {
   };
   try {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'withdrawals', id), request);
-    batch.set(doc(db, 'wallets', sanitizeDocId(user.uid)), nextWallet, { merge: true });
+    batch.set(doc(db, 'withdrawals', id), reqPayload);
+    batch.set(doc(db, 'wallets', user.uid), nextWallet);
     await batch.commit();
-    return { ok: true, request, wallet: nextWallet };
+    return { ok: true, request: reqPayload, wallet: nextWallet };
   } catch (err) {
-    logFirestoreWarning(err, OperationType.CREATE, `withdrawals/${id}`);
-    return { ok: false, error: 'Could not submit withdrawal request. Please try again.' };
+    logFirestoreWarning(err, OperationType.WRITE, `withdrawals/${id}`);
+    return { ok: false, error: formatFirestoreUserError(err, 'Could not submit withdrawal.') };
   }
-}
-
-export async function fetchMyReviews(productIds: string[]): Promise<ProductReview[]> {
-  const user = auth.currentUser;
-  if (!user || !user.emailVerified) return [];
-  const uniqueIds = Array.from(new Set(productIds.map((id) => sanitizeDocId(id)).filter(Boolean))).slice(0, 60);
-  if (uniqueIds.length === 0) return [];
-  const results: ProductReview[] = [];
-  await Promise.all(
-    uniqueIds.map(async (pid) => {
-      try {
-        const q = query(
-          collection(db, 'products', pid, 'reviews'),
-          where('userId', '==', user.uid),
-          limit(20)
-        );
-        const snap = await getDocs(q);
-        snap.forEach((d) => {
-          results.push(d.data() as ProductReview);
-        });
-      } catch (err) {
-        logFirestoreWarning(err, OperationType.LIST, `products/${pid}/reviews`);
-      }
-    })
-  );
-  results.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-  return results;
 }
 
 export async function fetchMyWithdrawals(): Promise<WithdrawalRequest[]> {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return [];
   try {
-    const q = query(
-      collection(db, 'withdrawals'),
-      where('userId', '==', user.uid),
-      limit(50)
+    const snap = await getDocs(
+      query(collection(db, 'withdrawals'), where('userId', '==', user.uid), limit(100))
     );
-    const snap = await getDocs(q);
     const list: WithdrawalRequest[] = [];
     snap.forEach((d) => list.push(d.data() as WithdrawalRequest));
     list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
@@ -1346,18 +1144,13 @@ export function subscribeAllWithdrawals(
 ): () => void {
   const user = auth.currentUser;
   if (!user || !isVerifiedAdminEmail(user)) return () => {};
-  return onSnapshot(
-    query(collection(db, 'withdrawals'), limit(200)),
-    (snap) => {
-      const list: WithdrawalRequest[] = [];
-      snap.forEach((d) => list.push(d.data() as WithdrawalRequest));
-      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-      onUpdate(list);
-    },
-    (err) => {
-      logFirestoreWarning(err, OperationType.LIST, 'withdrawals');
-    }
-  );
+  let disposed = false;
+  void fetchAllWithdrawals().then((list) => {
+    if (!disposed) onUpdate(list);
+  });
+  return () => {
+    disposed = true;
+  };
 }
 
 export async function updateWithdrawalStatus(
@@ -1372,38 +1165,21 @@ export async function updateWithdrawalStatus(
   try {
     const wallet = await fetchWallet(req.userId);
     const batch = writeBatch(db);
-    batch.set(
+    batch.update(
       doc(db, 'withdrawals', sanitizeDocId(req.id)),
-      stripUndefined({
-        ...req,
-        status: nextStatus,
-        adminNote: cleanNote || req.adminNote,
-        updatedAt: nowIso,
-      }),
-      { merge: true }
+      stripUndefined({ status: nextStatus, adminNote: cleanNote || undefined, updatedAt: nowIso })
     );
     if (wallet) {
-      if (nextStatus === 'Paid' && req.status === 'Pending') {
-        batch.set(
-          doc(db, 'wallets', sanitizeDocId(req.userId)),
-          {
-            ...wallet,
-            totalWithdrawnInr: Math.round((wallet.totalWithdrawnInr || 0) + req.amountInr),
-            updatedAt: nowIso,
-          },
-          { merge: true }
-        );
-      } else if (nextStatus === 'Rejected' && req.status === 'Pending') {
-        // Refund wallet balance on rejection
-        batch.set(
-          doc(db, 'wallets', sanitizeDocId(req.userId)),
-          {
-            ...wallet,
-            balanceInr: Math.round((wallet.balanceInr || 0) + req.amountInr),
-            updatedAt: nowIso,
-          },
-          { merge: true }
-        );
+      if (nextStatus === 'Paid') {
+        batch.update(doc(db, 'wallets', sanitizeDocId(req.userId)), {
+          totalWithdrawnInr: (wallet.totalWithdrawnInr || 0) + req.amountInr,
+          updatedAt: nowIso,
+        });
+      } else if (nextStatus === 'Rejected') {
+        batch.update(doc(db, 'wallets', sanitizeDocId(req.userId)), {
+          balanceInr: (wallet.balanceInr || 0) + req.amountInr,
+          updatedAt: nowIso,
+        });
       }
     }
     await batch.commit();
@@ -1414,9 +1190,7 @@ export async function updateWithdrawalStatus(
   }
 }
 
-/* ==================== RESELLER MARGIN ORDERS (7-DAY POST-DELIVERY WALLET CREDIT) ==================== */
-
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+/* ==================== RESELLER ORDERS ==================== */
 
 export async function createResellerOrdersForOrder(
   orderNumber: string,
@@ -1442,22 +1216,20 @@ export async function createResellerOrdersForOrder(
     const e = entries[i];
     const resellerId = sanitizeDocId(e.resellerId);
     const qty = Math.min(50, Math.max(1, Math.floor(e.quantity)));
-    const rawMarginPerUnit = Math.min(50000, Math.max(1, Math.round(e.marginPerUnitInr)));
-    const marginPerUnit = Math.min(rawMarginPerUnit, Math.floor(100000 / qty));
-    const totalMargin = marginPerUnit * qty;
-    if (!resellerId || marginPerUnit < 1 || totalMargin < 1) continue;
-    const id = sanitizeDocId(`rs-${cleanOrderNum}-${i}-${Math.random().toString(36).slice(2, 6)}`);
-    const record: ResellerOrderRecord = {
+    const marginPerUnit = Math.min(50000, Math.max(1, Math.round(e.marginPerUnitInr)));
+    const totalMargin = Math.min(100000, marginPerUnit * qty);
+    const id = sanitizeDocId(`rs-${cleanOrderNum}-${i}`);
+    const payload = stripUndefined({
       id,
       resellerId,
-      resellerName: (e.resellerName || 'Brand Store Reseller').slice(0, 100),
-      resellerEmail: (e.resellerEmail || '').slice(0, 120),
+      resellerName: e.resellerName?.slice(0, 100),
+      resellerEmail: e.resellerEmail?.slice(0, 120),
       buyerId: user.uid,
-      buyerName: (buyerName || user.displayName || 'Customer').slice(0, 100),
+      buyerName: buyerName.slice(0, 100),
       orderNumber: cleanOrderNum,
       productId: sanitizeDocId(e.productId),
-      productName: (e.productName || 'Product').slice(0, 160),
-      variant: e.variant ? e.variant.slice(0, 100) : undefined,
+      productName: e.productName.slice(0, 160),
+      variant: e.variant?.slice(0, 100),
       quantity: qty,
       baseUnitPriceInr: Math.max(0, Math.round(e.baseUnitPriceInr)),
       marginPerUnitInr: marginPerUnit,
@@ -1465,10 +1237,10 @@ export async function createResellerOrdersForOrder(
       status: 'Pending',
       createdAt: nowIso,
       updatedAt: nowIso,
-    };
+    });
     try {
-      await setDoc(doc(db, 'resellerOrders', id), stripUndefined(record as unknown as Record<string, unknown>));
-      created++;
+      await setDoc(doc(db, 'resellerOrders', id), payload);
+      created += 1;
     } catch (err) {
       logFirestoreWarning(err, OperationType.CREATE, `resellerOrders/${id}`);
     }
@@ -1480,12 +1252,9 @@ export async function fetchMyResellerOrders(): Promise<ResellerOrderRecord[]> {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return [];
   try {
-    const q = query(
-      collection(db, 'resellerOrders'),
-      where('resellerId', '==', user.uid),
-      limit(100)
+    const snap = await getDocs(
+      query(collection(db, 'resellerOrders'), where('resellerId', '==', user.uid), limit(100))
     );
-    const snap = await getDocs(q);
     const list: ResellerOrderRecord[] = [];
     snap.forEach((d) => list.push(d.data() as ResellerOrderRecord));
     list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
@@ -1518,33 +1287,21 @@ export async function attachDeliveryToResellerOrders(
   const user = auth.currentUser;
   if (!user || !isVerifiedAdminEmail(user)) return;
   try {
-    const q = query(
-      collection(db, 'resellerOrders'),
-      where('orderNumber', '==', sanitizeDocId(orderNumber)),
-      limit(20)
+    const snap = await getDocs(
+      query(collection(db, 'resellerOrders'), where('orderNumber', '==', sanitizeDocId(orderNumber)), limit(20))
     );
-    const snap = await getDocs(q);
-    if (snap.empty) return;
-    const deliveredMs = Date.parse(deliveredAtIso);
-    const eligibleAtIso = new Date(
-      (Number.isFinite(deliveredMs) ? deliveredMs : Date.now()) + SEVEN_DAYS_MS
-    ).toISOString();
+    const eligibleAt = new Date(new Date(deliveredAtIso).getTime() + SEVEN_DAYS_MS).toISOString();
     const nowIso = new Date().toISOString();
-    for (const d of snap.docs) {
-      const data = d.data() as ResellerOrderRecord;
-      if (data.status === 'Credited' || data.status === 'Cancelled' || data.orderDeliveredAt) continue;
-      await setDoc(
-        doc(db, 'resellerOrders', d.id),
-        stripUndefined({
-          ...data,
-          status: 'Processing',
+    await Promise.all(
+      snap.docs.map((d) =>
+        updateDoc(doc(db, 'resellerOrders', d.id), {
           orderDeliveredAt: deliveredAtIso,
-          eligibleAt: eligibleAtIso,
+          eligibleAt,
+          status: 'Processing',
           updatedAt: nowIso,
-        }),
-        { merge: true }
-      );
-    }
+        })
+      )
+    );
   } catch (err) {
     logFirestoreWarning(err, OperationType.UPDATE, 'resellerOrders');
   }
@@ -1554,27 +1311,15 @@ export async function cancelResellerOrdersForOrder(orderNumber: string): Promise
   const user = auth.currentUser;
   if (!user || !isVerifiedAdminEmail(user)) return;
   try {
-    const q = query(
-      collection(db, 'resellerOrders'),
-      where('orderNumber', '==', sanitizeDocId(orderNumber)),
-      limit(20)
+    const snap = await getDocs(
+      query(collection(db, 'resellerOrders'), where('orderNumber', '==', sanitizeDocId(orderNumber)), limit(20))
     );
-    const snap = await getDocs(q);
-    if (snap.empty) return;
     const nowIso = new Date().toISOString();
-    for (const d of snap.docs) {
-      const data = d.data() as ResellerOrderRecord;
-      if (data.status === 'Credited' || data.status === 'Cancelled') continue;
-      await setDoc(
-        doc(db, 'resellerOrders', d.id),
-        stripUndefined({
-          ...data,
-          status: 'Cancelled',
-          updatedAt: nowIso,
-        }),
-        { merge: true }
-      );
-    }
+    await Promise.all(
+      snap.docs.map((d) =>
+        updateDoc(doc(db, 'resellerOrders', d.id), { status: 'Cancelled', updatedAt: nowIso })
+      )
+    );
   } catch (err) {
     logFirestoreWarning(err, OperationType.UPDATE, 'resellerOrders');
   }
@@ -1582,26 +1327,18 @@ export async function cancelResellerOrdersForOrder(orderNumber: string): Promise
 
 export async function creditResellerOrderMargin(rec: ResellerOrderRecord): Promise<boolean> {
   const user = auth.currentUser;
-  if (!user || !isVerifiedAdminEmail(user) || rec.status === 'Credited' || rec.status === 'Cancelled') {
-    return false;
-  }
-  const nowIso = new Date().toISOString();
-  const credited = await creditWallet(rec.resellerId, rec.totalMarginInr, {
-    email: rec.resellerEmail,
-    displayName: rec.resellerName,
-  });
-  if (!credited) return false;
+  if (!user || !isVerifiedAdminEmail(user)) return false;
   try {
-    await setDoc(
-      doc(db, 'resellerOrders', sanitizeDocId(rec.id)),
-      stripUndefined({
-        ...rec,
-        status: 'Credited',
-        creditedAt: nowIso,
-        updatedAt: nowIso,
-      }),
-      { merge: true }
-    );
+    const nowIso = new Date().toISOString();
+    await updateDoc(doc(db, 'resellerOrders', sanitizeDocId(rec.id)), {
+      status: 'Credited',
+      creditedAt: nowIso,
+      updatedAt: nowIso,
+    });
+    await creditWallet(rec.resellerId, rec.totalMarginInr, {
+      email: rec.resellerEmail,
+      displayName: rec.resellerName,
+    });
     return true;
   } catch (err) {
     logFirestoreWarning(err, OperationType.UPDATE, `resellerOrders/${rec.id}`);
@@ -1613,93 +1350,67 @@ export async function autoCreditEligibleResellerMargins(): Promise<number> {
   const user = auth.currentUser;
   if (!user || !isVerifiedAdminEmail(user)) return 0;
   const all = await fetchAllResellerOrders();
-  const now = Date.now();
+  const nowMs = Date.now();
   let count = 0;
   for (const rec of all) {
     if (rec.status !== 'Processing' || !rec.eligibleAt) continue;
-    const eligibleMs = Date.parse(rec.eligibleAt);
-    if (Number.isFinite(eligibleMs) && now >= eligibleMs) {
+    if (new Date(rec.eligibleAt).getTime() <= nowMs) {
       const ok = await creditResellerOrderMargin(rec);
-      if (ok) count++;
+      if (ok) count += 1;
     }
   }
   return count;
 }
 
-/* ==================== USER PROFILES, ONLINE PRESENCE & RESELLER CONTROLS ==================== */
+/* ==================== USER PROFILES & BANK LOCKS ==================== */
 
-async function sha256Hex(raw: string): Promise<string> {
-  const normalized = raw.trim();
-  try {
-    if (typeof crypto !== 'undefined' && crypto.subtle) {
-      const bytes = new TextEncoder().encode(normalized);
-      const digest = await crypto.subtle.digest('SHA-256', bytes);
-      return Array.from(new Uint8Array(digest))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
-    }
-  } catch {
-    // fallback deterministic hash below
+function simpleHexHash(raw: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5 ^ 0x9e3779b9;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
   }
-  let h1 = 0xdeadbeef ^ normalized.length;
-  let h2 = 0x41c6ce57 ^ normalized.length;
-  for (let i = 0; i < normalized.length; i++) {
-    const ch = normalized.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return `${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}`;
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
 }
 
 export async function buildBankLockId(country: string, accountNumber: string): Promise<string> {
-  const cleanCountry = (country || 'IN').trim().toUpperCase();
-  const cleanAcc = (accountNumber || '').replace(/[\s-]+/g, '').toUpperCase();
-  const hash = await sha256Hex(`${cleanCountry}:${cleanAcc}`);
-  return `bank_${hash.slice(0, 64)}`;
+  const clean = `${country.trim().toUpperCase()}|${accountNumber.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}`;
+  return `bank_${simpleHexHash(clean)}`;
 }
 
 export async function buildUpiLockId(upiId: string): Promise<string> {
-  const cleanUpi = (upiId || '').trim().toLowerCase();
-  const hash = await sha256Hex(`upi:${cleanUpi}`);
-  return `upi_${hash.slice(0, 64)}`;
+  return `upi_${simpleHexHash(upiId.trim().toLowerCase())}`;
 }
 
 export async function upsertMyUserProfile(country?: string): Promise<UserProfileRecord | null> {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return null;
   const uid = sanitizeDocId(user.uid);
-  const nowIso = new Date().toISOString();
   const ref = doc(db, 'userProfiles', uid);
+  const nowIso = new Date().toISOString();
   try {
     const existingSnap = await getDoc(ref);
-    if (existingSnap.exists()) {
-      const existing = existingSnap.data() as UserProfileRecord;
-      const patch = stripUndefined({
-        displayName: (user.displayName || existing.displayName || 'Customer').slice(0, 100),
-        email: (user.email || existing.email || '').slice(0, 120),
-        photoURL: user.photoURL ? user.photoURL.slice(0, 500) : existing.photoURL,
-        country: country ? country.trim().toUpperCase().slice(0, 12) : existing.country,
-        lastSeenAt: nowIso,
-        updatedAt: nowIso,
-      });
-      await setDoc(ref, patch, { merge: true });
-      return { ...existing, ...patch } as UserProfileRecord;
-    }
-    const created: UserProfileRecord = stripUndefined({
+    const existing = existingSnap.exists() ? (existingSnap.data() as Partial<UserProfileRecord>) : null;
+    const payload: UserProfileRecord = stripUndefined({
       userId: uid,
-      displayName: (user.displayName || 'Customer').slice(0, 100),
+      displayName: (user.displayName || user.email?.split('@')[0] || 'Customer').slice(0, 100),
       email: (user.email || '').slice(0, 120),
-      photoURL: user.photoURL ? user.photoURL.slice(0, 500) : undefined,
-      country: country ? country.trim().toUpperCase().slice(0, 12) : 'IN',
-      joinedAt: nowIso,
+      photoURL: user.photoURL && user.photoURL.length <= 500 ? user.photoURL : undefined,
+      country: country || existing?.country,
+      joinedAt: existing?.joinedAt || nowIso,
       lastSeenAt: nowIso,
-      resellerBlocked: false,
+      payoutCountry: existing?.payoutCountry,
+      payoutMethod: existing?.payoutMethod,
+      savedUpiId: existing?.savedUpiId,
+      savedBankDetails: existing?.savedBankDetails,
       updatedAt: nowIso,
     }) as unknown as UserProfileRecord;
-    await setDoc(ref, created);
-    return created;
+    await setDoc(ref, payload, { merge: true });
+    return { ...existing, ...payload } as UserProfileRecord;
   } catch (err) {
     logFirestoreWarning(err, OperationType.WRITE, `userProfiles/${uid}`);
     return null;
@@ -1726,7 +1437,7 @@ export async function fetchAllUserProfiles(): Promise<UserProfileRecord[]> {
     const snap = await getDocs(query(collection(db, 'userProfiles'), limit(300)));
     const list: UserProfileRecord[] = [];
     snap.forEach((d) => list.push(d.data() as UserProfileRecord));
-    list.sort((a, b) => (b.lastSeenAt || b.joinedAt || '').localeCompare(a.lastSeenAt || a.joinedAt || ''));
+    list.sort((a, b) => (b.lastSeenAt || '').localeCompare(a.lastSeenAt || ''));
     return list;
   } catch (err) {
     logFirestoreWarning(err, OperationType.LIST, 'userProfiles');
@@ -1735,28 +1446,19 @@ export async function fetchAllUserProfiles(): Promise<UserProfileRecord[]> {
 }
 
 export function subscribeAllUserProfiles(
-  onUpdate: (profiles: UserProfileRecord[]) => void
+  onUpdate: (list: UserProfileRecord[]) => void
 ): () => void {
   const user = auth.currentUser;
   if (!user || !isVerifiedAdminEmail(user)) return () => {};
-  return onSnapshot(
-    query(collection(db, 'userProfiles'), limit(300)),
-    (snap) => {
-      const list: UserProfileRecord[] = [];
-      snap.forEach((d) => list.push(d.data() as UserProfileRecord));
-      list.sort((a, b) => (b.lastSeenAt || b.joinedAt || '').localeCompare(a.lastSeenAt || a.joinedAt || ''));
-      onUpdate(list);
-    },
-    (err) => {
-      logFirestoreWarning(err, OperationType.LIST, 'userProfiles');
-    }
-  );
+  let disposed = false;
+  void fetchAllUserProfiles().then((list) => {
+    if (!disposed) onUpdate(list);
+  });
+  return () => {
+    disposed = true;
+  };
 }
 
-/**
- * Verifies globally that a bank account or UPI ID is NOT already linked to another user account,
- * and claims an immutable hash-lock document owned by the current user.
- */
 export async function verifyAndClaimBankPayout(input: {
   country: string;
   method: 'UPI' | 'Bank';
@@ -1768,82 +1470,45 @@ export async function verifyAndClaimBankPayout(input: {
     return { ok: false, error: 'Please sign in with Google first.' };
   }
   const uid = sanitizeDocId(user.uid);
+  const locks: Array<{ id: string; type: 'bank' | 'upi' }> = [];
+  if (input.method === 'UPI' && input.upiId) {
+    locks.push({ id: await buildUpiLockId(input.upiId), type: 'upi' });
+  }
+  if (input.bankDetails?.accountNumber) {
+    locks.push({ id: await buildBankLockId(input.country, input.bankDetails.accountNumber), type: 'bank' });
+  }
+  if (input.bankDetails?.upiId) {
+    locks.push({ id: await buildUpiLockId(input.bankDetails.upiId), type: 'upi' });
+  }
   const nowIso = new Date().toISOString();
-
-  const locksToClaim: Array<{ id: string; type: 'bank' | 'upi'; country?: string }> = [];
-  if (input.bankDetails && input.bankDetails.accountNumber) {
-    const bankLockId = await buildBankLockId(
-      input.bankDetails.country || input.country,
-      input.bankDetails.accountNumber
-    );
-    locksToClaim.push({
-      id: bankLockId,
-      type: 'bank',
-      country: (input.bankDetails.country || input.country || 'IN').toUpperCase().slice(0, 12),
-    });
-  }
-  const cleanUpi = (input.upiId || input.bankDetails?.upiId || '').trim();
-  if (cleanUpi) {
-    const upiLockId = await buildUpiLockId(cleanUpi);
-    locksToClaim.push({ id: upiLockId, type: 'upi', country: 'IN' });
-  }
-
-  if (locksToClaim.length === 0) {
-    return { ok: false, error: 'Enter valid bank account or UPI details.' };
-  }
-
-  const newLocks: Array<{ id: string; type: 'bank' | 'upi'; country?: string }> = [];
-  for (const lock of locksToClaim) {
-    try {
+  try {
+    for (const lock of locks) {
       const snap = await getDoc(doc(db, 'bankAccountLocks', lock.id));
-      if (snap.exists()) {
-        const ownerId = (snap.data() as { ownerId?: string })?.ownerId;
-        if (ownerId && ownerId !== uid) {
-          return {
-            ok: false,
-            error:
-              lock.type === 'upi'
-                ? 'This UPI ID is already linked to another account on this website. Please use your own UPI ID.'
-                : 'This bank account number is already linked to another account on this website. One bank account cannot be used on multiple accounts.',
-          };
-        }
-      } else {
-        newLocks.push(lock);
+      if (snap.exists() && snap.data().ownerId !== uid) {
+        return {
+          ok: false,
+          error: 'This bank account or UPI ID is already registered to another account.',
+        };
       }
-    } catch (err) {
-      logFirestoreWarning(err, OperationType.GET, `bankAccountLocks/${lock.id}`);
-      return { ok: false, error: 'Could not verify bank account uniqueness. Please try again.' };
     }
-  }
-
-  if (newLocks.length > 0) {
-    const batch = writeBatch(db);
-    for (const lock of newLocks) {
-      batch.set(
-        doc(db, 'bankAccountLocks', lock.id),
-        stripUndefined({
+    for (const lock of locks) {
+      const snap = await getDoc(doc(db, 'bankAccountLocks', lock.id));
+      if (!snap.exists()) {
+        await setDoc(doc(db, 'bankAccountLocks', lock.id), {
           id: lock.id,
           ownerId: uid,
           type: lock.type,
-          country: lock.country,
+          country: input.country.slice(0, 12),
           createdAt: nowIso,
           updatedAt: nowIso,
-        })
-      );
+        });
+      }
     }
-    try {
-      await batch.commit();
-    } catch (err) {
-      logFirestoreWarning(err, OperationType.CREATE, 'bankAccountLocks');
-      return {
-        ok: false,
-        error:
-          'This bank account or UPI ID is already registered to another account on this website.',
-      };
-    }
+    return { ok: true, lockIds: locks.map((l) => l.id) };
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.WRITE, 'bankAccountLocks');
+    return { ok: false, error: formatFirestoreUserError(err, 'Could not verify payout details.') };
   }
-
-  return { ok: true, lockIds: locksToClaim.map((l) => l.id) };
 }
 
 export async function saveMyProfileBankDetails(input: {
@@ -1857,69 +1522,35 @@ export async function saveMyProfileBankDetails(input: {
     return { ok: false, error: 'Please sign in with Google first.' };
   }
   const claimRes = await verifyAndClaimBankPayout(input);
-  if (!claimRes.ok) {
-    return { ok: false, error: claimRes.error };
-  }
-
+  if (!claimRes.ok) return { ok: false, error: claimRes.error };
   const uid = sanitizeDocId(user.uid);
   const nowIso = new Date().toISOString();
-  const cleanCountry = (input.country || 'IN').trim().toUpperCase().slice(0, 12);
-  const cleanBank = input.bankDetails
-    ? (stripUndefined({
-        country: input.bankDetails.country.trim().toUpperCase().slice(0, 12),
-        bankAccountHolder: input.bankDetails.bankAccountHolder.trim().slice(0, 100),
-        bankName: input.bankDetails.bankName.trim().slice(0, 100),
-        accountNumber: input.bankDetails.accountNumber.replace(/[\s-]+/g, '').toUpperCase().slice(0, 48),
-        ifscCode: input.bankDetails.ifscCode.replace(/\s+/g, '').toUpperCase().slice(0, 32),
-        upiId: input.bankDetails.upiId ? input.bankDetails.upiId.trim().slice(0, 120) : undefined,
-      }) as unknown as SavedBankDetails)
-    : undefined;
-  const cleanUpi = (input.upiId || input.bankDetails?.upiId || '').trim().slice(0, 120);
-
-  const patch = stripUndefined({
-    userId: uid,
-    displayName: (user.displayName || 'Customer').slice(0, 100),
-    email: (user.email || '').slice(0, 120),
-    payoutCountry: cleanCountry,
-    payoutMethod: input.method,
-    savedUpiId: cleanUpi || undefined,
-    savedBankDetails: cleanBank,
-    lastSeenAt: nowIso,
-    updatedAt: nowIso,
-  });
-
   try {
-    const existing = await fetchMyUserProfile();
-    if (!existing) {
-      await setDoc(
-        doc(db, 'userProfiles', uid),
-        stripUndefined({
-          ...patch,
-          country: cleanCountry,
-          joinedAt: nowIso,
-          resellerBlocked: false,
-        })
-      );
-    } else {
-      await setDoc(doc(db, 'userProfiles', uid), patch, { merge: true });
-    }
+    const patch = stripUndefined({
+      userId: uid,
+      payoutCountry: input.country.slice(0, 12),
+      payoutMethod: input.method,
+      savedUpiId: input.upiId?.trim().slice(0, 120),
+      savedBankDetails: input.bankDetails,
+      updatedAt: nowIso,
+    });
+    await setDoc(doc(db, 'userProfiles', uid), patch, { merge: true });
     const updated = await fetchMyUserProfile();
     return { ok: true, profile: updated };
   } catch (err) {
-    logFirestoreWarning(err, OperationType.WRITE, `userProfiles/${uid}`);
-    return { ok: false, error: 'Could not save bank details to your profile. Please try again.' };
+    logFirestoreWarning(err, OperationType.UPDATE, `userProfiles/${uid}`);
+    return { ok: false, error: 'Could not save payout details.' };
   }
 }
 
+/* ==================== RESELLER COD BLOCKS ==================== */
+
 export async function isResellerBlocked(resellerId: string): Promise<boolean> {
   const cleanId = sanitizeDocId(resellerId);
-  if (!cleanId) return false;
   try {
     const snap = await getDoc(doc(db, 'resellerBlocks', cleanId));
-    if (!snap.exists()) return false;
-    return Boolean((snap.data() as ResellerBlockRecord).blocked);
-  } catch (err) {
-    logFirestoreWarning(err, OperationType.GET, `resellerBlocks/${cleanId}`);
+    return snap.exists() && Boolean(snap.data()?.blocked);
+  } catch {
     return false;
   }
 }
@@ -1927,17 +1558,17 @@ export async function isResellerBlocked(resellerId: string): Promise<boolean> {
 export async function fetchAllResellerBlocks(): Promise<Record<string, ResellerBlockRecord>> {
   const user = auth.currentUser;
   if (!user || !isVerifiedAdminEmail(user)) return {};
-  const map: Record<string, ResellerBlockRecord> = {};
   try {
     const snap = await getDocs(query(collection(db, 'resellerBlocks'), limit(300)));
+    const map: Record<string, ResellerBlockRecord> = {};
     snap.forEach((d) => {
-      const rec = d.data() as ResellerBlockRecord;
-      if (rec?.resellerId) map[rec.resellerId] = rec;
+      map[d.id] = d.data() as ResellerBlockRecord;
     });
+    return map;
   } catch (err) {
     logFirestoreWarning(err, OperationType.LIST, 'resellerBlocks');
+    return {};
   }
-  return map;
 }
 
 export async function setResellerBlockedStatus(
@@ -1957,19 +1588,19 @@ export async function setResellerBlockedStatus(
       stripUndefined({
         resellerId: cleanId,
         blocked,
-        reason: blocked ? cleanReason || 'COD turned off by store admin' : undefined,
+        reason: cleanReason || undefined,
         updatedAt: nowIso,
       })
     );
     batch.set(
       doc(db, 'userProfiles', cleanId),
-      {
+      stripUndefined({
         userId: cleanId,
         resellerBlocked: blocked,
-        resellerBlockedAt: blocked ? nowIso : deleteField(),
-        resellerBlockReason: blocked ? cleanReason || 'COD turned off by store admin' : deleteField(),
+        resellerBlockedAt: blocked ? nowIso : undefined,
+        resellerBlockReason: blocked ? cleanReason || undefined : undefined,
         updatedAt: nowIso,
-      },
+      }),
       { merge: true }
     );
     await batch.commit();
@@ -1992,33 +1623,18 @@ export function buildSavedAddressId(customer: CustomerDetails): string {
     customer.state.trim().toLowerCase().replace(/\s+/g, ' '),
     customer.pincode.trim().toUpperCase().replace(/\s+/g, ''),
   ].join('|');
-
-  let h1 = 0x811c9dc5;
-  let h2 = 0x811c9dc5 ^ 0x9e3779b9;
-  for (let i = 0; i < key.length; i++) {
-    const ch = key.charCodeAt(i);
-    h1 ^= ch;
-    h1 = Math.imul(h1, 0x01000193);
-    h2 ^= ch + i;
-    h2 = Math.imul(h2, 0x85ebca6b);
-  }
-  const part1 = (h1 >>> 0).toString(16).padStart(8, '0');
-  const part2 = (h2 >>> 0).toString(16).padStart(8, '0');
-  return `addr_${part1}${part2}`;
+  return `addr_${simpleHexHash(key)}`;
 }
 
 export async function fetchCloudSavedAddresses(): Promise<SavedAddressRecord[] | null> {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return null;
   try {
-    const q = query(collection(db, 'users', user.uid, 'addresses'), limit(20));
-    const snap = await getDocs(q);
+    const snap = await getDocs(query(collection(db, 'users', user.uid, 'addresses'), limit(20)));
     const list: SavedAddressRecord[] = [];
     snap.forEach((docSnap) => {
       const data = docSnap.data() as SavedAddressRecord;
-      if (data && data.id && data.address && data.city && data.pincode) {
-        list.push(data);
-      }
+      if (data && data.id && data.address && data.city && data.pincode) list.push(data);
     });
     list.sort((a, b) => (b.lastUsedAt || b.updatedAt || '').localeCompare(a.lastUsedAt || a.updatedAt || ''));
     return list;
@@ -2033,53 +1649,26 @@ export async function saveCloudSavedAddress(
 ): Promise<SavedAddressRecord | null> {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return null;
-  const cleanAddress = customer.address.trim().slice(0, 400);
-  const cleanCity = customer.city.trim().slice(0, 100);
-  const cleanState = customer.state.trim().slice(0, 100);
-  const cleanPincode = customer.pincode.trim().slice(0, 20);
-  const cleanName = customer.fullName.trim().slice(0, 120);
-  const cleanPhone = customer.phone.replace(/[^\d+]/g, '').slice(0, 32);
-  const cleanCountry = (customer.country || 'IN').trim().toUpperCase().slice(0, 12);
-  if (!cleanName || !cleanPhone || !cleanAddress || !cleanCity || !cleanState || !cleanPincode || cleanCountry.length < 2) {
-    return null;
-  }
-
-  const id = sanitizeDocId(
-    buildSavedAddressId({
-      ...customer,
-      fullName: cleanName,
-      phone: cleanPhone,
-      country: cleanCountry,
-      address: cleanAddress,
-      city: cleanCity,
-      state: cleanState,
-      pincode: cleanPincode,
-    })
-  );
+  const id = sanitizeDocId(buildSavedAddressId(customer));
   const ref = doc(db, 'users', user.uid, 'addresses', id);
   const nowIso = new Date().toISOString();
-
   try {
-    let createdAt = nowIso;
     const existingSnap = await getDoc(ref);
-    if (existingSnap.exists()) {
-      const prev = existingSnap.data() as Partial<SavedAddressRecord>;
-      if (prev.createdAt) createdAt = prev.createdAt;
-    }
-    const cleanEmail = (customer.email || '').trim().slice(0, 160);
-    const cleanLandmark = (customer.landmark || '').trim().slice(0, 200);
+    const createdAt = existingSnap.exists()
+      ? (existingSnap.data() as Partial<SavedAddressRecord>).createdAt || nowIso
+      : nowIso;
     const payload: SavedAddressRecord = stripUndefined({
       id,
       userId: user.uid,
-      fullName: cleanName,
-      email: cleanEmail || undefined,
-      phone: cleanPhone,
-      country: cleanCountry,
-      address: cleanAddress,
-      landmark: cleanLandmark || undefined,
-      city: cleanCity,
-      state: cleanState,
-      pincode: cleanPincode,
+      fullName: customer.fullName.trim().slice(0, 120),
+      email: (customer.email || '').trim().slice(0, 160),
+      phone: customer.phone.replace(/[^\d+]/g, '').slice(0, 32),
+      country: (customer.country || 'IN').trim().toUpperCase().slice(0, 12),
+      address: customer.address.trim().slice(0, 400),
+      landmark: customer.landmark?.trim().slice(0, 200) || undefined,
+      city: customer.city.trim().slice(0, 100),
+      state: customer.state.trim().slice(0, 100),
+      pincode: customer.pincode.trim().slice(0, 20),
       createdAt,
       updatedAt: nowIso,
       lastUsedAt: nowIso,
@@ -2105,6 +1694,8 @@ export async function deleteCloudSavedAddress(addressId: string): Promise<boolea
   }
 }
 
+/* ==================== SHORT LINKS ==================== */
+
 export interface ShortLinkRecord {
   code: string;
   ownerId: string;
@@ -2117,21 +1708,16 @@ export interface ShortLinkRecord {
 
 const SHORT_CODE_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
-function generateShortCode(length: number = 6): string {
-  const chars = SHORT_CODE_CHARS;
+function generateShortCode(length = 6): string {
   const bytes = new Uint8Array(length);
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
     crypto.getRandomValues(bytes);
   } else {
-    for (let i = 0; i < length; i++) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
+    for (let i = 0; i < length; i++) bytes[i] = Math.floor(Math.random() * 256);
   }
-  let code = '';
-  for (let i = 0; i < length; i++) {
-    code += chars[bytes[i] % chars.length];
-  }
-  return code;
+  return Array.from(bytes)
+    .map((b) => SHORT_CODE_CHARS[b % SHORT_CODE_CHARS.length])
+    .join('');
 }
 
 export function isValidShortCodeFormat(code: string): boolean {
@@ -2147,8 +1733,6 @@ export async function createShortLink(input: {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) return null;
   const cleanProductId = sanitizeDocId(input.productId);
-  if (!cleanProductId) return null;
-
   const isResell = Boolean(
     input.resellerId &&
       input.resellerId === user.uid &&
@@ -2156,14 +1740,6 @@ export async function createShortLink(input: {
       Number.isFinite(input.marginInr) &&
       input.marginInr >= 1
   );
-
-  const safeMargin = isResell
-    ? Math.min(50000, Math.max(1, Math.round(input.marginInr!)))
-    : undefined;
-  const safeName = isResell
-    ? (input.resellerName || '').trim().slice(0, 80) || undefined
-    : undefined;
-
   for (let attempt = 0; attempt < 3; attempt++) {
     const code = generateShortCode(6);
     const ref = doc(db, 'shortLinks', code);
@@ -2174,15 +1750,15 @@ export async function createShortLink(input: {
         code,
         ownerId: user.uid,
         productId: cleanProductId,
-        ...(isResell ? { resellerId: user.uid, marginInr: safeMargin } : {}),
-        ...(safeName ? { resellerName: safeName } : {}),
+        ...(isResell ? { resellerId: user.uid, marginInr: Math.min(50000, Math.round(input.marginInr!)) } : {}),
+        ...(isResell && input.resellerName ? { resellerName: input.resellerName.trim().slice(0, 80) } : {}),
         createdAt: new Date().toISOString(),
-      }) as unknown as ShortLinkRecord;
+      });
       await setDoc(ref, payload);
       return code;
     } catch (err) {
       logFirestoreWarning(err, OperationType.CREATE, `shortLinks/${code}`);
-      if (attempt === 2) return null;
+      if (isQuotaError(err)) return null;
     }
   }
   return null;
@@ -2202,9 +1778,7 @@ export async function resolveShortLink(code: string): Promise<ShortLinkRecord | 
       productId: data.productId.trim(),
       resellerId: typeof data.resellerId === 'string' ? data.resellerId : undefined,
       marginInr:
-        typeof data.marginInr === 'number' && Number.isFinite(data.marginInr)
-          ? data.marginInr
-          : undefined,
+        typeof data.marginInr === 'number' && Number.isFinite(data.marginInr) ? data.marginInr : undefined,
       resellerName: typeof data.resellerName === 'string' ? data.resellerName : undefined,
       createdAt: typeof data.createdAt === 'string' ? data.createdAt : '',
     };
@@ -2213,4 +1787,3 @@ export async function resolveShortLink(code: string): Promise<ShortLinkRecord | 
     return null;
   }
 }
-

@@ -18,6 +18,7 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
+
 function createFirestoreDb() {
   try {
     return initializeFirestore(
@@ -33,6 +34,7 @@ function createFirestoreDb() {
     return getFirestore(app, firebaseConfig.firestoreDatabaseId);
   }
 }
+
 export const db = createFirestoreDb();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();

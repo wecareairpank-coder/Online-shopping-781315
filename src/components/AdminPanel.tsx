@@ -68,6 +68,7 @@ import {
   saveCloudProduct,
   saveCloudSettings,
   setResellerBlockedStatus,
+  setServerAdminToken,
   subscribeAllUserProfiles,
   subscribeAllWithdrawals,
   syncAllCatalogToCloud,
@@ -297,18 +298,16 @@ async function encodeHdDataUrl(
 }
 
 /**
- * Browser-mode HD uploader: preserves original untouched bytes for small photos
- * and encodes larger photos at Full HD (1920px, high-quality smoothing, 0.90 quality).
+ * Lightweight HD uploader optimized for Free Firebase Spark + GitHub Pages:
+ * converts photos to crisp compact WebP (960px, q=0.74) so Firestore docs stay tiny
+ * and consume far fewer 4 KiB read units while staying sharp on mobile & desktop.
  */
 async function compressImageToDataUrl(file: File, compactForMulti = false): Promise<string> {
   const rawUrl = await fileToDataUrl(file);
-  if (!compactForMulti && file.size <= 420 * 1024) {
-    return rawUrl;
-  }
   if (compactForMulti) {
-    return encodeHdDataUrl(rawUrl, 'image/jpeg', 960, 0.72);
+    return encodeHdDataUrl(rawUrl, 'image/webp', 880, 0.72);
   }
-  return encodeHdDataUrl(rawUrl, file.type, 1920, 0.90);
+  return encodeHdDataUrl(rawUrl, 'image/webp', 960, 0.76);
 }
 
 export function AdminPanel({
@@ -412,7 +411,16 @@ export function AdminPanel({
   }, []);
 
   useEffect(() => {
-    if (!cloudUser || !isVerifiedAdminEmail(cloudUser)) {
+    setServerAdminToken(token);
+    return () => {
+      if (!token) setServerAdminToken(null);
+    };
+  }, [token]);
+
+  const isCloudAdminUser = Boolean(cloudUser && isVerifiedAdminEmail(cloudUser));
+
+  useEffect(() => {
+    if (!isCloudAdminUser) {
       setWithdrawals([]);
       setReferrals([]);
       setResellerOrders([]);
@@ -466,7 +474,7 @@ export function AdminPanel({
       unsubWithdrawals();
       unsubProfiles();
     };
-  }, [cloudUser]);
+  }, [isCloudAdminUser]);
 
   // Reuse live settings passed from App.tsx (zero duplicate Firestore listeners)
   useEffect(() => {
@@ -561,8 +569,18 @@ export function AdminPanel({
 
   const loadOverview = useCallback(
     async (bearer: string) => {
-      if (bearer === 'local-mode') {
+      if (bearer === 'local-mode' || bearer === 'cloud-admin') {
         loadLocalOverview();
+        if (bearer === 'cloud-admin' || isVerifiedAdminEmail(auth.currentUser)) {
+          const cloudOrders = await fetchCloudOrders();
+          if (cloudOrders) {
+            const sorted = [...cloudOrders].sort((a, b) =>
+              (b.createdAt || '').localeCompare(a.createdAt || '')
+            );
+            setOrders(sorted);
+            onOrdersUpdated?.(sorted);
+          }
+        }
         return;
       }
       const res = await fetch('./api/admin/overview', {
@@ -581,9 +599,7 @@ export function AdminPanel({
         razorpayConfigured: boolean;
         managedByEnv: boolean;
       };
-      if (!hasLoadedCloudProductsRef.current) {
-        setProducts(hydrateProductImages(data.products));
-      }
+      setProducts(hydrateProductImages(data.products));
       setSettings(data.settings);
       setOrders(data.orders);
       setAuthStatus((prev) => ({
@@ -592,7 +608,7 @@ export function AdminPanel({
         managedByEnv: data.managedByEnv,
       }));
     },
-    [loadLocalOverview]
+    [loadLocalOverview, onOrdersUpdated]
   );
 
   useEffect(() => {
@@ -667,7 +683,7 @@ export function AdminPanel({
   };
 
   const handleLogout = async () => {
-    if (token && token !== 'local-mode') {
+    if (token && token !== 'local-mode' && token !== 'cloud-admin') {
       try {
         await fetch('./api/admin/logout', {
           method: 'POST',
@@ -677,6 +693,10 @@ export function AdminPanel({
         // ignore network error on logout
       }
     }
+    if (auth.currentUser) {
+      await signOutFirebase().catch(() => {});
+    }
+    setServerAdminToken(null);
     setToken(null);
     setFormOpen(false);
     await checkStatus();
@@ -826,14 +846,14 @@ export function AdminPanel({
           continue;
         }
 
-        if (!authStatus.serverAvailable) {
+        if (!authStatus.serverAvailable || token === 'cloud-admin' || isVerifiedAdminEmail(auth.currentUser)) {
           if (autoCleanHd) {
             const processed = await processProductImage(file, {
               removeSerial: true,
               enhanceHd: true,
-              maxSide: useCompact ? 1100 : 1440,
-              minLongSide: useCompact ? 960 : 1080,
-              quality: useCompact ? 0.85 : 0.9,
+              maxSide: useCompact ? 880 : 960,
+              minLongSide: 720,
+              quality: useCompact ? 0.72 : 0.76,
             });
             if (processed.serialRemoved) serialRemovedCount++;
             uploadedUrls.push(processed.dataUrl);
@@ -918,9 +938,9 @@ export function AdminPanel({
         const processed = await processProductImage(src, {
           removeSerial: true,
           enhanceHd: true,
-          maxSide: authStatus.serverAvailable ? 1440 : 1100,
-          minLongSide: authStatus.serverAvailable ? 1080 : 960,
-          quality: authStatus.serverAvailable ? 0.88 : 0.85,
+          maxSide: 960,
+          minLongSide: 720,
+          quality: 0.76,
         });
         if (processed.serialRemoved) serialRemovedCount++;
         if (processed.enhanced) enhancedCount++;
@@ -1041,14 +1061,14 @@ export function AdminPanel({
           continue;
         }
         let imageUrl = '';
-        if (!authStatus.serverAvailable) {
+        if (!authStatus.serverAvailable || token === 'cloud-admin' || isVerifiedAdminEmail(auth.currentUser)) {
           if (autoCleanHd) {
             const processed = await processProductImage(file, {
               removeSerial: true,
               enhanceHd: true,
-              maxSide: 1100,
-              minLongSide: 960,
-              quality: 0.85,
+              maxSide: 880,
+              minLongSide: 720,
+              quality: 0.72,
             });
             if (processed.serialRemoved) serialRemovedCount++;
             imageUrl = processed.dataUrl;
@@ -1438,7 +1458,8 @@ export function AdminPanel({
         return;
       }
 
-      if (!authStatus.serverAvailable) {
+      const isCloudAdmin = isVerifiedAdminEmail(auth.currentUser);
+      if (!authStatus.serverAvailable || token === 'cloud-admin' || isCloudAdmin) {
         const buildList = (imgs: string[]): Product[] => {
           const itemPayload = { ...payload, imageUrl: imgs[0] || undefined, images: imgs };
           return isEdit
@@ -1454,10 +1475,9 @@ export function AdminPanel({
         };
 
         let nextList = buildList(finalImages);
-        const isCloudAdmin = isVerifiedAdminEmail(auth.currentUser);
         let cloudSynced = false;
 
-        // Cloud-first save for verified admins: never let the 5 MB browser localStorage limit block uploads
+        // Cloud-first save to Firebase Firestore for verified Google Admins (works on GitHub Pages & preview!)
         if (isCloudAdmin) {
           const cloudHydrated = hydrateProductImages(nextList);
           const cloudTarget = isEdit
@@ -1473,9 +1493,9 @@ export function AdminPanel({
                 targetProductId: cloudTarget.id,
                 imageUrl: cloudTarget.imageUrl,
               });
-              // Save full catalog to IndexedDB (unlimited capacity) + best-effort localStorage cache
               void saveCatalogToIdb(nextList);
               writeLocalJson(LOCAL_CATALOG_KEY, nextList);
+              window.dispatchEvent(new CustomEvent('brandstore:catalog-updated'));
               setProducts(cloudHydrated);
               onCatalogUpdated(cloudHydrated, settings);
               setImageUrlDraft('');
@@ -1484,21 +1504,21 @@ export function AdminPanel({
                 type: 'ok',
                 text: isEdit
                   ? 'Product updated & synced to Firebase Cloud!'
-                  : 'Product uploaded & synced to Firebase Cloud!',
+                  : 'Product uploaded & live in Firebase Cloud!',
               });
               return;
             }
           }
         }
 
-        // Offline / non-cloud fallback: save into browser localStorage with adaptive compression
+        // Fallback: save to IndexedDB + localStorage with compact WebP compression
+        void saveCatalogToIdb(nextList);
         let saved = writeLocalJson(LOCAL_CATALOG_KEY, nextList);
         if (!saved && finalImages.some((u) => u.startsWith('data:image/'))) {
           const steps: Array<[number, number]> = [
-            [1440, 0.85],
-            [1200, 0.80],
-            [960, 0.78],
-            [720, 0.72],
+            [900, 0.72],
+            [800, 0.68],
+            [680, 0.62],
           ];
           for (const [maxSide, quality] of steps) {
             const optimized = await Promise.all(
@@ -1509,39 +1529,26 @@ export function AdminPanel({
               )
             );
             nextList = buildList(optimized);
+            void saveCatalogToIdb(nextList);
             saved = writeLocalJson(LOCAL_CATALOG_KEY, nextList);
             if (saved) break;
           }
         }
 
-        if (!saved) {
-          setNotice({
-            type: 'error',
-            text: isCloudAdmin
-              ? 'Firebase Cloud sync failed — check your internet connection or try smaller photos / https:// links.'
-              : 'Browser storage full — sign in with your Google admin account to save unlimited products to Firebase Cloud.',
-          });
-          return;
-        }
-
         const hydrated = hydrateProductImages(nextList);
+        window.dispatchEvent(new CustomEvent('brandstore:catalog-updated'));
         setProducts(hydrated);
         onCatalogUpdated(hydrated, settings);
         setImageUrlDraft('');
         setFormOpen(false);
-        setNotice(
-          isCloudAdmin
-            ? {
-                type: 'error',
-                text: 'Saved in this browser, but Firebase Cloud sync failed. Try smaller photos or https:// image links.',
-              }
-            : {
-                type: 'ok',
-                text: isEdit
-                  ? 'Product updated in this browser.'
-                  : 'Product added in this browser.',
-              }
-        );
+        setNotice({
+          type: isCloudAdmin && !cloudSynced ? 'error' : 'ok',
+          text: isCloudAdmin && !cloudSynced
+            ? 'Saved on this device — tap Connect/Sync Catalog when Firebase is ready.'
+            : isEdit
+              ? 'Product updated on this device.'
+              : 'Product added on this device.',
+        });
         return;
       }
 
@@ -1565,32 +1572,21 @@ export function AdminPanel({
       const savedTarget = isEdit
         ? hydrated.find((p) => p.id === form.id)
         : hydrated[0];
-      let cloudSynced = false;
-      let attemptedCloud = false;
-      if (savedTarget && isVerifiedAdminEmail(auth.currentUser)) {
-        attemptedCloud = true;
-        cloudSynced = await saveCloudProduct(savedTarget);
-        if (cloudSynced) {
-          void broadcastStoreNotification({
-            title: isEdit ? 'Product Updated!' : 'New Product Added!',
-            message: `${savedTarget.name} · ${formatInr(savedTarget.priceInr)}${isEdit ? ' has been updated.' : ' is now live in the store!'}`,
-            type: isEdit ? 'product_update' : 'product',
-            targetProductId: savedTarget.id,
-            imageUrl: savedTarget.imageUrl,
-          });
-        }
+      if (savedTarget) {
+        void broadcastStoreNotification({
+          title: isEdit ? 'Product Updated!' : 'New Product Added!',
+          message: `${savedTarget.name} · ${formatInr(savedTarget.priceInr)}${isEdit ? ' has been updated.' : ' is now live in the store!'}`,
+          type: isEdit ? 'product_update' : 'product',
+          targetProductId: savedTarget.id,
+          imageUrl: savedTarget.imageUrl,
+        });
       }
       setProducts(hydrated);
       onCatalogUpdated(hydrated, settings);
+      void saveCatalogToIdb(data.products);
+      window.dispatchEvent(new CustomEvent('brandstore:catalog-updated'));
       setFormOpen(false);
-      setNotice(
-        attemptedCloud && !cloudSynced
-          ? {
-              type: 'error',
-              text: 'Saved on server, but Firebase Cloud sync failed. Try smaller photos or https:// links.',
-            }
-          : { type: 'ok', text: isEdit ? 'Product updated.' : 'Product added to store.' }
-      );
+      setNotice({ type: 'ok', text: isEdit ? 'Product updated on server.' : 'Product added to store.' });
     } catch {
       setNotice({ type: 'error', text: 'Network error while saving product.' });
     } finally {
@@ -1600,19 +1596,22 @@ export function AdminPanel({
 
   const handleDeleteProduct = async (product: Product) => {
     if (!token || !settings) return;
-    if (!authStatus.serverAvailable) {
+    if (!authStatus.serverAvailable || token === 'cloud-admin' || isVerifiedAdminEmail(auth.currentUser)) {
       const nextList = products.filter((p) => p.id !== product.id);
       void saveCatalogToIdb(nextList);
       writeLocalJson(LOCAL_CATALOG_KEY, nextList);
       const hydrated = hydrateProductImages(nextList);
       if (isVerifiedAdminEmail(auth.currentUser)) {
-        void deleteCloudProduct(product.id);
-        void broadcastStoreNotification({
-          type: 'product_update',
-          title: 'Catalog Updated',
-          message: `${product.name} is no longer available. Check out our latest products!`,
-        });
+        const deleted = await deleteCloudProduct(product.id);
+        if (deleted) {
+          void broadcastStoreNotification({
+            type: 'product_update',
+            title: 'Catalog Updated',
+            message: `${product.name} is no longer available. Check out our latest products!`,
+          });
+        }
       }
+      window.dispatchEvent(new CustomEvent('brandstore:catalog-updated'));
       setProducts(hydrated);
       onCatalogUpdated(hydrated, settings);
       setNotice({ type: 'ok', text: `Deleted ${product.name}.` });
@@ -1629,16 +1628,15 @@ export function AdminPanel({
         return;
       }
       const hydrated = hydrateProductImages(data.products);
-      if (isVerifiedAdminEmail(auth.currentUser)) {
-        void deleteCloudProduct(product.id);
-        void broadcastStoreNotification({
-          type: 'product_update',
-          title: 'Catalog Updated',
-          message: `${product.name} is no longer available. Check out our latest products!`,
-        });
-      }
+      void broadcastStoreNotification({
+        type: 'product_update',
+        title: 'Catalog Updated',
+        message: `${product.name} is no longer available. Check out our latest products!`,
+      });
       setProducts(hydrated);
       onCatalogUpdated(hydrated, settings);
+      void saveCatalogToIdb(data.products);
+      window.dispatchEvent(new CustomEvent('brandstore:catalog-updated'));
       setNotice({ type: 'ok', text: `Deleted ${product.name}.` });
     } catch {
       setNotice({ type: 'error', text: 'Network error while deleting product.' });
@@ -1663,23 +1661,30 @@ export function AdminPanel({
     if (!token || !settings) return;
     setSavingSettings(true);
     try {
-      if (!authStatus.serverAvailable) {
+      if (!authStatus.serverAvailable || token === 'cloud-admin' || isVerifiedAdminEmail(auth.currentUser)) {
         const cleanSettings: StoreSettings = {
           ...settings,
           codEnabled: Boolean(settings.codEnabled),
         };
         writeLocalJson(LOCAL_SETTINGS_KEY, cleanSettings);
+        let synced = false;
         if (isVerifiedAdminEmail(auth.currentUser)) {
-          void saveCloudSettings(cleanSettings);
-          void broadcastStoreNotification({
-            title: 'Store Offers & Settings Updated!',
-            message: `Check out the latest updates: ${cleanSettings.promoCode} (${cleanSettings.promoDiscountPercent}% off prepaid), ₹${cleanSettings.referralRewardInr ?? 50} referral bonus & ₹${cleanSettings.reviewMediaRewardInr ?? 10} photo/video review reward!`,
-            type: 'settings',
-          });
+          synced = await saveCloudSettings(cleanSettings);
+          if (synced) {
+            void broadcastStoreNotification({
+              title: 'Store Offers & Settings Updated!',
+              message: `Check out the latest updates: ${cleanSettings.promoCode} (${cleanSettings.promoDiscountPercent}% off prepaid), ₹${cleanSettings.referralRewardInr ?? 50} referral bonus & ₹${cleanSettings.reviewMediaRewardInr ?? 10} photo/video review reward!`,
+              type: 'settings',
+            });
+          }
         }
+        window.dispatchEvent(new CustomEvent('brandstore:catalog-updated'));
         setSettings(cleanSettings);
         onCatalogUpdated(products, cleanSettings);
-        setNotice({ type: 'ok', text: 'Settings saved.' });
+        setNotice({
+          type: 'ok',
+          text: synced ? 'Settings saved & synced to Firebase Cloud!' : 'Settings saved on this device.',
+        });
         return;
       }
       const res = await fetch('./api/admin/settings', {
@@ -1695,17 +1700,15 @@ export function AdminPanel({
         setNotice({ type: 'error', text: data.error || 'Could not save settings.' });
         return;
       }
-      if (isVerifiedAdminEmail(auth.currentUser)) {
-        void saveCloudSettings(data.settings);
-        void broadcastStoreNotification({
-          title: 'Store Offers & Settings Updated!',
-          message: `Check out the latest updates: ${data.settings.promoCode} (${data.settings.promoDiscountPercent}% off prepaid), ₹${data.settings.referralRewardInr ?? 50} referral bonus & ₹${data.settings.reviewMediaRewardInr ?? 10} photo/video review reward!`,
-          type: 'settings',
-        });
-      }
+      void broadcastStoreNotification({
+        title: 'Store Offers & Settings Updated!',
+        message: `Check out the latest updates: ${data.settings.promoCode} (${data.settings.promoDiscountPercent}% off prepaid), ₹${data.settings.referralRewardInr ?? 50} referral bonus & ₹${data.settings.reviewMediaRewardInr ?? 10} photo/video review reward!`,
+        type: 'settings',
+      });
       setSettings(data.settings);
       onCatalogUpdated(products, data.settings);
-      setNotice({ type: 'ok', text: 'Payment & store settings saved.' });
+      window.dispatchEvent(new CustomEvent('brandstore:catalog-updated'));
+      setNotice({ type: 'ok', text: 'Payment & store settings saved on server.' });
     } catch {
       setNotice({ type: 'error', text: 'Network error while saving settings.' });
     } finally {
@@ -1747,7 +1750,7 @@ export function AdminPanel({
     setSavingOrderId(order.orderNumber);
     const updatedAt = new Date().toISOString();
 
-    if (!authStatus.serverAvailable) {
+    if (!authStatus.serverAvailable || token === 'cloud-admin' || isVerifiedAdminEmail(auth.currentUser)) {
       const nextOrders: OrderRecord[] = orders.map((o) =>
         o.orderNumber === order.orderNumber
           ? {
@@ -1938,6 +1941,37 @@ export function AdminPanel({
                   : 'Sign In to Admin'}
             </button>
           </form>
+
+          {!authStatus.serverAvailable && (
+            <div className="mt-5 border-t border-black/10 pt-4 dark:border-white/12">
+              <button
+                type="button"
+                disabled={authSubmitting}
+                onClick={async () => {
+                  setAuthError(null);
+                  setAuthSubmitting(true);
+                  try {
+                    const user = await signInWithGoogle();
+                    if (!user || !isVerifiedAdminEmail(user)) {
+                      setAuthError('Please sign in with an authorized admin Google account.');
+                      setAuthSubmitting(false);
+                      return;
+                    }
+                    setToken('cloud-admin');
+                    await loadOverview('cloud-admin');
+                  } catch {
+                    setAuthError('Could not complete Google sign-in. Please try again.');
+                  } finally {
+                    setAuthSubmitting(false);
+                  }
+                }}
+                className="flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-semibold text-[#111827] hover:bg-neutral-50 disabled:opacity-60 dark:border-white/20 dark:bg-[#1E1E1E] dark:text-white dark:hover:bg-[#262626]"
+              >
+                <Cloud className="h-4 w-4 text-[#0284C7]" aria-hidden="true" />
+                <span>Sign in with Google Admin</span>
+              </button>
+            </div>
+          )}
         </div>
       </section>
     );
@@ -1976,163 +2010,181 @@ export function AdminPanel({
         </div>
       )}
 
-      {/* Compact Admin Action Bar: Sync Catalog, Pull Orders, Sign out */}
+      {/* Compact Admin Action Bar: Connect Google Cloud / Sync Catalog, Pull Orders, Export Backup, Sign out */}
       <div className="mt-5 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-white/12 dark:bg-[#121212]">
-        {!cloudUser ? (
-          <>
-            <button
-              type="button"
-              disabled={cloudBusy}
-              onClick={async () => {
-                setCloudBusy(true);
-                try {
-                  const u = await signInWithGoogle();
-                  if (u && isVerifiedAdminEmail(u)) {
-                    setNotice({ type: 'ok', text: `Connected to Firebase as ${u.email}!` });
-                    const cloudOrders = await fetchCloudOrders();
-                    if (cloudOrders && cloudOrders.length > 0) {
-                      setOrders((prev) => {
-                        const map = new Map<string, OrderRecord>();
-                        for (const o of cloudOrders) map.set(o.orderNumber, o);
-                        for (const o of prev) {
-                          if (!map.has(o.orderNumber)) map.set(o.orderNumber, o);
-                        }
-                        const merged = Array.from(map.values()).sort((a, b) =>
-                          (b.createdAt || '').localeCompare(a.createdAt || '')
-                        );
-                        onOrdersUpdated?.(merged);
-                        return merged;
-                      });
-                    }
-                  } else if (u) {
-                    setNotice({
-                      type: 'error',
-                      text: `${u.email} is not listed as an admin account.`,
-                    });
-                  }
-                } catch {
-                  setNotice({ type: 'error', text: 'Google Sign-In was cancelled or blocked.' });
-                } finally {
-                  setCloudBusy(false);
+        {!isCloudAdminUser ? (
+          <button
+            type="button"
+            disabled={cloudBusy}
+            onClick={async () => {
+              setCloudBusy(true);
+              try {
+                const user = await signInWithGoogle();
+                if (!user || !isVerifiedAdminEmail(user)) {
+                  setNotice({
+                    type: 'error',
+                    text: 'Please sign in with your verified admin Google account.',
+                  });
+                  return;
                 }
-              }}
-              className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-full bg-[#0284C7] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#0369A1] disabled:opacity-60"
-            >
-              <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{cloudBusy ? 'Connecting...' : 'Connect Google Cloud'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="inline-flex min-h-[34px] cursor-pointer items-center rounded-full px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-neutral-400 dark:hover:bg-[#262626]"
-            >
-              Sign out
-            </button>
-          </>
+                setNotice({ type: 'ok', text: 'Google Cloud connected! Tap Sync Catalog to push any unsynced products.' });
+                const cloudOrders = await fetchCloudOrders();
+                if (cloudOrders) {
+                  const sorted = [...cloudOrders].sort((a, b) =>
+                    (b.createdAt || '').localeCompare(a.createdAt || '')
+                  );
+                  setOrders(sorted);
+                  onOrdersUpdated?.(sorted);
+                }
+              } catch {
+                setNotice({ type: 'error', text: 'Could not connect Google Cloud.' });
+              } finally {
+                setCloudBusy(false);
+              }
+            }}
+            className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full bg-[#0284C7] px-3.5 py-1 text-xs font-bold text-white hover:bg-[#0369A1] disabled:opacity-60"
+          >
+            <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{cloudBusy ? 'Connecting...' : 'Connect Google Cloud'}</span>
+          </button>
         ) : (
-          <>
-            {isVerifiedAdminEmail(cloudUser) && settings && (
-              <>
-                <button
-                  type="button"
-                  disabled={cloudBusy}
-                  onClick={async () => {
-                    setCloudBusy(true);
-                    const cloudFetch = await fetchCloudCatalogDetailed();
-                    if (cloudFetch.error && !cloudFetch.products) {
-                      setCloudBusy(false);
-                      setNotice({
-                        type: 'error',
-                        text: cloudFetch.error,
-                      });
-                      return;
+          settings && (
+            <>
+              <button
+                type="button"
+                disabled={cloudBusy}
+                onClick={async () => {
+                  setCloudBusy(true);
+                  const idbCache = (await loadCatalogFromIdb()) ?? [];
+                  const localCache = readLocalJson<Product[]>(LOCAL_CATALOG_KEY, []);
+                  const cloudFetch = await fetchCloudCatalogDetailed();
+                  // Keep cached products visible even if daily free quota is reached!
+                  if (cloudFetch.error && !cloudFetch.products) {
+                    const fallbackList =
+                      products.length > 0 ? products : idbCache.length > 0 ? idbCache : localCache;
+                    if (fallbackList.length > 0) {
+                      const hydrated = hydrateProductImages(fallbackList);
+                      setProducts(hydrated);
+                      onCatalogUpdated(hydrated, settings);
                     }
-                    const cloudList = cloudFetch.products ?? [];
-                    const idbCache = (await loadCatalogFromIdb()) ?? [];
-                    const localCache = readLocalJson<Product[]>(LOCAL_CATALOG_KEY, []);
-                    const mergedMap = new Map<string, Product>();
-                    for (const p of localCache) {
-                      if (p && p.id && p.name) mergedMap.set(p.id, p);
-                    }
-                    for (const p of idbCache) {
-                      if (p && p.id && p.name) mergedMap.set(p.id, p);
-                    }
-                    for (const p of products) {
-                      if (p && p.id && p.name) mergedMap.set(p.id, p);
-                    }
-                    for (const p of cloudList) {
-                      if (p && p.id && p.name) mergedMap.set(p.id, p);
-                    }
-                    const merged = Array.from(mergedMap.values());
-                    const hydratedMerged = hydrateProductImages(merged);
-                    if (hydratedMerged.length > 0) {
-                      hasLoadedCloudProductsRef.current = cloudList.length > 0;
-                      setProducts(hydratedMerged);
-                      onCatalogUpdated(hydratedMerged, settings);
-                      void saveCatalogToIdb(merged);
-                    }
-                    const res = await syncAllCatalogToCloud(merged, settings);
+                    setCloudBusy(false);
+                    setNotice({ type: 'error', text: cloudFetch.error });
+                    return;
+                  }
+                  const cloudList = cloudFetch.products ?? [];
+                  const cloudIds = new Set(cloudList.map((p) => p.id));
+                  // Smart quota-safe merge: ONLY upload products missing from Firebase Cloud
+                  const localCandidatesMap = new Map<string, Product>();
+                  for (const p of localCache) {
+                    if (p && p.id && p.name && !cloudIds.has(p.id)) localCandidatesMap.set(p.id, p);
+                  }
+                  for (const p of idbCache) {
+                    if (p && p.id && p.name && !cloudIds.has(p.id)) localCandidatesMap.set(p.id, p);
+                  }
+                  for (const p of products) {
+                    if (p && p.id && p.name && !cloudIds.has(p.id)) localCandidatesMap.set(p.id, p);
+                  }
+                  const missingInCloud = Array.from(localCandidatesMap.values());
+                  if (missingInCloud.length > 0) {
+                    const res = await syncAllCatalogToCloud(missingInCloud, settings);
+                    const nextList = [...missingInCloud, ...cloudList];
+                    const hydrated = hydrateProductImages(nextList);
+                    setProducts(hydrated);
+                    onCatalogUpdated(hydrated, settings);
+                    void saveCatalogToIdb(nextList);
+                    window.dispatchEvent(new CustomEvent('brandstore:catalog-updated'));
                     setCloudBusy(false);
                     setNotice(
                       res.ok
                         ? {
                             type: 'ok',
-                            text: `Synced ${res.syncedCount} products (Cloud had ${cloudList.length}) & settings!`,
+                            text: `Cloud synced! ${nextList.length} products ready (${res.syncedCount} new uploaded).`,
                           }
-                        : {
-                            type: 'error',
-                            text: res.error || 'Cloud sync failed. Check connection and try again.',
-                          }
+                        : { type: 'error', text: res.error || 'Could not sync missing products to cloud.' }
                     );
-                  }}
-                  className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full bg-[#1B9E00] px-3.5 py-1 text-xs font-bold text-white hover:bg-[#158000] disabled:opacity-60"
-                >
-                  <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{cloudBusy ? 'Syncing...' : 'Sync Catalog'}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={cloudBusy}
-                  onClick={async () => {
-                    setCloudBusy(true);
-                    const cloudOrders = await fetchCloudOrders();
+                  } else {
+                    const hydrated = hydrateProductImages(cloudList);
+                    setProducts(hydrated);
+                    onCatalogUpdated(hydrated, settings);
+                    void saveCatalogToIdb(cloudList);
+                    window.dispatchEvent(new CustomEvent('brandstore:catalog-updated'));
                     setCloudBusy(false);
-                    if (!cloudOrders) {
-                      setNotice({ type: 'error', text: 'Could not pull orders from Firebase.' });
-                      return;
-                    }
-                    const map = new Map<string, OrderRecord>();
-                    for (const o of cloudOrders) map.set(o.orderNumber, o);
-                    for (const o of orders) {
-                      if (!map.has(o.orderNumber)) map.set(o.orderNumber, o);
-                    }
-                    const merged = Array.from(map.values()).sort((a, b) =>
-                      (b.createdAt || '').localeCompare(a.createdAt || '')
-                    );
-                    setOrders(merged);
-                    onOrdersUpdated?.(merged);
-                    setNotice({ type: 'ok', text: `Synced ${cloudOrders.length} cloud orders.` });
-                  }}
-                  className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-[#111827] ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white dark:ring-white/10"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${cloudBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
-                  <span>Pull Orders</span>
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={async () => {
-                await signOutFirebase();
-                await handleLogout();
-                setNotice({ type: 'ok', text: 'Signed out.' });
-              }}
-              className="inline-flex min-h-[34px] cursor-pointer items-center rounded-full px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-neutral-400 dark:hover:bg-[#262626]"
-            >
-              Sign out
-            </button>
-          </>
+                    setNotice({
+                      type: 'ok',
+                      text: `Catalog up to date — ${cloudList.length} products in Firebase Cloud.`,
+                    });
+                  }
+                }}
+                className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full bg-[#1B9E00] px-3.5 py-1 text-xs font-bold text-white hover:bg-[#158000] disabled:opacity-60"
+              >
+                <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{cloudBusy ? 'Syncing...' : 'Sync Catalog'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={cloudBusy}
+                onClick={async () => {
+                  setCloudBusy(true);
+                  const cloudOrders = await fetchCloudOrders();
+                  setCloudBusy(false);
+                  if (!cloudOrders) {
+                    setNotice({ type: 'error', text: 'Could not pull orders from Firebase Cloud.' });
+                    return;
+                  }
+                  const sorted = [...cloudOrders].sort((a, b) =>
+                    (b.createdAt || '').localeCompare(a.createdAt || '')
+                  );
+                  setOrders(sorted);
+                  onOrdersUpdated?.(sorted);
+                  setNotice({ type: 'ok', text: `Loaded ${sorted.length} orders from Firebase Cloud.` });
+                }}
+                className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-[#111827] ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white dark:ring-white/10"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${cloudBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+                <span>Pull Orders</span>
+              </button>
+            </>
+          )
         )}
+        <button
+          type="button"
+          onClick={() => {
+            const backup = {
+              exportedAt: new Date().toISOString(),
+              settings,
+              products,
+              orders,
+              referrals,
+              resellerOrders,
+              withdrawals,
+              userProfiles,
+            };
+            const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `brand-store-backup-${new Date().toISOString().slice(0, 10)}.json`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+            setNotice({ type: 'ok', text: 'Store backup downloaded!' });
+          }}
+          className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-[#111827] ring-1 ring-slate-200 hover:bg-slate-200 dark:bg-[#1E1E1E] dark:text-white dark:ring-white/10"
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Export Backup</span>
+        </button>
+        <button
+          type="button"
+          onClick={async () => {
+            await handleLogout();
+            setNotice({ type: 'ok', text: 'Signed out.' });
+          }}
+          className="inline-flex min-h-[34px] cursor-pointer items-center rounded-full px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-neutral-400 dark:hover:bg-[#262626]"
+        >
+          Sign out
+        </button>
       </div>
 
       {/* Live 24h Pending Withdrawal Alert */}
@@ -5220,7 +5272,7 @@ export function AdminPanel({
                   </button>
                 </div>
                 <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
-                  Uploaded photos keep high HD quality for sharp product viewing and zoom. Leave URL empty if uploaded from gallery.
+                  Uploaded photos auto-compress to crisp WebP to save free Firebase quota. For even faster loading, you can paste free <span className="font-semibold">https://</span> links (ImgBB, PostImages, or Cloudinary).
                 </p>
 
                 {form.images.length > 0 && (
@@ -5529,8 +5581,12 @@ export function AdminPanel({
                 );
                 setOrders(nextOrders);
                 onOrdersUpdated?.(nextOrders);
-                if (!authStatus.serverAvailable) {
+                if (!authStatus.serverAvailable || token === 'cloud-admin' || isVerifiedAdminEmail(auth.currentUser)) {
                   writeLocalJson(LOCAL_ORDERS_KEY, nextOrders);
+                  const updatedTarget = nextOrders.find((o) => o.orderNumber === targetOrder.orderNumber);
+                  if (updatedTarget && isVerifiedAdminEmail(auth.currentUser)) {
+                    void saveCloudOrder(updatedTarget);
+                  }
                 } else if (token) {
                   void fetch(
                     `./api/admin/orders/${encodeURIComponent(targetOrder.orderNumber)}/email-log`,
