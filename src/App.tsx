@@ -46,10 +46,10 @@ import {
 import {
   buildSavedAddressId,
   createResellerOrdersForOrder,
-  createShortLink,
   deductWalletForOrder,
   deleteCloudSavedAddress,
   fetchCloudOrders,
+  fetchCloudProductById,
   fetchCloudProductStats,
   fetchCloudSavedAddresses,
   fetchCloudWishlist,
@@ -58,6 +58,7 @@ import {
   markReferralProcessingOnOrder,
   registerPendingReferral,
   resolveShortLink,
+  sanitizeDocId,
   saveCloudOrder,
   saveCloudSavedAddress,
   subscribeCloudNotifications,
@@ -84,7 +85,7 @@ import {
 } from './types';
 import { loadCatalogFromIdb, saveCatalogToIdb } from './utils/catalogIdbCache';
 import { detectVisitorCountryCode, guessInitialCountryCode } from './utils/countryDetect';
-import { buildProductShareUrl, buildShortCodeUrl } from './utils/orderHelpers';
+import { buildProductShareUrl } from './utils/orderHelpers';
 import {
   getNotificationPermission,
   playNotificationChime,
@@ -787,8 +788,8 @@ export default function App() {
     };
   }, [view, selectedProduct?.id]);
 
-  const shortLinkCacheRef = useRef<Map<string, string>>(new Map());
   const shortLinkResolvingRef = useRef<string | null>(null);
+  const directProductFetchedRef = useRef<string | null>(null);
   const [resolvedShortLink, setResolvedShortLink] = useState<{
     productId: string;
     resellerId?: string;
@@ -796,10 +797,27 @@ export default function App() {
     resellerName?: string;
   } | null>(null);
 
-  // Open product automatically when arriving via ?s=<code>, ?p=<id>, or legacy ?product=<id> link
+  // Open product automatically when arriving via ?s=<code>, ?p=<id>, ?product=<id>, or hash params
   useEffect(() => {
     if (handledDeepLinkRef.current) return;
-    const params = new URLSearchParams(window.location.search);
+
+    const readLinkParams = (): URLSearchParams => {
+      const merged = new URLSearchParams(window.location.search);
+      const rawHash = window.location.hash || '';
+      if (rawHash) {
+        const cleaned = rawHash.replace(/^#\/?/, '');
+        const queryPart = cleaned.includes('?') ? cleaned.slice(cleaned.indexOf('?') + 1) : cleaned;
+        if (queryPart.includes('=')) {
+          const hashParams = new URLSearchParams(queryPart);
+          hashParams.forEach((value, key) => {
+            if (!merged.has(key)) merged.set(key, value);
+          });
+        }
+      }
+      return merged;
+    };
+
+    const params = readLinkParams();
     const shortCode = params.get('s')?.trim();
     const directId = params.get('p')?.trim() || params.get('product')?.trim();
 
@@ -809,6 +827,7 @@ export default function App() {
       void resolveShortLink(shortCode).then((record) => {
         if (!record) {
           handledDeepLinkRef.current = true;
+          setToast({ text: 'Could not open this short link right now. Please try again or use a direct product link.' });
           return;
         }
         setResolvedShortLink({
@@ -826,8 +845,9 @@ export default function App() {
       handledDeepLinkRef.current = true;
       return;
     }
-    const found = catalog.find((p) => p.id === sharedId);
-    if (found) {
+
+    const openDeepLinkedProduct = (found: Product) => {
+      if (handledDeepLinkRef.current) return;
       handledDeepLinkRef.current = true;
       const resellerUid =
         resolvedShortLink?.resellerId ||
@@ -870,8 +890,32 @@ export default function App() {
       }
       setSelectedProduct(found);
       setView('product');
-      window.history.replaceState({ view: 'product', productId: found.id }, '');
+      window.history.replaceState({ view: 'product', productId: found.id, seq: 0 }, '');
       window.scrollTo({ top: 0, behavior: 'auto' });
+    };
+
+    const sanitizedSharedId = sanitizeDocId(sharedId);
+    const lowerSharedId = sharedId.toLowerCase();
+    const found =
+      catalog.find((p) => p.id === sharedId) ||
+      catalog.find((p) => sanitizeDocId(p.id) === sanitizedSharedId) ||
+      catalog.find((p) => p.id.trim().toLowerCase() === lowerSharedId);
+
+    if (found) {
+      openDeepLinkedProduct(found);
+      return;
+    }
+
+    // Cold-load fallback: fetch just this 1 product directly from Firestore so shared links open fast
+    if (directProductFetchedRef.current !== sharedId) {
+      directProductFetchedRef.current = sharedId;
+      void fetchCloudProductById(sharedId).then((cloudProduct) => {
+        if (!cloudProduct || handledDeepLinkRef.current) return;
+        setCatalog((prev) =>
+          prev.some((p) => p.id === cloudProduct.id) ? prev : [...prev, cloudProduct]
+        );
+        openDeepLinkedProduct(cloudProduct);
+      });
     }
   }, [catalog, resolvedShortLink]);
 
@@ -1146,17 +1190,7 @@ export default function App() {
   };
 
   const handleShareProduct = async (product: Product) => {
-    let shareUrl = shortLinkCacheRef.current.get(product.id) || '';
-    if (!shareUrl && firebaseUser?.emailVerified) {
-      const code = await createShortLink({ productId: product.id });
-      if (code) {
-        shareUrl = buildShortCodeUrl(code);
-        shortLinkCacheRef.current.set(product.id, shareUrl);
-      }
-    }
-    if (!shareUrl) {
-      shareUrl = buildProductShareUrl(product.id);
-    }
+    const shareUrl = buildProductShareUrl(product.id);
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
@@ -1172,7 +1206,7 @@ export default function App() {
     }
     try {
       await navigator.clipboard.writeText(shareUrl);
-      setToast({ text: `Short link copied! Share "${product.name}"` });
+      setToast({ text: `Product link copied! Share "${product.name}"` });
     } catch {
       setToast({ text: shareUrl });
     }

@@ -337,9 +337,9 @@ export function ProductDetailView({
     window.setTimeout(() => setResellCopied(false), 2000);
   };
 
-  const handleWhatsAppResellShare = async () => {
+  const handleWhatsAppResellShare = () => {
     if (!compactResellLink) return;
-    const finalUrl = await ensureShortResellLink();
+    const finalUrl = shortResellUrl || compactResellLink;
     const message = `Check out ${product.name} (${activeVariant}) for ${formatMoney(baseUnitPrice + parsedDraftMargin, currency)}: ${finalUrl}`;
     const waUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
     const link = document.createElement('a');

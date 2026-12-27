@@ -178,6 +178,31 @@ export async function fetchCloudCatalog(): Promise<Product[] | null> {
 }
 
 /**
+ * Fetch a single product document by ID (1 Firestore read, no retry loop on quota errors).
+ * Used as a cold-load fallback when a visitor clicks a shared ?p=<id> or ?s=<code> link.
+ */
+export async function fetchCloudProductById(productId: string): Promise<Product | null> {
+  const rawId = productId.trim();
+  if (!rawId) return null;
+  const cleanId = sanitizeDocId(rawId);
+  if (!cleanId) return null;
+  try {
+    const snap = await getDoc(doc(db, 'products', cleanId));
+    if (!snap.exists()) return null;
+    const raw = snap.data() as Partial<Product> | undefined;
+    if (!raw) return null;
+    const id =
+      typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : snap.id;
+    const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+    if (!id || !name) return null;
+    return { ...(raw as Product), id, name };
+  } catch (err) {
+    logFirestoreWarning(err, OperationType.GET, `products/${cleanId}`);
+    return null;
+  }
+}
+
+/**
  * Subscribe to live product changes in Firestore with automatic retry/reconnect.
  * First real snapshot seeds the list without firing "new product" popups;
  * subsequent genuinely added documents are reported in `newlyAdded`.
